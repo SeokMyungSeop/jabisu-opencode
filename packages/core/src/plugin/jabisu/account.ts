@@ -75,6 +75,16 @@ const ENDED: Record<string, string> = {
   invalid_grant: "연결 코드가 더는 쓸 수 없어요. 다시 연결해 주세요.",
 }
 
+/**
+ * What the server shows for this connection on its approval page and in 「내 계정」: only the kind of computer, never
+ * the PC's own name, which can carry a person's name (명상's decision, 2026-12-08).
+ */
+export function deviceName(platform: NodeJS.Platform = process.platform) {
+  if (platform === "win32") return "Windows PC"
+  if (platform === "darwin") return "Mac"
+  return "Linux PC"
+}
+
 /** The server's base URL from the environment, without a trailing slash, or undefined when unset or not HTTP(S). */
 export function server(env: NodeJS.ProcessEnv = process.env) {
   const input = env[ENV]?.trim()
@@ -99,7 +109,7 @@ export function oauth(http: HttpClient.HttpClient, base: string) {
     method: { id: methodID, type: "oauth", label: "자비수 계정으로 로그인" },
     authorize: () =>
       Effect.gen(function* () {
-        const device = yield* post(http, `${base}/auth/device/code`, {}, Device)
+        const device = yield* post(http, `${base}/auth/device/code`, { device_name: deviceName() }, Device)
         const url = yield* Effect.try({
           try: () => {
             const url = new URL(device.verification_uri_complete, `${base}/`)

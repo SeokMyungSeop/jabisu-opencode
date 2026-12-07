@@ -59,6 +59,8 @@ function gateway(options: { waits?: string[]; refused?: string } = {}) {
     waits: [...(options.waits ?? [])],
     requests: [] as string[],
     sent: [] as string[],
+    // Bodies the app started a sign-in with.
+    started: [] as unknown[],
     refreshes: 0,
     // Refresh tokens that still work; one used twice cuts the connection, as the gateway does.
     live: new Set<string>(),
@@ -75,7 +77,8 @@ function gateway(options: { waits?: string[]; refused?: string } = {}) {
   const fetch = async (request: Request) => {
     const url = new URL(request.url)
     state.requests.push(`${request.method} ${url.pathname}`)
-    if (url.pathname === "/auth/device/code")
+    if (url.pathname === "/auth/device/code") {
+      state.started.push(await request.json())
       return Response.json({
         device_code: "jbd_device",
         user_code: "BCDF-GHJK",
@@ -84,6 +87,7 @@ function gateway(options: { waits?: string[]; refused?: string } = {}) {
         expires_in: 600,
         interval: 5,
       })
+    }
     if (url.pathname === "/auth/device/token") {
       const form = (await request.json()) as Record<string, string>
       if (form.grant_type === "refresh_token") {
@@ -206,6 +210,7 @@ describe("JabisuAccount", () => {
         })
         const start = times[0] ?? 0
         expect(times.map((time) => time - start)).toEqual([0, 5000, 10000, 20000])
+        expect(server.state.started).toEqual([{ device_name: JabisuAccount.deviceName() }])
 
         const credentials = yield* Credential.Service
         expect((yield* credentials.list(integrationID))[0]?.value).toMatchObject({
@@ -381,6 +386,14 @@ describe("JabisuAccount", () => {
         }).pipe(inProcess(server)),
       )
     },
+  )
+
+  it.effect("names only the kind of computer, never the PC's own name", () =>
+    Effect.sync(() => {
+      expect(JabisuAccount.deviceName("win32")).toBe("Windows PC")
+      expect(JabisuAccount.deviceName("darwin")).toBe("Mac")
+      expect(JabisuAccount.deviceName("linux")).toBe("Linux PC")
+    }),
   )
 
   it.effect("tells the server which kind of request each one is, only for its own provider", () =>
