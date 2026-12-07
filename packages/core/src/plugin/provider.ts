@@ -21,6 +21,7 @@ import { OllamaPlugin } from "./provider/ollama.js"
 import { OpenAIPlugin } from "./provider/openai.js"
 import { SnowflakeCortexPlugin } from "./provider/snowflake-cortex.js"
 import { OpencodePlugin } from "./provider/opencode.js"
+import { JabisuAccount } from "./jabisu/account.js"
 import { OpenRouterPlugin } from "./provider/openrouter.js"
 import { PerplexityPlugin } from "./provider/perplexity.js"
 import { PoePlugin } from "./provider/poe.js"
@@ -53,6 +54,8 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   NvidiaPlugin,
   OllamaPlugin,
   OpencodePlugin,
+  // 자비수 계정 on the jabisu channel, once JABISU_ACCOUNT_URL names its server.
+  JabisuAccount.Plugin,
   SnowflakeCortexPlugin,
   OpenAIPlugin,
   OpenRouterPlugin,

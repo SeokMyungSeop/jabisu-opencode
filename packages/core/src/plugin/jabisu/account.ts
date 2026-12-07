@@ -1,0 +1,394 @@
+export * as JabisuAccount from "./account.js"
+
+import { Clock, Duration, Effect, FiberHandle, Option, Schema, Scope, Semaphore, Stream } from "effect"
+import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import { define } from "@opencode/plugin/effect/plugin"
+import type { SessionHttpResponse } from "@opencode/plugin/effect/session"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { App } from "../../app.js"
+import { Bus } from "../../bus.js"
+import { Credential } from "../../credential.js"
+import { Integration } from "../../integration.js"
+import { IntegrationConnection } from "../../integration/connection.js"
+
+// 자비수 계정: the person signs in to 명상's relay server (gateway) the way the ChatGPT and OpenCode Console sign-ins
+// work (OAuth device flow, RFC 8628), and the server decides which models the account may use. A free account sees
+// 자비수 무료; once paid on the web it sees 자비수 기본·꼼꼼 without signing in again, so the list is read from the
+// server rather than fixed here, and read again whenever the plan may have changed.
+
+export const ID = "jabisu-account"
+export const NAME = "자비수 계정"
+/** Where the server is. There is no public server yet, so without it 자비수 계정 is not offered at all. */
+export const ENV = "JABISU_ACCOUNT_URL"
+export const SIGNED_OUT = "자비수 계정을 다시 연결해 주세요"
+/** The plan the server reports on every signed-in answer; a change means the model list changed. */
+export const PLAN_HEADER = "x-jabisu-plan"
+const methodID = Integration.MethodID.make("device")
+// A plan changed on the web reaches an idle app within this long.
+const RECHECK = Duration.minutes(3)
+// A rejection is explained from at most one model-list check this often, however many requests failed.
+const RECHECK_REJECTED = Duration.seconds(30)
+const FETCH_TIMEOUT = Duration.seconds(15)
+const CONTEXT = 400_000
+const OUTPUT = 32_000
+
+const Device = Schema.Struct({
+  device_code: Schema.String,
+  user_code: Schema.String,
+  verification_uri_complete: Schema.String,
+  expires_in: Schema.Number,
+  interval: Schema.Number,
+})
+const Token = Schema.Struct({ access_token: Schema.String, refresh_token: Schema.String, expires_in: Schema.Number })
+const Pending = Schema.Struct({ error: Schema.String })
+const DeviceToken = Schema.Union([Token, Pending])
+const InvalidGrant = Schema.Struct({ error: Schema.Literal("invalid_grant") })
+const User = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+})
+const Listing = Schema.Struct({
+  id: Schema.String,
+  name: Schema.optional(Schema.String),
+  context_length: Schema.optional(Schema.Number),
+  max_output_tokens: Schema.optional(Schema.Number),
+})
+const Models = Schema.Struct({ data: Schema.Array(Listing) })
+
+export type Listing = typeof Listing.Type
+/** What the server says the account may use now. */
+type Listed = { readonly models: readonly Listing[] | undefined; readonly plan: string | undefined }
+const NONE: Listed = { models: undefined, plan: undefined }
+
+/** The connection's sign-in ended on the server (refresh token used up, revoked or expired): only a new sign-in helps. */
+export class SignedOutError extends Schema.TaggedError<SignedOutError>()("JabisuAccount.SignedOut", {}) {
+  override get message() {
+    return `${SIGNED_OUT}.`
+  }
+}
+
+// Words for the device sign-in's endings, shown where the connect dialog reports a failed attempt.
+const ENDED: Record<string, string> = {
+  access_denied: "브라우저에서 연결을 취소했어요. 다시 연결해 주세요.",
+  expired_token: "연결 시간이 지났어요. 다시 연결해 주세요.",
+  invalid_grant: "연결 코드가 더는 쓸 수 없어요. 다시 연결해 주세요.",
+}
+
+/** The server's base URL from the environment, without a trailing slash, or undefined when unset or not HTTP(S). */
+export function server(env: NodeJS.ProcessEnv = process.env) {
+  const input = env[ENV]?.trim()
+  if (!input) return undefined
+  try {
+    const url = new URL(input)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`
+  } catch {
+    return undefined
+  }
+}
+
+/** The connect method: a device sign-in on the server, and the refresh that keeps the connection alive. */
+export function oauth(http: HttpClient.HttpClient, base: string) {
+  // Each refresh token works once: the server cuts a connection whose used token comes back. Refreshes therefore run
+  // one at a time, and a caller still holding the token that was just exchanged gets the result of that exchange.
+  const once = Semaphore.makeUnsafe(1)
+  const exchanged = new Map<string, Credential.OAuth>()
+  return {
+    integrationID: Integration.ID.make(ID),
+    method: { id: methodID, type: "oauth", label: "자비수 계정으로 로그인" },
+    authorize: () =>
+      Effect.gen(function* () {
+        const device = yield* post(http, `${base}/auth/device/code`, {}, Device)
+        const url = yield* Effect.try({
+          try: () => {
+            const url = new URL(device.verification_uri_complete, `${base}/`)
+            if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("expected HTTP(S)")
+            return url
+          },
+          catch: (cause) =>
+            new Error(
+              `자비수 계정 연결 주소가 올바르지 않아요: ${cause instanceof Error ? cause.message : String(cause)}`,
+            ),
+        })
+        return {
+          mode: "auto" as const,
+          url: url.href,
+          instructions: `브라우저에 나온 코드가 ${device.user_code}인지 확인하고 「연결하기」를 눌러 주세요.`,
+          callback: poll(http, base, device.device_code, Duration.seconds(device.interval)),
+        }
+      }),
+    refresh: (credential) =>
+      once.withPermit(
+        Effect.gen(function* () {
+          const done = exchanged.get(credential.refresh)
+          if (done) return done
+          const response = yield* send(http, `${serverOf(credential, base)}/auth/device/token`, {
+            grant_type: "refresh_token",
+            refresh_token: credential.refresh,
+          })
+          if (response.status === 400) {
+            const body = yield* HttpClientResponse.schemaBodyJson(InvalidGrant)(response).pipe(Effect.option)
+            if (Option.isSome(body)) return yield* new SignedOutError()
+          }
+          const token = yield* HttpClientResponse.filterStatusOk(response).pipe(
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(Token)),
+          )
+          const next = Credential.OAuth.make({
+            ...credential,
+            access: token.access_token,
+            refresh: token.refresh_token,
+            expires: (yield* Clock.currentTimeMillis) + token.expires_in * 1000,
+          })
+          exchanged.clear()
+          exchanged.set(credential.refresh, next)
+          return next
+        }),
+      ),
+    label: (credential) => (typeof credential.metadata?.email === "string" ? credential.metadata.email : undefined),
+  } satisfies IntegrationOAuthMethodRegistration
+}
+
+type Connection = Parameters<typeof IntegrationConnection.key>[0]
+type Snapshot<C extends Connection = Connection> = {
+  readonly connection: C | undefined
+  readonly models: readonly Listing[] | undefined
+  readonly plan: string | undefined
+}
+
+export const Plugin = define<HttpClient.HttpClient | Bus.Service | Scope.Scope>({
+  id: "jabisu.account",
+  effect: Effect.fn(function* (ctx) {
+    if (ctx.app.channel !== "jabisu") return
+    const base = server()
+    if (!base) return
+    const bus = yield* Bus.Service
+    const client = yield* HttpClient.HttpClient
+    const http = HttpClient.mapRequest(client, HttpClientRequest.setHeader("User-Agent", App.useragent(ctx.app)))
+    const scope = yield* Scope.Scope
+    const loading = Semaphore.makeUnsafe(1)
+    type Active = NonNullable<Effect.Success<ReturnType<typeof ctx.integration.connection.active>>>
+    type State = Snapshot<Active>
+    let snapshot: State = { connection: undefined, models: undefined, plan: undefined }
+    // When the last model-list load started, so a burst of rejected answers shares one check.
+    let checked = Number.NEGATIVE_INFINITY
+
+    yield* ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => {
+        integration.name = NAME
+      })
+      editor.method.update(oauth(http, base))
+    })
+
+    const load = Effect.fn("JabisuAccount.load")(function* () {
+      checked = yield* Clock.currentTimeMillis
+      const connection = yield* ctx.integration.connection.active(ID)
+      if (!connection) return { connection, models: undefined, plan: undefined } satisfies State
+      const status = (status: IntegrationConnection.Status | undefined) =>
+        ctx.integration.connection.status({ integrationID: ID, connection, status })
+      return yield* ctx.integration.connection.resolve(connection).pipe(
+        Effect.flatMap(
+          (credential): Effect.Effect<Listed, unknown> =>
+            credential?.type === "oauth"
+              ? models(http, serverOf(credential, base), credential.access)
+              : Effect.succeed(NONE),
+        ),
+        Effect.tap(() => status(undefined)),
+        Effect.map((listed): State => ({ connection, ...listed })),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            if (signedOut(cause)) yield* status({ status: "needs_auth", message: SIGNED_OUT })
+            yield* Effect.logWarning("failed to load the 자비수 account's models", { cause })
+            // A server that is briefly away keeps the list the connection had; a different connection starts empty.
+            return (
+              IntegrationConnection.key(connection) === IntegrationConnection.key(snapshot.connection)
+                ? { ...snapshot, connection }
+                : { connection, models: undefined, plan: undefined }
+            ) satisfies State
+          }),
+        ),
+      )
+    })
+
+    // Read before the catalog is built, so a connected app starts with its models.
+    snapshot = yield* load()
+
+    yield* ctx.provider.transform((providers) => {
+      providers.update(ID, (provider) => {
+        provider.name = NAME
+        provider.integrationID = Integration.ID.make(ID)
+        provider.activation = "auto"
+        provider.package = "@opencode/ai/providers/openai-compatible"
+        provider.settings = { baseURL: `${base}/v1`, provider: ID }
+      })
+      for (const listed of snapshot.models ?? [])
+        providers.models.update(ID, listed.id, (model) => {
+          model.name = listed.name ?? listed.id
+          model.capabilities = { tools: true, input: ["text"], output: ["text"] }
+          model.limit = { context: listed.context_length ?? CONTEXT, output: listed.max_output_tokens ?? OUTPUT }
+        })
+    })
+
+    // The server counts only the person's own questions, which it tells from the engine's request kind.
+    yield* ctx.session.hook(
+      "model.request",
+      (event) =>
+        Effect.sync(() => {
+          event.headers["X-Jabisu-Kind"] = event.kind
+        }),
+      { providerID: ID },
+    )
+
+    const apply = Effect.fn("JabisuAccount.apply")(function* (next: State) {
+      snapshot = next
+      yield* ctx.provider.reload()
+    })
+    const refresh = () => loading.withPermit(load().pipe(Effect.flatMap(apply)))
+    // `plan` is the one an answer reported: answers that arrive together share the first check it causes.
+    const check = (maxAge = Duration.zero, plan?: string): Effect.Effect<void> =>
+      loading.withPermit(
+        Effect.gen(function* () {
+          if (plan !== undefined && plan === snapshot.plan) return
+          if ((yield* Clock.currentTimeMillis) - checked < Duration.toMillis(maxAge)) return
+          const next = yield* load()
+          if (fingerprint(next) !== fingerprint(snapshot)) yield* apply(next)
+        }),
+      )
+
+    // A payment or its end shows in the plan the server sends with every answer, and a refused 기본·꼼꼼 or a cut
+    // connection in the status; either way the list is read again in the background, not in the answer's way.
+    yield* ctx.session.hook(
+      "http.response",
+      (event: SessionHttpResponse) =>
+        Effect.gen(function* () {
+          const plan = event.response.headers.get(PLAN_HEADER)
+          const changed = plan !== null && plan !== snapshot.plan
+          const rejected = event.response.status === 401 || event.response.status === 403
+          if (!changed && !rejected) return
+          yield* (changed ? check(Duration.zero, plan) : check(RECHECK_REJECTED)).pipe(
+            Effect.forkIn(scope, { startImmediately: true }),
+          )
+        }),
+      { providerID: ID },
+    )
+
+    // Only while connected: a signed-out app runs no timer.
+    const polling = yield* FiberHandle.make<void, never>()
+    const poll = Effect.fnUntraced(function* () {
+      if (!snapshot.connection) return yield* FiberHandle.clear(polling)
+      yield* FiberHandle.run(polling, Effect.sleep(RECHECK).pipe(Effect.andThen(check()), Effect.forever), {
+        onlyIfMissing: true,
+      })
+    })
+    yield* bus.subscribe(Credential.Event.Switched).pipe(
+      Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),
+      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()))),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+    yield* poll()
+  }),
+})
+
+/** The models the account may use now and its plan, as the server lists them. */
+function models(http: HttpClient.HttpClient, base: string, token: string): Effect.Effect<Listed, unknown> {
+  return HttpClient.withScope(http)
+    .execute(
+      HttpClientRequest.get(`${base}/v1/models`).pipe(
+        HttpClientRequest.acceptJson,
+        HttpClientRequest.bearerToken(token),
+      ),
+    )
+    .pipe(
+      Effect.flatMap((response) =>
+        Effect.gen(function* () {
+          if (response.status === 401) return yield* new SignedOutError()
+          const listed = yield* HttpClientResponse.filterStatusOk(response).pipe(
+            Effect.flatMap(HttpClientResponse.schemaBodyJson(Models)),
+          )
+          return { models: listed.data, plan: response.headers[PLAN_HEADER] } satisfies Listed
+        }),
+      ),
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: FETCH_TIMEOUT,
+        orElse: () => Effect.fail(new Error("자비수 계정 서버가 답하지 않아요")),
+      }),
+    )
+}
+
+function poll(http: HttpClient.HttpClient, base: string, deviceCode: string, interval: Duration.Duration) {
+  const loop = (wait: Duration.Duration): Effect.Effect<Credential.OAuth, unknown> =>
+    Effect.gen(function* () {
+      yield* Effect.sleep(wait)
+      const result = yield* post(
+        http,
+        `${base}/auth/device/token`,
+        { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode },
+        DeviceToken,
+        false,
+      )
+      if ("access_token" in result) return yield* credential(http, base, result)
+      if (result.error === "authorization_pending") return yield* loop(wait)
+      if (result.error === "slow_down") return yield* loop(Duration.sum(wait, Duration.seconds(5)))
+      return yield* Effect.fail(new Error(ENDED[result.error] ?? `자비수 계정 연결에 실패했어요 (${result.error}).`))
+    })
+  return loop(interval)
+}
+
+function credential(http: HttpClient.HttpClient, base: string, token: typeof Token.Type) {
+  return Effect.gen(function* () {
+    const user = yield* HttpClient.filterStatusOk(http)
+      .execute(
+        HttpClientRequest.get(`${base}/api/user`).pipe(
+          HttpClientRequest.acceptJson,
+          HttpClientRequest.bearerToken(token.access_token),
+        ),
+      )
+      .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(User)))
+    return Credential.OAuth.make({
+      type: "oauth" as const,
+      methodID,
+      access: token.access_token,
+      refresh: token.refresh_token,
+      expires: (yield* Clock.currentTimeMillis) + token.expires_in * 1000,
+      metadata: { server: base, accountID: user.id, email: user.email, ...(user.name ? { name: user.name } : {}) },
+    })
+  })
+}
+
+/** The server a credential signed in to; one saved before the server moved keeps working with the current one. */
+function serverOf(credential: Credential.Value, fallback: string) {
+  return typeof credential.metadata?.server === "string" ? credential.metadata.server : fallback
+}
+
+function signedOut(cause: unknown) {
+  return (
+    cause instanceof SignedOutError ||
+    (cause instanceof Integration.AuthorizationError && cause.cause instanceof SignedOutError)
+  )
+}
+
+function fingerprint(value: Snapshot) {
+  return JSON.stringify([IntegrationConnection.key(value.connection), value.plan, value.models])
+}
+
+function post<S extends Schema.Top>(
+  http: HttpClient.HttpClient,
+  url: string,
+  body: Record<string, string>,
+  schema: S,
+  statusOk = true,
+) {
+  return send(http, url, body).pipe(
+    Effect.flatMap((response) => (statusOk ? HttpClientResponse.filterStatusOk(response) : Effect.succeed(response))),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+  )
+}
+
+function send(http: HttpClient.HttpClient, url: string, body: Record<string, string>) {
+  return HttpClientRequest.post(url).pipe(
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.schemaBodyJson(Schema.Record(Schema.String, Schema.String))(body),
+    Effect.flatMap((request) => http.execute(request)),
+  )
+}
