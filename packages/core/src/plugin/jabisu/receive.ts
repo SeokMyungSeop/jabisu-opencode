@@ -18,8 +18,9 @@ import { Workroom } from "./workroom.js"
 // tool results, followed by the ones that arrived. Only when this PC also wrote to it in the meantime does its part
 // become a conversation of its own (a 갈래), and the original follows the server.
 //
-// Receiving runs on 내 PC after the person agreed, like keeping; whether an office PC shows other PCs' conversations
-// is the person's to decide later. A conversation removed on the server stays on this PC: it is only no longer kept.
+// Receiving runs on 내 PC after the person agreed, like keeping, and on an office PC, which shows what other PCs kept
+// but never uploads its own (명상, 2026-12-08). A conversation deleted on another PC is deleted here too, unless this
+// PC wrote to it since: that part has nowhere else, so the conversation stays here, no longer kept.
 
 /** Where a received conversation goes when this PC has no 작업실 of the same name. */
 export const OTHER_PC = "다른 PC에서 온 대화"
@@ -85,7 +86,7 @@ const decodeMessage = Schema.decodeUnknownOption(SessionMessage.Info)
  * this PC cannot touch now (one answering at the moment) is left for the next look.
  */
 export const receive = Effect.fn("JabisuReceive.receive")(function* (deps: Dependencies) {
-  const ready = yield* JabisuSync.readiness(deps)
+  const ready = yield* listening(deps)
   if (!ready) return
   const accountID = ready.account.accountID
   const now = yield* Clock.currentTimeMillis
@@ -110,7 +111,7 @@ export const receive = Effect.fn("JabisuReceive.receive")(function* (deps: Depen
     const url = `${ready.account.server}/v1/sync/conversations?after=${cursor}`
     const response = yield* JabisuSync.request(deps.http, "GET", url, ready.account.access)
     if (response.status === 409 && JabisuSync.errorType(response.body) === "jabisu_sync_off")
-      return yield* deps.storage.set(JabisuSync.keys.off(accountID), { at: now })
+      return yield* JabisuSync.stopped(deps.storage, accountID)
     const listed = response.status === 200 ? decodeListed(response.body) : Option.none()
     if (Option.isNone(listed))
       return yield* Effect.fail(new Error(`the server did not list the kept conversations (${response.status})`))
@@ -123,10 +124,21 @@ export const receive = Effect.fn("JabisuReceive.receive")(function* (deps: Depen
   yield* deps.storage.set(JabisuSync.keys.receiving(accountID), { owner: OWNER, until: 0 })
 })
 
+type Listening = { readonly account: JabisuSync.Connected }
+
+/** 내 PC receives once the person agreed to keeping; an office PC receives without uploading anything. */
+const listening = Effect.fn("JabisuReceive.listening")(function* (deps: Dependencies) {
+  const kind = yield* JabisuSync.pc(deps.storage)
+  if (kind?.kind === "home") return yield* JabisuSync.readiness(deps)
+  if (kind?.kind !== "office") return undefined
+  const account = yield* deps.account
+  return account ? ({ account } satisfies Listening) : undefined
+})
+
 /** Brings one conversation in line with the server; false when it has to wait for the next look. */
 const one = Effect.fn("JabisuReceive.one")(function* (
   deps: Dependencies,
-  ready: JabisuSync.Ready,
+  ready: Listening,
   id: string,
   listed?: { readonly rev: number; readonly deleted?: boolean },
 ) {
@@ -144,13 +156,26 @@ const one = Effect.fn("JabisuReceive.one")(function* (
         }),
       ),
     )
-  // Removed on the server: what was kept is no longer, but a conversation this PC itself took back (`local`, too
-  // large) keeps saying why, for the person's 「그래도 올리기」 later.
-  if (listed?.deleted) {
+  // Deleted on another PC or on the web. A conversation this PC itself took back (`local`, too large) is this PC's
+  // own: it stays, saying why, for the person's 「그래도 올리기」 later.
+  const vanished = Effect.fn("JabisuReceive.vanished")(function* () {
     const was = record?.status
-    if (was === "kept" || was === "held" || was === "conflict") yield* save({ status: "gone" })
+    if (!record || !(was === "kept" || was === "held" || was === "conflict")) return true
+    const local = yield* deps.sessions.get(id as Session.ID).pipe(Effect.option)
+    if (Option.isNone(local))
+      return yield* deps.storage.remove(JabisuSync.keys.kept(accountID, id)).pipe(Effect.as(true))
+    if ((yield* deps.sessions.active).has(id as Session.ID)) return false
+    const known = new Set(record.ids)
+    const exported = yield* deps.transfer.export({ sessionID: id as Session.ID })
+    const ahead = JabisuSync.textOnly(exported.messages).pieces.some((piece) => !known.has(piece.id))
+    // What this PC wrote since has nowhere else: the conversation stays here, no longer kept.
+    if (ahead) return yield* save({ status: "gone" }).pipe(Effect.as(true))
+    // The record goes first, so the deletion's own event does not delete on the server again.
+    yield* deps.storage.remove(JabisuSync.keys.kept(accountID, id))
+    yield* deps.sessions.remove(id as Session.ID)
     return true
-  }
+  })
+  if (listed?.deleted) return yield* vanished()
   // Kept on this PC only, too large, or removed on the server: there is nothing to bring in.
   if (record && (record.status === "local" || record.status === "too_big" || record.status === "gone")) return true
 
@@ -204,7 +229,7 @@ const one = Effect.fn("JabisuReceive.one")(function* (
   if ((yield* deps.sessions.active).has(id as Session.ID)) return false
   const kept = yield* fetch(deps, ready, id, record.seq)
   if (!kept) return true
-  if (kept.deleted) return yield* save({ status: "gone" }).pipe(Effect.as(true))
+  if (kept.deleted) return yield* vanished()
   if (kept.rev <= record.rev) return true
 
   const removed = new Set(kept.messages.filter((each) => each.deleted || each.data == null).map((each) => each.id))
@@ -262,7 +287,7 @@ const one = Effect.fn("JabisuReceive.one")(function* (
 /** The conversation as the server keeps it, from after `after`, every page of it; undefined when it is not there. */
 const fetch = Effect.fn("JabisuReceive.fetch")(function* (
   deps: Pick<Dependencies, "http">,
-  ready: JabisuSync.Ready,
+  ready: Listening,
   id: string,
   after: number,
 ) {

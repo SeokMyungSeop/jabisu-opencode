@@ -232,6 +232,13 @@ function memory(initial: Record<string, unknown>) {
     get: (key: string) => Effect.succeed(values.get(key) as never),
     set: (key: string, value: unknown) => Effect.sync(() => void values.set(key, value)),
     remove: (key: string) => Effect.sync(() => void values.delete(key)),
+    scan: (options: { readonly prefix: string; readonly after?: string }) =>
+      Effect.sync(() => ({
+        entries: [...values.keys()]
+          .filter((key) => key.startsWith(options.prefix) && (options.after === undefined || key > options.after))
+          .sort()
+          .map((key) => ({ key, value: values.get(key) as never })),
+      })),
   }
 }
 
@@ -402,15 +409,23 @@ describe("JabisuReceive", () => {
     expect(storage.values.get(JabisuSync.keys.pending("acct_1"))).toEqual([])
   })
 
-  test("keeps a conversation removed on the server on this PC, only no longer kept", async () => {
+  test("deletes a conversation deleted on another PC, unless this PC wrote to it since", async () => {
     const { local, receive, record, uploaded, server } = setup()
+    const vanish = (sessionID: string) => {
+      const held = server.state.conversations.get(sessionID)!
+      Object.assign(held, { deleted: true, messages: [], rev: held.rev + 1, change: ++server.state.change })
+    }
     uploaded("ses_one", [user("질문"), said("답")])
-    const held = server.state.conversations.get("ses_one")!
-    Object.assign(held, { deleted: true, rev: held.rev + 1, change: ++server.state.change })
+    uploaded("ses_two", [user("다른 질문"), said("다른 답")])
+    // This PC went on with the second one and has not uploaded that yet.
+    local.store.get("ses_two")!.messages.push(user("이어서"), said("네"))
+    vanish("ses_one")
+    vanish("ses_two")
     await receive()
-    expect(local.store.has("ses_one")).toBe(true)
-    expect(local.removed).toEqual([])
-    expect(record("ses_one")).toMatchObject({ status: "gone" })
+    expect(local.removed).toEqual(["ses_one"])
+    expect(record("ses_one")).toBeUndefined()
+    expect(local.store.has("ses_two")).toBe(true)
+    expect(record("ses_two")).toMatchObject({ status: "gone" })
   })
 
   test("leaves a conversation this PC took back as sensitive marked so, when its removal comes back", async () => {
@@ -424,20 +439,47 @@ describe("JabisuReceive", () => {
     expect(record("ses_one")).toMatchObject({ status: "local", reasons: ["phone"] })
   })
 
-  test("receives nothing on an office PC or without agreement, and stops when keeping is off on the web", async () => {
-    for (const storage of [
-      { [JabisuSync.keys.pc]: { kind: "office", origin: "pc", at: 0 }, ...AGREEMENT },
-      { ...HOME_PC },
-    ]) {
-      const each = setup({ storage })
-      each.server.save("ses_other", { title: "x", info: INFO, origin: "pc_other", messages: [] })
-      await each.receive()
-      expect(each.server.state.requests).toEqual([])
-    }
-    const off = setup()
-    off.server.state.enabled = false
-    await off.receive()
-    expect(off.storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
+  test("shows other PCs' conversations on an office PC, and nothing on 내 PC without agreement", async () => {
+    const messages = [user("세종시 소개해 줘"), said("행정중심복합도시예요.")]
+    const seed = (each: ReturnType<typeof setup>) =>
+      each.server.save("ses_other", {
+        title: "세종 소개",
+        info: INFO,
+        origin: "pc_other",
+        messages: messages.map((message) => ({ id: message.id, data: encode(message) })),
+      })
+    const office = setup({ storage: { [JabisuSync.keys.pc]: { kind: "office", origin: "pc_office", at: 0 } } })
+    seed(office)
+    await office.receive()
+    expect(office.local.store.get("ses_other")?.info.title).toBe("세종 소개")
+    // Continuing it there uploads nothing; the office PC's words stay on it.
+    office.local.store.get("ses_other")!.messages.push(user("더 알려 줘"), said("네"))
+    office.elsewhere("ses_other", [user("다른 PC에서"), said("이어 썼어요")])
+    await office.receive()
+    expect(office.server.state.puts).toEqual([])
+    expect([...office.local.store.values()].map((each) => each.info.title)).toContain(
+      `세종 소개 (${JabisuReceive.BRANCH})`,
+    )
+
+    const unagreed = setup({ storage: { ...HOME_PC } })
+    seed(unagreed)
+    await unagreed.receive()
+    expect(unagreed.server.state.requests).toEqual([])
+  })
+
+  test("forgets what it knew of the server once keeping is off on the web, leaving the conversations", async () => {
+    const { local, receive, server, storage, uploaded } = setup()
+    uploaded("ses_one", [user("질문"), said("답")])
+    await receive()
+    expect(storage.values.has(JabisuSync.keys.cursor("acct_1"))).toBe(true)
+    // 「보관한 대화 모두 지우기」 on the web: everything kept goes, keeping is off, and the numbering starts over.
+    server.state.conversations.clear()
+    server.state.enabled = false
+    await receive()
+    expect(storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
+    expect(storage.values.has(JabisuSync.keys.cursor("acct_1"))).toBe(false)
+    expect(storage.values.has(JabisuSync.keys.kept("acct_1", "ses_one"))).toBe(false)
+    expect(local.store.has("ses_one")).toBe(true)
   })
 
   test("leaves receiving to another app process that is at it", async () => {

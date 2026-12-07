@@ -430,7 +430,7 @@ export function form(known: PcKind | undefined): Form.Fields | undefined {
   ]
 }
 
-export type Storage = Pick<StorageDomain, "get" | "set" | "remove">
+export type Storage = Pick<StorageDomain, "get" | "set" | "remove" | "scan">
 
 export const pc = Effect.fn("JabisuSync.pc")(function* (storage: Storage) {
   return Option.getOrUndefined(decodePc(yield* storage.get(keys.pc)))
@@ -590,6 +590,24 @@ export const record = Effect.fn("JabisuSync.record")(function* (
   return Option.getOrUndefined(decodeKept(yield* storage.get(keys.kept(accountID, sessionID))))
 })
 
+/**
+ * Keeping was turned off on the web, which removes everything kept (「보관한 대화 모두 지우기」): this PC stops
+ * uploading until the person agrees again, and forgets what it knew of the server's copies, whose numbering starts
+ * over. Conversations on this PC stay.
+ */
+export const stopped = Effect.fn("JabisuSync.stopped")(function* (storage: Storage, accountID: string) {
+  yield* storage.set(keys.off(accountID), { at: yield* Clock.currentTimeMillis })
+  yield* storage.remove(keys.cursor(accountID))
+  yield* storage.remove(keys.pending(accountID))
+  let after: string | undefined
+  while (true) {
+    const page = yield* storage.scan({ prefix: `kept:${accountID}:`, ...(after === undefined ? {} : { after }) })
+    for (const entry of page.entries) yield* storage.remove(entry.key)
+    if (page.next === undefined || page.entries.length === 0) break
+    after = page.next
+  }
+})
+
 const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: [], title: "", updated: 0 }
 
 /** Looks at one conversation and brings the server in line with what may be kept of it. */
@@ -695,7 +713,7 @@ ${room}`
     return yield* save({ status: "kept", reasons: [], rev: saved.value.rev, seq: saved.value.seq, ids, title })
   }
   if (response.status === 409 && type === "jabisu_sync_off")
-    return yield* deps.storage.set(keys.off(ready.account.accountID), { at: yield* Clock.currentTimeMillis })
+    return yield* stopped(deps.storage, ready.account.accountID)
   if (response.status === 409) return yield* save({ status: "conflict", reasons: ["changed-elsewhere"] })
   if (response.status === 410) return yield* save({ status: "gone", reasons: [], rev: 0, seq: 0, ids: [] })
   if (response.status === 413) return yield* save({ status: "too_big", reasons: ["size"] })

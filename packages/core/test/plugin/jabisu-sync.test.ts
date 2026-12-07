@@ -141,6 +141,13 @@ function memory(initial: Record<string, unknown> = {}) {
     get: (key: string) => Effect.succeed(values.get(key) as never),
     set: (key: string, value: unknown) => Effect.sync(() => void values.set(key, value)),
     remove: (key: string) => Effect.sync(() => void values.delete(key)),
+    scan: (options: { readonly prefix: string; readonly after?: string }) =>
+      Effect.sync(() => ({
+        entries: [...values.keys()]
+          .filter((key) => key.startsWith(options.prefix) && (options.after === undefined || key > options.after))
+          .sort()
+          .map((key) => ({ key, value: values.get(key) as never })),
+      })),
   }
 }
 
