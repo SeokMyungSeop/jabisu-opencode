@@ -297,6 +297,32 @@ describe("JabisuAccount", () => {
     )
   })
 
+  it.effect(
+    "asks to connect again when the person disconnects the app on the web, from the next refused answer",
+    () => {
+      const server = gateway()
+      return withEnv(URL_ENV, () =>
+        Effect.gen(function* () {
+          yield* connected()
+          yield* addPlugin().pipe(inProcess(server))
+          yield* drain
+          const integrations = yield* Integration.Service
+          const status = () => integrations.get(integrationID).pipe(Effect.map((item) => item?.connections[0]?.status))
+          expect(yield* status()).toBeUndefined()
+
+          // 「내 계정」 › 끊기: the access token is refused at once, before it would expire.
+          server.state.revoked = true
+          yield* TestClock.adjust("30 seconds")
+          const body = { error: { type: "jabisu_signed_out", message: "자비수 계정 연결이 끊겼어요." } }
+          const answer = yield* respond("primary", Response.json(body, { status: 401 }))
+          expect(yield* Effect.promise(() => answer.response.json())).toEqual(body)
+          yield* drain
+          expect(yield* status()).toEqual({ status: "needs_auth", message: JabisuAccount.SIGNED_OUT })
+        }).pipe(inProcess(server)),
+      )
+    },
+  )
+
   it.effect("follows the plan from free to paid and back without signing in again", () => {
     const server = gateway()
     return withEnv(URL_ENV, () =>
