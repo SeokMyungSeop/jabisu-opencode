@@ -354,7 +354,9 @@ describe("JabisuSync.form", () => {
     expect(first?.map((field) => field.key)).toEqual([JabisuSync.PC_FIELD, JabisuSync.SYNC_FIELD])
     const sync = first?.[1]
     expect(sync?.type === "string" ? sync.when : undefined).toEqual([{ key: "pc", op: "eq", value: "home" }])
-    expect(sync?.description).toContain(JabisuSync.NOTICE)
+    expect(sync?.description).toContain(JabisuSync.NOTICE_TEXT)
+    // Each question first says why it is asked.
+    for (const field of first ?? []) expect(field.description?.startsWith("왜 묻나요?")).toBe(true)
     expect(JabisuSync.form("home")?.map((field) => field.key)).toEqual([JabisuSync.SYNC_FIELD])
     expect(JabisuSync.form("office")).toBeUndefined()
   })

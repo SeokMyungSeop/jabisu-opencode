@@ -351,6 +351,14 @@ export function classify(input: { readonly title?: string; readonly text: Text }
 export const PC_FIELD = "pc"
 export const SYNC_FIELD = "sync"
 
+// Each question first says why it is asked (명상, 2026-12-08); the notice itself is unchanged, so its version stays.
+const PC_WHY = [
+  "왜 묻나요? 대화 연동을 켜면 대화를 자비수 계정에 보관해서 다른 PC에서도 이어 볼 수 있어요. 그런데 사무실 PC의 대화에는 업무 자료가 섞이기 쉬워요. 그래서 사무실 PC에서는 대화를 하나도 올리지 않으려고 먼저 여쭤봐요.",
+  "이 PC에서 처음 한 번만 물어요.",
+].join("\n")
+const SYNC_WHY =
+  "왜 묻나요? 대화를 자비수 서버에 보관하는 일이라, 켜기 전에 꼭 동의를 받아요. 켜지 않으면 대화는 이 PC에만 있어요."
+
 /**
  * The questions the connect dialog asks first: the kind of PC (only until it was answered once on this PC) and, on 내
  * PC, whether to keep conversations, with the notice above the choices.
@@ -360,7 +368,7 @@ export function form(known: PcKind | undefined): Form.Fields | undefined {
     type: "string" as const,
     key: SYNC_FIELD,
     title: "대화 연동을 켤까요?",
-    description: NOTICE_TEXT,
+    description: `${SYNC_WHY}\n\n${NOTICE_TEXT}`,
     required: true,
     options: [
       { label: "켜기", value: "on", description: "다른 PC에서도 이 PC의 대화를 볼 수 있어요." },
@@ -374,18 +382,18 @@ export function form(known: PcKind | undefined): Form.Fields | undefined {
       type: "string" as const,
       key: PC_FIELD,
       title: "이 PC는 어떤 PC인가요?",
-      description: "PC마다 처음 한 번만 물어요. 사무실 PC를 고르면 이 PC의 대화는 하나도 올리지 않아요.",
+      description: PC_WHY,
       required: true,
       options: [
         {
           label: "내 PC",
           value: "home",
-          description: "올려도 되는 대화는 계정에 보관해서 다른 PC에서도 볼 수 있어요.",
+          description: "민감한 내용이 없는 대화만 계정에 보관해요. 연동을 켤지는 다음 질문에서 정해요.",
         },
         {
           label: "사무실 PC",
           value: "office",
-          description: "이 PC의 대화는 올리지 않아요. 다른 PC의 대화를 보는 것은 돼요.",
+          description: "이 PC의 대화는 하나도 올리지 않아요. 다른 PC에서 보관한 대화를 보는 것은 돼요.",
         },
       ],
     },
