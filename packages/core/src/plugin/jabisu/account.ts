@@ -10,6 +10,7 @@ import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Integration } from "../../integration.js"
 import { IntegrationConnection } from "../../integration/connection.js"
+import { SessionCompaction } from "../../session/compaction.js"
 
 // 자비수 계정: the person signs in to 명상's relay server (gateway) the way the ChatGPT and OpenCode Console sign-ins
 // work (OAuth device flow, RFC 8628), and the server decides which models the account may use. A free account sees
@@ -53,6 +54,8 @@ const Listing = Schema.Struct({
   name: Schema.optional(Schema.String),
   context_length: Schema.optional(Schema.Number),
   max_output_tokens: Schema.optional(Schema.Number),
+  /** Tokens at which the server wants the conversation summarized, below the model's window. */
+  compact_at: Schema.optional(Schema.Number),
 })
 const Models = Schema.Struct({ data: Schema.Array(Listing) })
 
@@ -83,6 +86,25 @@ export function deviceName(platform: NodeJS.Platform = process.platform) {
   if (platform === "win32") return "Windows PC"
   if (platform === "darwin") return "Mac"
   return "Linux PC"
+}
+
+/**
+ * The input limit that makes the engine summarize a conversation once it reaches `compactAt` tokens, found with the
+ * engine's own rule (so a change to that rule carries over), or undefined when the window alone already summarizes no
+ * later than that. The largest such limit is used, so the summary never comes later than the server asked.
+ */
+export function inputFor(limit: { readonly context: number; readonly output: number }, compactAt: number | undefined) {
+  if (compactAt === undefined || !Number.isFinite(compactAt) || compactAt <= 0) return undefined
+  const at = (input: number) => SessionCompaction.calculateCeiling({ ...limit, input }, undefined)
+  if (at(limit.context) <= compactAt) return undefined
+  let low = 1
+  let high = limit.context
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (at(middle) <= compactAt) low = middle
+    else high = middle - 1
+  }
+  return low
 }
 
 /** The server's base URL from the environment, without a trailing slash, or undefined when unset or not HTTP(S). */
@@ -235,7 +257,9 @@ export const Plugin = define<HttpClient.HttpClient | Bus.Service | Scope.Scope>(
         providers.models.update(ID, listed.id, (model) => {
           model.name = listed.name ?? listed.id
           model.capabilities = { tools: true, input: ["text"], output: ["text"] }
-          model.limit = { context: listed.context_length ?? CONTEXT, output: listed.max_output_tokens ?? OUTPUT }
+          const limit = { context: listed.context_length ?? CONTEXT, output: listed.max_output_tokens ?? OUTPUT }
+          const input = inputFor(limit, listed.compact_at)
+          model.limit = input === undefined ? limit : { ...limit, input }
         })
     })
 

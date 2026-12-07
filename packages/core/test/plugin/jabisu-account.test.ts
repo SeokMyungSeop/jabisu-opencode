@@ -12,6 +12,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { JabisuAccount } from "@opencode/core/plugin/jabisu/account"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
+import { SessionCompaction } from "@opencode/core/session/compaction"
 import { withEnv } from "../fixture/env"
 import { drain } from "../lib/clock"
 import { testEffect } from "../lib/effect"
@@ -53,7 +54,7 @@ const NAMES: Record<string, string> = {
 }
 
 /** A stand-in for 명상's gateway, speaking the promises in its README. */
-function gateway(options: { waits?: string[]; refused?: string } = {}) {
+function gateway(options: { waits?: string[]; refused?: string; beta?: boolean } = {}) {
   const state = {
     plan: "free" as "free" | "paid",
     waits: [...(options.waits ?? [])],
@@ -115,11 +116,17 @@ function gateway(options: { waits?: string[]; refused?: string } = {}) {
       return Response.json({ id: "acct_1", email: "test@jabisu.kr", name: "시험", plan: state.plan }, { headers })
     if (url.pathname === "/v1/models") {
       const ids = state.plan === "paid" ? ["jabisu-basic", "jabisu-careful"] : ["jabisu-free"]
+      const data = ids.map((id) => ({ id, name: NAMES[id], context_length: 400000, max_output_tokens: 32000 }))
+      // 자비수 베타 holds 0.5M tokens and is summarized from 0.4M.
+      const beta = {
+        id: "jabisu-beta",
+        name: "자비수 베타",
+        context_length: 500000,
+        max_output_tokens: 32000,
+        compact_at: 400000,
+      }
       return Response.json(
-        {
-          object: "list",
-          data: ids.map((id) => ({ id, name: NAMES[id], context_length: 400000, max_output_tokens: 32000 })),
-        },
+        { object: "list", data: options.beta && state.plan === "free" ? [...data, beta] : data },
         { headers },
       )
     }
@@ -386,6 +393,43 @@ describe("JabisuAccount", () => {
         }).pipe(inProcess(server)),
       )
     },
+  )
+
+  it.effect("sets the input limit so the engine summarizes exactly where the server asks, and nowhere else", () => {
+    const server = gateway({ beta: true })
+    return withEnv(URL_ENV, () =>
+      Effect.gen(function* () {
+        yield* connected()
+        yield* addPlugin().pipe(inProcess(server))
+        yield* drain
+        const models = yield* Model.Service
+        const beta = required(yield* models.get(providerID, Model.ID.make("jabisu-beta")))
+        expect(beta.name).toBe("자비수 베타")
+        expect(beta.limit).toMatchObject({ context: 500000, output: 32000 })
+        expect(SessionCompaction.calculateCeiling(beta.limit, undefined)).toBe(400000)
+        const free = required(yield* models.get(providerID, Model.ID.make("jabisu-free")))
+        expect(free.limit).toEqual({ context: 400000, output: 32000 })
+      }).pipe(inProcess(server)),
+    )
+  })
+
+  it.effect(
+    "leaves the input limit alone when the server's point is missing, invalid or not before the engine's own",
+    () =>
+      Effect.sync(() => {
+        const limit = { context: 500000, output: 32000 }
+        expect(JabisuAccount.inputFor(limit, undefined)).toBeUndefined()
+        expect(JabisuAccount.inputFor(limit, 0)).toBeUndefined()
+        expect(JabisuAccount.inputFor(limit, Number.NaN)).toBeUndefined()
+        expect(JabisuAccount.inputFor(limit, 450000)).toBeUndefined()
+        for (const at of [100000, 250000, 399999, 400000, 424999]) {
+          const input = JabisuAccount.inputFor(limit, at)
+          expect(SessionCompaction.calculateCeiling({ ...limit, input }, undefined)).toBeLessThanOrEqual(at)
+          expect(SessionCompaction.calculateCeiling({ ...limit, input: (input ?? 0) + 1 }, undefined)).toBeGreaterThan(
+            at,
+          )
+        }
+      }),
   )
 
   it.effect("names only the kind of computer, never the PC's own name", () =>
