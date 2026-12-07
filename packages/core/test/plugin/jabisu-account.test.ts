@@ -10,6 +10,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { JabisuAccount } from "@opencode/core/plugin/jabisu/account"
+import { JabisuSync } from "@opencode/core/plugin/jabisu/sync"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
 import { SessionCompaction } from "@opencode/core/session/compaction"
@@ -68,6 +69,8 @@ function gateway(options: { waits?: string[]; refused?: string; beta?: boolean }
     issued: 0,
     revoked: false,
     authorization: [] as (string | null)[],
+    // Notices the app agreed to when turning keeping conversations on.
+    agreed: [] as unknown[],
   }
   const tokens = () => {
     state.issued++
@@ -112,6 +115,16 @@ function gateway(options: { waits?: string[]; refused?: string; beta?: boolean }
         { status: 401 },
       )
     const headers = { "x-jabisu-plan": state.plan }
+    if (url.pathname === "/v1/sync/on") {
+      const body = (await request.json()) as { notice?: string }
+      state.agreed.push(body)
+      if (body.notice !== JabisuSync.NOTICE)
+        return Response.json(
+          { error: { type: "jabisu_sync_notice", message: "지금 안내에 동의해야 해요." } },
+          { status: 409 },
+        )
+      return Response.json({ enabled: true, notice: JabisuSync.NOTICE }, { headers })
+    }
     if (url.pathname === "/api/user")
       return Response.json({ id: "acct_1", email: "test@jabisu.kr", name: "시험", plan: state.plan }, { headers })
     if (url.pathname === "/v1/models") {
@@ -196,13 +209,14 @@ describe("JabisuAccount", () => {
       Effect.gen(function* () {
         yield* addPlugin().pipe(inProcess(server))
         const integrations = yield* Integration.Service
+        // A PC that was never asked is asked its kind before the sign-in.
         expect((yield* integrations.get(integrationID))?.methods).toEqual([
-          { id: methodID, type: "oauth", label: "자비수 계정으로 로그인" },
+          { id: methodID, type: "oauth", label: "자비수 계정으로 로그인", form: JabisuSync.form(undefined) },
         ])
         expect(yield* listed()).toEqual([])
 
         const attempt = yield* integrations.oauth
-          .connect({ integrationID, methodID, answer: {} })
+          .connect({ integrationID, methodID, answer: { pc: "office" } })
           .pipe(inProcess(server))
         expect(attempt.url).toBe("http://gateway.test/device?code=BCDF-GHJK")
         expect(attempt.instructions).toBe("브라우저에 나온 코드가 BCDF-GHJK인지 확인하고 「연결하기」를 눌러 주세요.")
@@ -239,6 +253,41 @@ describe("JabisuAccount", () => {
     )
   })
 
+  it.effect("asks the kind of PC once, and keeps conversations only once 내 PC agrees to the notice", () => {
+    const server = gateway()
+    return withEnv(URL_ENV, () =>
+      Effect.gen(function* () {
+        const integrations = yield* Integration.Service
+        const signIn = (answer: Record<string, string>) =>
+          Effect.gen(function* () {
+            const attempt = yield* integrations.oauth.connect({ integrationID, methodID, answer })
+            const status = () => integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })
+            for (let round = 0; round < 40 && (yield* status()).status === "pending"; round++) yield* drain
+            return (yield* status()).status
+          })
+        yield* addPlugin()
+
+        // An unanswered question stops the sign-in before the server is asked anything.
+        const missing = yield* integrations.oauth.connect({ integrationID, methodID, answer: {} }).pipe(Effect.flip)
+        expect(String(missing)).toContain("pc")
+        expect(server.state.requests).toEqual([])
+
+        expect(yield* signIn({ pc: "home", sync: "on" })).toBe("complete")
+        expect(server.state.agreed).toEqual([{ notice: JabisuSync.NOTICE }])
+        expect(server.state.authorization.at(-1)).toBe("Bearer jba_1")
+
+        // The app started again asks only whether to keep conversations, now that the PC's kind is known.
+        yield* addPlugin()
+        const methods = (yield* integrations.get(integrationID))?.methods
+        expect(methods?.[0]?.type === "oauth" ? methods[0].form?.map((field) => field.key) : undefined).toEqual([
+          JabisuSync.SYNC_FIELD,
+        ])
+        expect(yield* signIn({ sync: "off" })).toBe("complete")
+        expect(server.state.agreed).toHaveLength(1)
+      }).pipe(inProcess(server)),
+    )
+  })
+
   for (const [error, message] of [
     ["access_denied", "브라우저에서 연결을 취소했어요. 다시 연결해 주세요."],
     ["expired_token", "연결 시간이 지났어요. 다시 연결해 주세요."],
@@ -250,7 +299,7 @@ describe("JabisuAccount", () => {
           yield* addPlugin().pipe(inProcess(server))
           const integrations = yield* Integration.Service
           const attempt = yield* integrations.oauth
-            .connect({ integrationID, methodID, answer: {} })
+            .connect({ integrationID, methodID, answer: { pc: "office" } })
             .pipe(inProcess(server))
           yield* TestClock.adjust("5 seconds")
           yield* drain

@@ -2,6 +2,7 @@ export * as JabisuAccount from "./account.js"
 
 import { Clock, Duration, Effect, FiberHandle, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import type { Form } from "@opencode/schema/form"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHttpResponse } from "@opencode/plugin/effect/session"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -10,7 +11,9 @@ import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Integration } from "../../integration.js"
 import { IntegrationConnection } from "../../integration/connection.js"
+import { Session } from "../../session.js"
 import { SessionCompaction } from "../../session/compaction.js"
+import { JabisuSync } from "./sync.js"
 
 // 자비수 계정: the person signs in to 명상's relay server (gateway) the way the ChatGPT and OpenCode Console sign-ins
 // work (OAuth device flow, RFC 8628), and the server decides which models the account may use. A free account sees
@@ -120,16 +123,27 @@ export function server(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 
+/** What the connect method asks first, and what it does with the answers once the account is connected. */
+export type Questions = {
+  readonly form: ReturnType<typeof JabisuSync.form>
+  readonly connected: (answer: Form.Answer, account: JabisuSync.Connected) => Effect.Effect<void>
+}
+
 /** The connect method: a device sign-in on the server, and the refresh that keeps the connection alive. */
-export function oauth(http: HttpClient.HttpClient, base: string) {
+export function oauth(http: HttpClient.HttpClient, base: string, questions?: Questions) {
   // Each refresh token works once: the server cuts a connection whose used token comes back. Refreshes therefore run
   // one at a time, and a caller still holding the token that was just exchanged gets the result of that exchange.
   const once = Semaphore.makeUnsafe(1)
   const exchanged = new Map<string, Credential.OAuth>()
   return {
     integrationID: Integration.ID.make(ID),
-    method: { id: methodID, type: "oauth", label: "자비수 계정으로 로그인" },
-    authorize: () =>
+    method: {
+      id: methodID,
+      type: "oauth",
+      label: "자비수 계정으로 로그인",
+      ...(questions?.form ? { form: questions.form } : {}),
+    },
+    authorize: (answer) =>
       Effect.gen(function* () {
         const device = yield* post(http, `${base}/auth/device/code`, { device_name: deviceName() }, Device)
         const url = yield* Effect.try({
@@ -147,7 +161,12 @@ export function oauth(http: HttpClient.HttpClient, base: string) {
           mode: "auto" as const,
           url: url.href,
           instructions: `브라우저에 나온 코드가 ${device.user_code}인지 확인하고 「연결하기」를 눌러 주세요.`,
-          callback: poll(http, base, device.device_code, Duration.seconds(device.interval)),
+          callback: poll(http, base, device.device_code, Duration.seconds(device.interval)).pipe(
+            Effect.tap((credential) => {
+              const account = connected(credential, base)
+              return questions && account ? questions.connected(answer ?? {}, account) : Effect.void
+            }),
+          ),
         }
       }),
     refresh: (credential) =>
@@ -188,13 +207,14 @@ type Snapshot<C extends Connection = Connection> = {
   readonly plan: string | undefined
 }
 
-export const Plugin = define<HttpClient.HttpClient | Bus.Service | Scope.Scope>({
+export const Plugin = define<HttpClient.HttpClient | Bus.Service | Session.Service | Scope.Scope>({
   id: "jabisu.account",
   effect: Effect.fn(function* (ctx) {
     if (ctx.app.channel !== "jabisu") return
     const base = server()
     if (!base) return
     const bus = yield* Bus.Service
+    const sessions = yield* Session.Service
     const client = yield* HttpClient.HttpClient
     const http = HttpClient.mapRequest(client, HttpClientRequest.setHeader("User-Agent", App.useragent(ctx.app)))
     const scope = yield* Scope.Scope
@@ -205,11 +225,20 @@ export const Plugin = define<HttpClient.HttpClient | Bus.Service | Scope.Scope>(
     // When the last model-list load started, so a burst of rejected answers shares one check.
     let checked = Number.NEGATIVE_INFINITY
 
+    // The PC kind is asked once per PC; the answer is kept with this plugin's data, not with the account.
+    const known = yield* JabisuSync.pc(ctx.storage)
+    const questions: Questions = {
+      form: JabisuSync.form(known?.kind),
+      connected: (answer, account) =>
+        JabisuSync.remember({ http, storage: ctx.storage }, answer, account).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failed to record the 자비수 account's answers", { cause })),
+        ),
+    }
     yield* ctx.integration.transform((editor) => {
       editor.update(ID, (integration) => {
         integration.name = NAME
       })
-      editor.method.update(oauth(http, base))
+      editor.method.update(oauth(http, base, questions))
     })
 
     const load = Effect.fn("JabisuAccount.load")(function* () {
@@ -314,12 +343,23 @@ export const Plugin = define<HttpClient.HttpClient | Bus.Service | Scope.Scope>(
         onlyIfMissing: true,
       })
     })
+    // 대화 연동: the conversations of this folder that may be kept go to the account after every turn.
+    const account = ctx.integration.connection.active(ID).pipe(
+      Effect.flatMap((connection) =>
+        connection ? ctx.integration.connection.resolve(connection) : Effect.succeed(undefined),
+      ),
+      Effect.map((credential) => (credential?.type === "oauth" ? connected(credential, base) : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    )
+    const sync = yield* JabisuSync.start({ http, storage: ctx.storage, bus, sessions, location: ctx.location, account })
+
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),
-      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()))),
+      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()), Effect.andThen(sync.catchUp()))),
       Effect.forkScoped({ startImmediately: true }),
     )
     yield* poll()
+    yield* sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }))
   }),
 })
 
@@ -388,6 +428,14 @@ function credential(http: HttpClient.HttpClient, base: string, token: typeof Tok
       metadata: { server: base, accountID: user.id, email: user.email, ...(user.name ? { name: user.name } : {}) },
     })
   })
+}
+
+/** The account a credential belongs to, with its token, or undefined for a credential without an account. */
+function connected(credential: Credential.Value, fallback: string): JabisuSync.Connected | undefined {
+  if (credential.type !== "oauth") return undefined
+  const accountID = credential.metadata?.accountID
+  if (typeof accountID !== "string" || !accountID) return undefined
+  return { server: serverOf(credential, fallback), accountID, access: credential.access }
 }
 
 /** The server a credential signed in to; one saved before the server moved keeps working with the current one. */

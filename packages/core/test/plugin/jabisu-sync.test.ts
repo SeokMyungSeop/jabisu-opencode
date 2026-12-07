@@ -1,0 +1,550 @@
+import { describe, expect, test } from "bun:test"
+import { DateTime, Effect, Exit, Schema } from "effect"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { JabisuSync } from "@opencode/core/plugin/jabisu/sync"
+import type { Session } from "@opencode/core/session"
+import { SessionMessage } from "@opencode/core/session/message"
+
+const decode = Schema.decodeUnknownSync(SessionMessage.Info)
+const model = { providerID: "jabisu-account", id: "jabisu-free" }
+const DIRECTORY = "C:\\Users\\test\\Documents\\자비수 작업실\\보고서"
+const SERVER = "http://gateway.test"
+const ACCOUNT = { server: SERVER, accountID: "acct_1", access: "jba_1" }
+const AGREED = 1_000
+
+let next = 0
+const id = () => `msg_${String(++next).padStart(6, "0")}`
+
+const user = (text: string, extra: Record<string, unknown> = {}) =>
+  decode({ id: id(), type: "user", text, time: { created: 2_000 + next }, ...extra })
+const answer = (content: unknown[], extra: Record<string, unknown> = {}) =>
+  decode({
+    id: id(),
+    type: "assistant",
+    agent: "build",
+    model,
+    content,
+    finish: "stop",
+    time: { created: 2_000 + next, completed: 2_001 + next },
+    ...extra,
+  })
+const said = (text: string) => ({ type: "text", text })
+const idle = () => decode({ id: id(), type: "idle", outcome: "succeeded", time: { created: 2_000 + next } })
+
+/** A conversation the way the engine hands it to the plugin. */
+function conversation(input: {
+  readonly id?: string
+  readonly title?: string
+  readonly created?: number
+  readonly parentID?: string
+  readonly messages: SessionMessage.Info[]
+}) {
+  let updated = 5_000
+  const value = {
+    id: input.id ?? "ses_one",
+    title: input.title,
+    parentID: input.parentID,
+    agent: "build",
+    model,
+    location: { directory: DIRECTORY },
+    time: { created: DateTime.makeUnsafe(input.created ?? 2_000), updated: DateTime.makeUnsafe(updated) },
+    messages: input.messages,
+  }
+  return {
+    value,
+    add(...messages: SessionMessage.Info[]) {
+      value.messages.push(...messages)
+      value.time = { ...value.time, updated: DateTime.makeUnsafe(++updated) }
+    },
+    rename(title: string) {
+      value.title = title
+      value.time = { ...value.time, updated: DateTime.makeUnsafe(++updated) }
+    },
+  }
+}
+
+type Conversation = ReturnType<typeof conversation>
+
+/** A stand-in for the gateway's 대화 연동 promises (gateway README, 「대화 연동」). */
+function vault() {
+  const state = {
+    enabled: true,
+    requests: [] as { method: string; path: string; body?: Record<string, any> }[],
+    conversations: new Map<
+      string,
+      {
+        rev: number
+        seq: number
+        deleted: boolean
+        title: string
+        messages: { id: string; seq: number; data: unknown }[]
+      }
+    >(),
+    // The next upload is saved but its answer never arrives.
+    lose: false,
+  }
+  const fetch = async (request: Request) => {
+    const url = new URL(request.url)
+    const body: any = request.method === "PUT" || request.method === "POST" ? await request.json() : undefined
+    state.requests.push({ method: request.method, path: url.pathname, ...(body ? { body } : {}) })
+    const refuse = (status: number, type: string, jabisu?: unknown) =>
+      Response.json({ error: { type, message: type, ...(jabisu ? { jabisu } : {}) } }, { status })
+    if (!state.enabled) return refuse(409, "jabisu_sync_off")
+    const conversationID = decodeURIComponent(url.pathname.replace("/v1/sync/conversations/", ""))
+    const found = state.conversations.get(conversationID)
+    if (request.method === "DELETE") {
+      if (!found || found.deleted) return refuse(404, "jabisu_sync_missing")
+      found.deleted = true
+      found.messages = []
+      return Response.json({ deleted: true })
+    }
+    if (request.method !== "PUT") return new Response("Not found", { status: 404 })
+    const current = found ?? { rev: 0, seq: 0, deleted: false, title: "", messages: [] }
+    if (current.deleted) return refuse(410, "jabisu_sync_gone")
+    if (body.base_rev !== current.rev)
+      return refuse(409, "jabisu_sync_conflict", {
+        rev: current.rev,
+        seq: current.seq,
+        news: { messages: current.messages.filter((each) => each.seq > body.after_seq), more: false },
+      })
+    for (const removed of body.removed) current.messages = current.messages.filter((each) => each.id !== removed)
+    for (const piece of body.messages) {
+      current.seq++
+      const at = current.messages.findIndex((each) => each.id === piece.id)
+      if (at >= 0) current.messages[at] = { ...piece, seq: current.seq }
+      else current.messages.push({ ...piece, seq: current.seq })
+    }
+    current.rev++
+    current.title = body.title
+    state.conversations.set(conversationID, current)
+    if (state.lose) {
+      state.lose = false
+      throw new Error("the answer was lost")
+    }
+    return Response.json({ rev: current.rev, seq: current.seq, used_bytes: 1, limit_bytes: 2 })
+  }
+  const http = HttpClient.make((request) =>
+    HttpClientRequest.toWeb(request).pipe(
+      Effect.orDie,
+      // A lost answer surfaces as a failed request, the way a dropped connection does.
+      Effect.flatMap((web) => Effect.promise(async () => fetch(web))),
+      Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+    ),
+  )
+  return { state, http }
+}
+
+function memory(initial: Record<string, unknown> = {}) {
+  const values = new Map<string, unknown>(Object.entries(initial))
+  return {
+    values,
+    get: (key: string) => Effect.succeed(values.get(key) as never),
+    set: (key: string, value: unknown) => Effect.sync(() => void values.set(key, value)),
+    remove: (key: string) => Effect.sync(() => void values.delete(key)),
+  }
+}
+
+const HOME = { [JabisuSync.keys.pc]: { kind: "home", origin: "pc_home", at: 0 } }
+const AGREEMENT = { [JabisuSync.keys.consent("acct_1")]: { notice: JabisuSync.NOTICE, at: AGREED } }
+
+function setup(options: { readonly storage?: Record<string, unknown>; readonly conversations: Conversation[] }) {
+  const server = vault()
+  const storage = memory(options.storage ?? { ...HOME, ...AGREEMENT })
+  const byID = new Map(options.conversations.map((each) => [each.value.id, each]))
+  const sessions = {
+    get: (sessionID: string) => {
+      const found = byID.get(sessionID)
+      return found ? Effect.succeed(found.value as unknown as Session.Info) : Effect.fail(new Error("missing"))
+    },
+    messages: (input: { sessionID: string }) => Effect.succeed(byID.get(input.sessionID)?.value.messages ?? []),
+  } as unknown as Session.Interface
+  const deps = {
+    http: server.http,
+    storage,
+    sessions,
+    location: { directory: DIRECTORY } as Session.Info["location"],
+    account: Effect.succeed(ACCOUNT),
+  }
+  const keep = (sessionID = "ses_one") => Effect.runPromise(JabisuSync.keep(deps, sessionID).pipe(Effect.exit))
+  const forget = (sessionID = "ses_one") => Effect.runPromise(JabisuSync.forget(deps, sessionID))
+  const record = (sessionID = "ses_one") => storage.values.get(JabisuSync.keys.kept("acct_1", sessionID)) as any
+  const puts = () => server.state.requests.filter((each) => each.method === "PUT")
+  return { server, storage, keep, forget, record, puts }
+}
+
+describe("JabisuSync.textOnly", () => {
+  test("keeps the questions and the answer text, and leaves tools, reasoning and the engine's own notes here", () => {
+    const mention = "@C:\\Users\\홍길동\\Documents\\비밀\\보고서.hwpx"
+    const asked = `보고서를 요약해 줘 ${mention}`
+    const question = user(asked, {
+      files: [
+        {
+          data: "aGVsbG8=",
+          mime: "application/octet-stream",
+          source: { type: "uri", uri: "file:///C:/Users/홍길동/Documents/비밀/보고서.hwpx" },
+          name: "보고서.hwpx",
+          mention: { start: asked.indexOf("@"), end: asked.length, text: mention },
+        },
+      ],
+    })
+    const reply = answer(
+      [
+        { type: "reasoning", text: "파일 내용을 보니 내부 사정이..." },
+        {
+          type: "tool",
+          id: "call_1",
+          name: "read",
+          state: {
+            status: "completed",
+            input: { path: "C:\\Users\\홍길동\\Documents\\비밀\\보고서.hwpx" },
+            content: [{ type: "text", text: "파일 원문 전체" }],
+          },
+          time: { created: 2_000 },
+        },
+        said("요약했어요. 결과는 C:\\Users\\홍길동\\Documents\\자비수 작업실\\요약.md에 저장했어요."),
+      ],
+      { native: { encrypted: "provider data" }, snapshot: { files: ["보고서.hwpx"] } },
+    )
+    const toolsOnly = answer([
+      {
+        type: "tool",
+        id: "call_2",
+        name: "grep",
+        state: { status: "completed", input: { pattern: "x" }, content: [{ type: "text", text: "결과" }] },
+        time: { created: 2_000 },
+      },
+    ])
+    const notes = [
+      decode({ id: id(), type: "system", text: "시스템 안내", time: { created: 2_000 } }),
+      decode({ id: id(), type: "synthetic", text: "합성 메시지", time: { created: 2_000 } }),
+      decode({
+        id: id(),
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        summary: "지금까지의 요약",
+        time: { created: 2_000 },
+      }),
+      decode({
+        id: id(),
+        type: "shell",
+        shellID: "sh_1",
+        command: "dir",
+        status: "exited",
+        time: { created: 2_000 },
+      }),
+    ]
+    const unfinished = answer([said("아직 쓰는 중")], { time: { created: 2_000 } })
+    const end = idle()
+
+    // The step that only searched comes first; its tool is named on the answer that follows.
+    const text = JabisuSync.textOnly([question, toolsOnly, reply, ...notes, unfinished, end])
+    expect(text.pieces.map((piece) => piece.id)).toEqual([question.id, reply.id, end.id])
+    expect(text.pieces[0]?.data).toEqual({
+      id: question.id,
+      type: "user",
+      text: "보고서를 요약해 줘 @보고서.hwpx",
+      time: { created: DateTime.toEpochMillis(question.time.created) },
+    })
+    expect(text.pieces[1]?.data).toMatchObject({
+      type: "assistant",
+      content: [{ type: "text", text: "요약했어요. 결과는 요약.md에 저장했어요." }],
+      metadata: { jabisu: { tools: ["grep", "read"] } },
+    })
+    const serialized = JSON.stringify(text.pieces)
+    for (const left of [
+      "홍길동",
+      "비밀",
+      "자비수 작업실",
+      "파일 원문",
+      "내부 사정",
+      "provider data",
+      "snapshot",
+      "call_1",
+      "시스템 안내",
+      "합성 메시지",
+      "지금까지의 요약",
+      "아직 쓰는 중",
+    ])
+      expect(serialized).not.toContain(left)
+    expect(text.attachments).toEqual([{ mime: "application/octet-stream", bytes: 5 }])
+    // What goes up decodes as the engine's own messages, so another PC can rebuild the conversation from it.
+    for (const piece of text.pieces) expect(() => decode(piece.data)).not.toThrow()
+  })
+
+  test("takes the folders out of local paths and leaves the file names and the words around them", () => {
+    expect(JabisuSync.withoutPaths("C:\\Users\\홍길동\\Desktop\\a.txt 와 D:\\자료\\b.txt")).toBe("a.txt 와 b.txt")
+    expect(JabisuSync.withoutPaths("경로: `C:/Users/me/My Documents/c.hwpx` 열기")).toBe("경로: `c.hwpx` 열기")
+    expect(JabisuSync.withoutPaths("\\\\fileserver\\공유\\팀\\d.xlsx 확인")).toBe("d.xlsx 확인")
+    expect(JabisuSync.withoutPaths("file:///C:/Users/me/e.pdf")).toBe("e.pdf")
+    expect(JabisuSync.withoutPaths("/Users/me/Downloads/f.png 와 /home/me/g.png")).toBe("f.png 와 g.png")
+    expect(JabisuSync.withoutPaths("https://example.com/a/b/c 와 src/app/main.ts")).toBe(
+      "https://example.com/a/b/c 와 src/app/main.ts",
+    )
+  })
+})
+
+describe("JabisuSync.classify", () => {
+  const judge = (questions: string[], extra: Partial<JabisuSync.Text> = {}, title?: string) =>
+    JabisuSync.classify({ title, text: { pieces: [], questions, answers: [], attachments: [], ...extra } })
+
+  test("keeps clearly sensitive conversations on this PC", () => {
+    const cases: [string, string][] = [
+      ["resident-number", "주민번호는 900101-1234567이에요"],
+      ["resident-number", "9001011234567"],
+      ["phone", "연락처 010-1234-5678"],
+      ["phone", "사무실 044-300-1234로 전화"],
+      ["card", "카드 4111 1111 1111 1111"],
+      ["account", "이 계좌로 이체해 주세요: 110-123-456789"],
+      ["license", "면허번호 11-12-345678-90"],
+      ["passport", "여권 번호 M12345678"],
+      ["address", "한누리대로 2130, 101동 1203호"],
+      ["secret", "OPENROUTER_API_KEY=sk-or-v1-0123456789abcdef0123456789abcdef"],
+      ["secret", "비밀번호: hunter2!!"],
+      ["secret", "토큰 jba_abcdefghijklmnopqrstu"],
+      ["marker", "이 문서는 대외비예요"],
+      ["document-number", "교육정책과-1234(2026. 2. 1.) 관련"],
+    ]
+    for (const [reason, words] of cases) expect(judge([words])).toEqual({ verdict: "local", reasons: [reason] })
+    expect(judge([], {}, "010-9876-5432 연락")).toEqual({ verdict: "local", reasons: ["phone"] })
+    expect(judge(["사진"], { attachments: [{ mime: "image/png", bytes: 11 * 1024 * 1024 }] })).toEqual({
+      verdict: "local",
+      reasons: ["large-attachment"],
+    })
+  })
+
+  test("asks about conversations that might be sensitive", () => {
+    expect(judge(["메일은 someone@example.com"]).reasons).toEqual(["email"])
+    expect(judge(["김민수 주무관, 이영희 사무관, 박철수 과장이 참석"]).reasons).toEqual(["people"])
+    expect(judge(["1,000원 2,000원 3,000원 4만 원 5억 원"]).reasons).toEqual(["amounts"])
+    expect(judge(["수신: 각 부서장\n붙임 1. 계획서 1부.  끝."]).reasons).toEqual(["draft"])
+    expect(judge(["이 그림 봐 줘"], { attachments: [{ mime: "image/png", bytes: 100 }] }).reasons).toEqual([
+      "attachment",
+    ])
+    expect(judge(["가".repeat(3001)]).reasons).toEqual(["pasted-document"])
+    expect(judge([], { answers: ["가".repeat(5000)] }).verdict).toBe("ok")
+    // A marking in an answer may be advice rather than a label: the person is asked, and nothing goes up meanwhile.
+    expect(judge(["무료 모델에 넣어도 돼?"], { answers: ["비공개 자료는 넣지 마세요."] })).toEqual({
+      verdict: "ask",
+      reasons: ["marker-in-answer"],
+    })
+    expect(judge(["무료 모델에 넣어도 돼?"], { answers: ["연락처는 010-1234-5678이에요."] }).verdict).toBe("local")
+    for (const words of [["메일은 a@b.co"], ["김민수 주무관, 이영희 사무관, 박철수 과장"]])
+      expect(judge(words).verdict).toBe("ask")
+  })
+
+  test("lets ordinary conversations through, including dates, prices and numbers that only look alike", () => {
+    for (const words of [
+      "2026-12-08에 이체 예정이에요",
+      "주문 번호 1234-5678-9012-3456은 카드 번호가 아니에요",
+      "세종시청 대표 번호는 044-120이에요",
+      "sk-or-v1-로 시작하는 키를 넣으세요",
+      "비밀번호를 바꾸는 방법을 알려 줘",
+      "가격은 15,000원이에요",
+      "김민수 주무관에게 물어봐",
+      "ISBN 9788912345678",
+    ])
+      expect(judge([words])).toEqual({ verdict: "ok", reasons: [] })
+  })
+})
+
+describe("JabisuSync.form", () => {
+  test("asks the kind of PC once, and on 내 PC whether to keep conversations, with the notice", () => {
+    const first = JabisuSync.form(undefined)
+    expect(first?.map((field) => field.key)).toEqual([JabisuSync.PC_FIELD, JabisuSync.SYNC_FIELD])
+    const sync = first?.[1]
+    expect(sync?.type === "string" ? sync.when : undefined).toEqual([{ key: "pc", op: "eq", value: "home" }])
+    expect(sync?.description).toContain(JabisuSync.NOTICE)
+    expect(JabisuSync.form("home")?.map((field) => field.key)).toEqual([JabisuSync.SYNC_FIELD])
+    expect(JabisuSync.form("office")).toBeUndefined()
+  })
+})
+
+describe("JabisuSync.keep", () => {
+  test("keeps a new conversation's words, then only what each turn adds", async () => {
+    const one = conversation({
+      title: "회의 준비",
+      messages: [user("회의 안건을 정리해 줘"), answer([said("세 가지예요.")]), idle()],
+    })
+    const { keep, record, puts, server } = setup({ conversations: [one] })
+    await keep()
+    expect(puts()).toHaveLength(1)
+    const first = puts()[0]!
+    expect(first.path).toBe("/v1/sync/conversations/ses_one")
+    expect(first.body).toMatchObject({ base_rev: 0, after_seq: 0, title: "회의 준비", origin: "pc_home", removed: [] })
+    expect(first.body?.info).toEqual({ format: "jabisu-text-1", created: 2_000, agent: "build", model })
+    expect(first.body?.messages.map((piece: { id: string }) => piece.id)).toEqual(one.value.messages.map((m) => m.id))
+    expect(JSON.stringify(first.body)).not.toContain("자비수 작업실")
+    expect(record()).toMatchObject({ status: "kept", rev: 1, seq: 3 })
+
+    // Nothing new: nothing is sent.
+    await keep()
+    expect(puts()).toHaveLength(1)
+
+    one.add(user("두 번째 안건은?"), answer([said("예산이에요.")]), idle())
+    await keep()
+    expect(puts()[1]?.body).toMatchObject({ base_rev: 1, after_seq: 3 })
+    expect(puts()[1]?.body?.messages).toHaveLength(3)
+    expect(server.state.conversations.get("ses_one")?.messages).toHaveLength(6)
+
+    one.rename("회의 안건 정리")
+    await keep()
+    expect(puts()[2]?.body).toMatchObject({ base_rev: 2, title: "회의 안건 정리", messages: [] })
+  })
+
+  test("takes a kept conversation back to this PC once something clearly sensitive shows, for good", async () => {
+    const one = conversation({ messages: [user("일정 정리해 줘"), answer([said("정리했어요.")])] })
+    const { keep, record, server, puts } = setup({ conversations: [one] })
+    await keep()
+    expect(record()?.status).toBe("kept")
+
+    one.add(user("제 번호는 010-1234-5678이에요"), answer([said("알겠어요.")]))
+    await keep()
+    expect(server.state.requests.at(-1)).toEqual({ method: "DELETE", path: "/v1/sync/conversations/ses_one" })
+    expect(record()).toMatchObject({ status: "local", reasons: ["phone"], ids: [] })
+
+    one.add(user("다른 얘기"), answer([said("네.")]))
+    await keep()
+    expect(puts()).toHaveLength(1)
+  })
+
+  test("holds an uncertain conversation until the person answers, sending nothing", async () => {
+    const one = conversation({
+      messages: [user("메일 someone@example.com 로 보낼 글 다듬어 줘"), answer([said("다듬었어요.")])],
+    })
+    const { keep, record, server } = setup({ conversations: [one] })
+    await keep()
+    expect(server.state.requests).toEqual([])
+    expect(record()).toMatchObject({ status: "held", reasons: ["email"] })
+  })
+
+  test("sends nothing from an office PC, without agreement, for older or sub-agent conversations, or before an answer", async () => {
+    const plain = () => [user("안녕"), answer([said("안녕하세요.")])]
+    const cases = [
+      setup({
+        storage: { [JabisuSync.keys.pc]: { kind: "office", origin: "pc", at: 0 }, ...AGREEMENT },
+        conversations: [conversation({ messages: plain() })],
+      }),
+      setup({ storage: HOME, conversations: [conversation({ messages: plain() })] }),
+      setup({ conversations: [conversation({ created: AGREED - 1, messages: plain() })] }),
+      setup({ conversations: [conversation({ parentID: "ses_parent", messages: plain() })] }),
+      // A title given before the first question, then a question still waiting for its answer: nothing to keep yet.
+      setup({ conversations: [conversation({ title: "회의 준비", messages: [] })] }),
+      setup({ conversations: [conversation({ title: "회의 준비", messages: [user("안녕")] })] }),
+      setup({
+        storage: { ...HOME, ...AGREEMENT, [JabisuSync.keys.off("acct_1")]: { at: 1 } },
+        conversations: [conversation({ messages: plain() })],
+      }),
+    ]
+    for (const each of cases) {
+      await each.keep()
+      expect(each.server.state.requests).toEqual([])
+    }
+  })
+
+  test("resumes after an upload whose answer was lost, without sending the same messages twice", async () => {
+    const one = conversation({ messages: [user("첫 질문"), answer([said("첫 답")])] })
+    const { keep, record, server, puts } = setup({ conversations: [one] })
+    server.state.lose = true
+    const lost = await keep()
+    expect(Exit.isFailure(lost)).toBe(true)
+    expect(record()).toBeUndefined()
+
+    one.add(user("두 번째 질문"), answer([said("두 번째 답")]))
+    await keep()
+    expect(puts().map((each) => each.body?.base_rev)).toEqual([0, 0, 1])
+    expect(puts()[2]?.body?.messages).toHaveLength(2)
+    expect(server.state.conversations.get("ses_one")?.messages.map((each) => each.id)).toEqual(
+      one.value.messages.map((m) => m.id),
+    )
+    expect(record()).toMatchObject({ status: "kept", rev: 2, seq: 4 })
+  })
+
+  test("stops when keeping was turned off on the web, and leaves a conversation the person removed there", async () => {
+    const one = conversation({ messages: [user("질문"), answer([said("답")])] })
+    const off = setup({ conversations: [one] })
+    off.server.state.enabled = false
+    await off.keep()
+    expect(off.storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
+    one.add(user("더"), answer([said("네")]))
+    await off.keep()
+    expect(off.puts()).toHaveLength(1)
+
+    const two = conversation({ messages: [user("질문"), answer([said("답")])] })
+    const gone = setup({ conversations: [two] })
+    await gone.keep()
+    gone.server.state.conversations.get("ses_one")!.deleted = true
+    two.add(user("더"), answer([said("네")]))
+    await gone.keep()
+    expect(gone.record()?.status).toBe("gone")
+    two.add(user("또"), answer([said("네")]))
+    await gone.keep()
+    expect(gone.puts()).toHaveLength(2)
+  })
+
+  test("deletes a kept conversation from the account when it is deleted on this PC", async () => {
+    const one = conversation({ messages: [user("질문"), answer([said("답")])] })
+    const { keep, forget, record, server } = setup({ conversations: [one] })
+    await keep()
+    await forget()
+    expect(server.state.requests.at(-1)).toEqual({ method: "DELETE", path: "/v1/sync/conversations/ses_one" })
+    expect(record()).toBeUndefined()
+  })
+})
+
+describe("JabisuSync.remember", () => {
+  const signIn = (
+    answer: Record<string, string>,
+    options: { readonly refuse?: boolean; readonly storage?: Record<string, unknown> } = {},
+  ) => {
+    const requests: { path: string; body: unknown }[] = []
+    const http = HttpClient.make((request) =>
+      HttpClientRequest.toWeb(request).pipe(
+        Effect.orDie,
+        Effect.flatMap((web) =>
+          Effect.promise(async () => {
+            requests.push({ path: new URL(web.url).pathname, body: await web.json() })
+            return options.refuse
+              ? Response.json({ error: { type: "jabisu_sync_notice", message: "안내가 바뀌었어요" } }, { status: 409 })
+              : Response.json({ enabled: true })
+          }),
+        ),
+        Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+      ),
+    )
+    const storage = memory(options.storage)
+    return Effect.runPromise(JabisuSync.remember({ http, storage }, answer, ACCOUNT)).then(() => ({
+      requests,
+      storage,
+    }))
+  }
+
+  test("turns keeping on against this app's notice when 내 PC agrees", async () => {
+    const { requests, storage } = await signIn({ pc: "home", sync: "on" })
+    expect(requests).toEqual([{ path: "/v1/sync/on", body: { notice: JabisuSync.NOTICE } }])
+    expect(storage.values.get(JabisuSync.keys.pc)).toMatchObject({ kind: "home" })
+    expect(storage.values.get(JabisuSync.keys.consent("acct_1"))).toMatchObject({ notice: JabisuSync.NOTICE })
+
+    // Signing in again and agreeing again keeps the first agreement's time, so the conversations kept since go on.
+    const again = await signIn({ sync: "on" }, { storage: { ...HOME, ...AGREEMENT } })
+    expect(again.storage.values.get(JabisuSync.keys.consent("acct_1"))).toEqual({
+      notice: JabisuSync.NOTICE,
+      at: AGREED,
+    })
+  })
+
+  test("keeps nothing when the server shows a newer notice, on an office PC, or when the person chose 나중에", async () => {
+    const refused = await signIn({ pc: "home", sync: "on" }, { refuse: true })
+    expect(refused.storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(false)
+
+    const agreed = { ...HOME, ...AGREEMENT }
+    const office = await signIn({ pc: "office" }, { storage: agreed })
+    expect(office.requests).toEqual([])
+    expect(office.storage.values.get(JabisuSync.keys.pc)).toMatchObject({ kind: "office", origin: "pc_home" })
+    expect(office.storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(false)
+
+    const later = await signIn({ sync: "off" }, { storage: agreed })
+    expect(later.requests).toEqual([])
+    expect(later.storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(false)
+  })
+})

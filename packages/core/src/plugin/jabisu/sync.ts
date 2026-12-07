@@ -1,0 +1,710 @@
+export * as JabisuSync from "./sync.js"
+
+import { Clock, DateTime, Duration, Effect, Option, Schema, Scope, Semaphore, Stream } from "effect"
+import type { StorageDomain } from "@opencode/plugin/effect/storage"
+import type { Form } from "@opencode/schema/form"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import { Bus } from "../../bus.js"
+import { Session } from "../../session.js"
+import { SessionEvent } from "../../session/event.js"
+import { SessionMessage } from "../../session/message.js"
+
+// 대화 연동, stage 1 (명상's decisions, 2026-12-08; design: 대화_연동_설계.md next to the gateway): on a PC the person
+// called 「내 PC」 and after they agreed to the notice, a conversation started from then on is kept in their 자비수
+// account so another PC can show it. Only its words go up (the questions, the answer text and the title); what the
+// tools read or ran, the paths they were given, the model's reasoning and the engine's own summaries stay on this PC.
+// The app judges every conversation here before anything leaves: one that clearly holds personal or secret data stays
+// on this PC, and one that might (names with titles, many amounts, a pasted document, an attachment) waits for the
+// person's answer, which a later stage asks for; until then it is not uploaded. An office PC uploads nothing.
+
+/** The notice the person agrees to before conversations are kept; the server refuses a consent to any other one. */
+export const NOTICE = "2026-12-08.2"
+export const NOTICE_TEXT = [
+  "켜면 자비수가 올려도 된다고 본 대화의 글(질문과 답, 대화 제목)을 계정에 보관해요. 다른 PC에서 보여 주기 위해서예요.",
+  "· 자비수가 읽은 파일의 내용, 명령 결과, 파일 경로, AI의 생각 과정은 올리지 않아요.",
+  "· 주민등록번호, 전화번호, 계좌·카드 번호, 비밀번호 같은 것이 보이는 대화는 이 PC에만 둬요.",
+  "· 올려도 될지 애매한 대화는 여쭤본 뒤에만 올려요.",
+  "· 보관한 대화는 「내 계정」에서 언제든 모두 지울 수 있어요.",
+  `(대화 연동 안내 ${NOTICE} 판)`,
+].join("\n")
+
+// The server's limits (gateway README, 「대화 연동」): a larger message or conversation is refused, so it stays here.
+const MESSAGE_LIMIT = 1024 * 1024
+const CONVERSATION_LIMIT = 8 * 1024 * 1024
+// An attachment above this keeps its conversation on this PC (design 3-3).
+const ATTACHMENT_LIMIT = 10 * 1024 * 1024
+// A pasted text this long reads as a document rather than a question.
+const PASTED_DOCUMENT = 3000
+const FETCH_TIMEOUT = Duration.seconds(15)
+// Conversations looked at when the app starts or the account connects, newest first.
+const CATCH_UP = 50
+
+export type PcKind = "home" | "office"
+
+const PcRecord = Schema.Struct({
+  kind: Schema.Literals(["home", "office"]),
+  /** This PC as the server records it next to each conversation it keeps; random, never the PC's own name. */
+  origin: Schema.String,
+  at: Schema.Number,
+})
+type PcRecord = typeof PcRecord.Type
+
+const ConsentRecord = Schema.Struct({ notice: Schema.String, at: Schema.Number })
+type ConsentRecord = typeof ConsentRecord.Type
+
+/**
+ * Where one conversation stands: kept on the server (`kept`), waiting for the person's answer (`held`), on this PC
+ * only because something clearly sensitive showed (`local`), too large to keep (`too_big`), removed on the server by
+ * the person (`gone`), or changed on another PC in a way this stage does not merge (`conflict`).
+ */
+const KeptRecord = Schema.Struct({
+  status: Schema.Literals(["kept", "held", "local", "too_big", "gone", "conflict"]),
+  /** Rule names that decided a `held` or `local` conversation; never the matched words. */
+  reasons: Schema.Array(Schema.String),
+  rev: Schema.Number,
+  seq: Schema.Number,
+  /** Messages on the server, in order. */
+  ids: Schema.Array(Schema.String),
+  title: Schema.String,
+  /** The conversation's last change that was looked at, in epoch milliseconds. */
+  updated: Schema.Number,
+})
+type KeptRecord = typeof KeptRecord.Type
+
+const decodePc = Schema.decodeUnknownOption(PcRecord)
+const decodeConsent = Schema.decodeUnknownOption(ConsentRecord)
+const decodeKept = Schema.decodeUnknownOption(KeptRecord)
+const encodeMessage = Schema.encodeSync(SessionMessage.Info)
+
+export const keys = {
+  pc: "pc",
+  consent: (accountID: string) => `consent:${accountID}`,
+  off: (accountID: string) => `off:${accountID}`,
+  kept: (accountID: string, sessionID: string) => `kept:${accountID}:${sessionID}`,
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What goes up: the words only.
+
+export type Piece = { readonly id: string; readonly data: unknown }
+export type Attachment = { readonly mime: string; readonly bytes: number }
+export type Text = {
+  /** The reduced messages, encoded as the engine stores them, in the conversation's order. */
+  readonly pieces: readonly Piece[]
+  /** What the person wrote, as it goes up. */
+  readonly questions: readonly string[]
+  /** The answers' text, as it goes up. */
+  readonly answers: readonly string[]
+  /** What the person attached, which stays here; only its kind and size decide anything. */
+  readonly attachments: readonly Attachment[]
+}
+
+/** A message the engine has finished writing; one still being written is left for the next look. */
+export function settled(message: SessionMessage.Info) {
+  if (message.type === "assistant") return message.time.completed !== undefined
+  if (message.type === "shell" || message.type === "compaction") return message.status !== "running"
+  return true
+}
+
+/**
+ * The conversation as it may be kept: the person's questions without attachments or file paths, the answers' text
+ * without reasoning, tool calls or provider data (the tools used are named in the message's metadata), the agent and
+ * model switches and the turn ends. Everything else (system and synthetic messages, summaries, skills, shell runs,
+ * folder switches) stays on this PC.
+ */
+export function textOnly(messages: readonly SessionMessage.Info[]): Text {
+  const pieces: Piece[] = []
+  const questions: string[] = []
+  const answers: string[] = []
+  const attachments: Attachment[] = []
+  // Tools called in the steps since the last answer text; a step that only called tools leaves its names to the next.
+  let tools = new Set<string>()
+  for (const message of messages) {
+    if (!settled(message)) continue
+    if (message.type === "user") {
+      tools = new Set()
+      for (const file of message.files ?? []) attachments.push({ mime: file.mime, bytes: decodedBytes(file.data) })
+    }
+    if (message.type === "assistant") for (const part of message.content) if (part.type === "tool") tools.add(part.name)
+    const reduced = reduce(message, [...tools])
+    if (!reduced) continue
+    if (reduced.type === "assistant") tools = new Set()
+    if (reduced.type === "user") questions.push(reduced.text)
+    if (reduced.type === "assistant")
+      for (const part of reduced.content) if (part.type === "text") answers.push(part.text)
+    pieces.push({ id: reduced.id, data: encodeMessage(reduced) })
+  }
+  return { pieces, questions, answers, attachments }
+}
+
+function reduce(message: SessionMessage.Info, tools: readonly string[]): SessionMessage.Info | undefined {
+  const base = { id: message.id, time: { created: message.time.created } }
+  switch (message.type) {
+    case "user":
+      return { ...base, type: "user", text: withoutPaths(withoutFileMentions(message)) }
+    case "assistant": {
+      const content = message.content.flatMap((part) =>
+        part.type === "text" && part.text.trim() ? [{ type: "text" as const, text: withoutPaths(part.text) }] : [],
+      )
+      // A step that only called tools has nothing to read on another PC.
+      if (content.length === 0) return undefined
+      return {
+        ...base,
+        type: "assistant",
+        agent: message.agent,
+        model: message.model,
+        content,
+        ...(message.finish === undefined ? {} : { finish: message.finish }),
+        ...(tools.length > 0 ? { metadata: { jabisu: { tools } } } : {}),
+        time: {
+          created: message.time.created,
+          ...(message.time.completed === undefined ? {} : { completed: message.time.completed }),
+        },
+      }
+    }
+    case "agent-switched":
+      return {
+        ...base,
+        type: "agent-switched",
+        agent: message.agent,
+        ...(message.previous === undefined ? {} : { previous: message.previous }),
+      }
+    case "model-switched":
+      return {
+        ...base,
+        type: "model-switched",
+        model: message.model,
+        ...(message.previous === undefined ? {} : { previous: message.previous }),
+      }
+    case "idle":
+      return { ...base, type: "idle", outcome: message.outcome }
+    default:
+      return undefined
+  }
+}
+
+/** The person's text with each attached file's mention reduced to the file's name. */
+function withoutFileMentions(message: SessionMessage.User) {
+  const mentions = (message.files ?? [])
+    .flatMap((file) => (file.mention ? [{ ...file.mention, name: file.name }] : []))
+    .filter((mention) => message.text.slice(mention.start, mention.end) === mention.text)
+    .sort((a, b) => b.start - a.start)
+  let text = message.text
+  let before = Number.POSITIVE_INFINITY
+  for (const mention of mentions) {
+    // Overlapping mentions would cut each other; the later one is left to the path rule.
+    if (mention.end > before) continue
+    const name = lastSegment(mention.name ?? mention.text.replace(/^@/, ""))
+    text = `${text.slice(0, mention.start)}@${name}${text.slice(mention.end)}`
+    before = mention.start
+  }
+  return text
+}
+
+function lastSegment(value: string) {
+  const parts = value.split(/[\\/]+/).filter(Boolean)
+  return parts.at(-1) ?? value
+}
+
+// The folders of a path on this PC: a file URL, a drive or network share, or a home folder. Each folder must end in a
+// separator, so the file's own name stays and the words after it are untouched. A folder name may hold spaces but not
+// end in one before a separator, so the words between two paths on one line are never taken for a folder.
+const FOLDERS = [
+  /file:\/\/\/?(?:[^/\s]+\/)+/gi,
+  /(?<![A-Za-z])[A-Za-z]:[\\/](?:(?:(?!\s[\\/])[^\\/:*?"<>|\r\n])+[\\/])+/g,
+  /\\\\[^\\/\s]+\\(?:(?:(?!\s\\)[^\\/:*?"<>|\r\n])+\\)+/g,
+  /(?<![\w.])\/(?:Users|home|root|mnt|Volumes)\/(?:(?:(?!\s\/)[^/\r\n])+\/)+/g,
+]
+
+/** The text with the folders of every local path taken out, leaving file names. */
+export function withoutPaths(text: string) {
+  return FOLDERS.reduce((result, pattern) => result.replace(pattern, ""), text)
+}
+
+function decodedBytes(base64: string) {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+  return Math.floor((base64.length * 3) / 4) - padding
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The judgement, made on this PC only and on exactly what would go up.
+
+export type Verdict = {
+  /** `local`: clearly sensitive, stays on this PC. `ask`: might be, waits for the person. `ok`: may be kept. */
+  readonly verdict: "ok" | "ask" | "local"
+  readonly reasons: readonly string[]
+}
+
+/** Where a rule looks: everything that goes up, only what the person wrote (with the title), or only the answers. */
+type Rule = {
+  readonly name: string
+  readonly test: (text: string) => boolean
+  readonly in?: "written" | "answers"
+}
+
+const any = (pattern: RegExp) => (text: string) => pattern.test(text)
+const count = (pattern: RegExp, at: number) => (text: string) => (text.match(pattern)?.length ?? 0) >= at
+const near = (keyword: RegExp, test: (text: string) => boolean) => (text: string) => keyword.test(text) && test(text)
+
+const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–]\s?[1-8]\d{6}(?!\d)/
+const RRN_BARE = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/
+const MOBILE = /(?<![\d-])01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?![\d-])/
+const LANDLINE = /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/
+const CARD = /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])/g
+const ACCOUNT = /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g
+const LICENSE =
+  /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/
+const PASSPORT = /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/
+const UNIT = /\d+\s*동\s*\d+\s*호(?![가-힣])/
+const SECRET = new RegExp(
+  [
+    /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}/,
+    /\bAKIA[0-9A-Z]{16}\b/,
+    /\bgh[pousr]_[A-Za-z0-9]{30,}/,
+    /\bgithub_pat_[A-Za-z0-9_]{30,}/,
+    /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+    /\bAIza[0-9A-Za-z_-]{35}\b/,
+    /\bjb[ar]_[A-Za-z0-9_-]{16,}/,
+    /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/,
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*\S{4,}/i,
+  ]
+    .map((pattern) => pattern.source)
+    .join("|"),
+  "i",
+)
+const MARKER = /대외비|비공개|내부\s?결재|개인정보\s?포함|취급\s?주의/
+const DOCUMENT_NUMBER = /[가-힣]{2,}(?:과|팀|국|실|담당관|센터|사업소|본부|단)-\d{2,6}(?!\d)/
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
+const PERSON =
+  /[가-힣]{2,4}\s?(?:주무관|사무관|서기관|부이사관|이사관|과장|팀장|국장|실장|계장|대리|주임|부장|차장|본부장|교수|원장|센터장|위원장)/g
+const AMOUNT = /\d{1,3}(?:,\d{3})+\s*원|\d+(?:\.\d+)?\s*(?:만|억|천만|백만)\s*원/g
+const DRAFT = [
+  /수신자?\s*[:：]/,
+  /붙임\s+\d?\.?\s*\S/,
+  /\s끝\.\s*$/m,
+  /(?:기안|결재|협조)자?\s*[:：]/,
+  /시행\s+[가-힣]+-\d+/,
+]
+
+const LOCAL: readonly Rule[] = [
+  { name: "resident-number", test: (text) => RRN.test(text) || RRN_BARE.test(text) },
+  { name: "phone", test: (text) => MOBILE.test(text) || LANDLINE.test(text) },
+  { name: "card", test: (text) => (text.match(CARD) ?? []).some((value) => luhn(value.replace(/\D/g, ""))) },
+  {
+    name: "account",
+    test: near(/계좌|입금|송금|이체|예금주|은행/, (text) =>
+      (text.match(ACCOUNT) ?? []).some((value) => value.replace(/\D/g, "").length >= 10),
+    ),
+  },
+  { name: "license", test: any(LICENSE) },
+  { name: "passport", test: near(/여권/, any(PASSPORT)) },
+  { name: "address", test: any(UNIT) },
+  { name: "secret", test: any(SECRET) },
+  // A marking the person wrote, or one in the title, labels their material; in an answer it is as often advice
+  // (「비공개 자료는 넣지 마세요」) as a quote, so there the person is asked instead.
+  { name: "marker", test: any(MARKER), in: "written" },
+  { name: "document-number", test: any(DOCUMENT_NUMBER) },
+]
+
+const ASK: readonly Rule[] = [
+  { name: "email", test: any(EMAIL) },
+  { name: "people", test: count(PERSON, 3) },
+  { name: "amounts", test: count(AMOUNT, 5) },
+  { name: "draft", test: (text) => DRAFT.filter((pattern) => pattern.test(text)).length >= 2 },
+  { name: "marker-in-answer", test: any(MARKER), in: "answers" },
+  { name: "pasted-document", test: (text) => text.length > PASTED_DOCUMENT, in: "written" },
+]
+
+function luhn(digits: string) {
+  let sum = 0
+  for (let index = 0; index < digits.length; index++) {
+    let digit = Number(digits[digits.length - 1 - index])
+    if (index % 2 === 1) {
+      digit *= 2
+      if (digit > 9) digit -= 9
+    }
+    sum += digit
+  }
+  return digits.length >= 13 && sum % 10 === 0
+}
+
+/** Whether a conversation may be kept, judged on its title and the words that would go up. */
+export function classify(input: { readonly title?: string; readonly text: Text }): Verdict {
+  const written = [input.title ?? "", ...input.text.questions]
+  const texts = { written, answers: input.text.answers, all: [...written, ...input.text.answers] }
+  const hit = (rules: readonly Rule[]) =>
+    rules.filter((rule) => texts[rule.in ?? "all"].some((text) => rule.test(text))).map((rule) => rule.name)
+  const local = hit(LOCAL)
+  if (input.text.attachments.some((file) => file.bytes > ATTACHMENT_LIMIT)) local.push("large-attachment")
+  if (local.length > 0) return { verdict: "local", reasons: local }
+  const ask = hit(ASK)
+  if (input.text.attachments.length > 0) ask.push("attachment")
+  if (ask.length > 0) return { verdict: "ask", reasons: ask }
+  return { verdict: "ok", reasons: [] }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The PC kind and the consent, asked when the account is connected.
+
+export const PC_FIELD = "pc"
+export const SYNC_FIELD = "sync"
+
+/**
+ * The questions the connect dialog asks first: the kind of PC (only until it was answered once on this PC) and, on 내
+ * PC, whether to keep conversations, with the notice above the choices.
+ */
+export function form(known: PcKind | undefined): Form.Fields | undefined {
+  const sync = {
+    type: "string" as const,
+    key: SYNC_FIELD,
+    title: "대화 연동을 켤까요?",
+    description: NOTICE_TEXT,
+    required: true,
+    options: [
+      { label: "켜기", value: "on", description: "다른 PC에서도 이 PC의 대화를 볼 수 있어요." },
+      { label: "나중에", value: "off", description: "이 PC의 대화는 올리지 않아요. 나중에 다시 켤 수 있어요." },
+    ],
+  }
+  if (known === "office") return undefined
+  if (known === "home") return [sync]
+  return [
+    {
+      type: "string" as const,
+      key: PC_FIELD,
+      title: "이 PC는 어떤 PC인가요?",
+      description: "PC마다 처음 한 번만 물어요. 사무실 PC를 고르면 이 PC의 대화는 하나도 올리지 않아요.",
+      required: true,
+      options: [
+        {
+          label: "내 PC",
+          value: "home",
+          description: "올려도 되는 대화는 계정에 보관해서 다른 PC에서도 볼 수 있어요.",
+        },
+        {
+          label: "사무실 PC",
+          value: "office",
+          description: "이 PC의 대화는 올리지 않아요. 다른 PC의 대화를 보는 것은 돼요.",
+        },
+      ],
+    },
+    { ...sync, when: [{ key: PC_FIELD, op: "eq" as const, value: "home" }] },
+  ]
+}
+
+export type Storage = Pick<StorageDomain, "get" | "set" | "remove">
+
+export const pc = Effect.fn("JabisuSync.pc")(function* (storage: Storage) {
+  return Option.getOrUndefined(decodePc(yield* storage.get(keys.pc)))
+})
+
+/** The account this PC agreed to keep conversations for, and against which notice. */
+export const consent = Effect.fn("JabisuSync.consent")(function* (storage: Storage, accountID: string) {
+  return Option.getOrUndefined(decodeConsent(yield* storage.get(keys.consent(accountID))))
+})
+
+export type Connected = { readonly server: string; readonly accountID: string; readonly access: string }
+
+/**
+ * Records the answers once the account is connected: the PC kind, and on 내 PC the person's choice. Choosing 켜기 turns
+ * keeping on at the server against this app's notice; the server refuses a notice it no longer shows, and keeping
+ * then stays off. Nothing here fails the sign-in, which already succeeded.
+ */
+export const remember = Effect.fn("JabisuSync.remember")(function* (
+  deps: { readonly http: HttpClient.HttpClient; readonly storage: Storage },
+  answer: Readonly<Record<string, unknown>> | undefined,
+  account: Connected,
+) {
+  const previous = yield* pc(deps.storage)
+  const chosen = answer?.[PC_FIELD] === "home" || answer?.[PC_FIELD] === "office" ? answer[PC_FIELD] : undefined
+  const kind = chosen ?? previous?.kind
+  if (!kind) return
+  const now = yield* Clock.currentTimeMillis
+  if (chosen && chosen !== previous?.kind)
+    yield* deps.storage.set(keys.pc, { kind: chosen, origin: previous?.origin ?? crypto.randomUUID(), at: now })
+  if (kind === "office" || answer?.[SYNC_FIELD] === "off")
+    return yield* deps.storage.remove(keys.consent(account.accountID))
+  if (answer?.[SYNC_FIELD] !== "on") return
+  const response = yield* request(deps.http, "POST", `${account.server}/v1/sync/on`, account.access, { notice: NOTICE })
+  if (response.status === 200) {
+    // Agreeing again, as when signing in again, keeps the first agreement's time: the conversations kept since then
+    // go on being kept.
+    const agreed = yield* consent(deps.storage, account.accountID)
+    yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: agreed?.at ?? now })
+    yield* deps.storage.remove(keys.off(account.accountID))
+    return
+  }
+  yield* Effect.logWarning("the 자비수 account did not turn keeping conversations on", {
+    status: response.status,
+    type: errorType(response.body),
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Keeping: every finished turn, rename and deletion in this folder, and once when the app starts or the account
+// connects.
+
+export type Dependencies = {
+  readonly http: HttpClient.HttpClient
+  readonly storage: Storage
+  readonly bus: Bus.Interface
+  readonly sessions: Session.Interface
+  /** The folder this plugin instance serves, whose conversations are looked at when the app starts. */
+  readonly location: Session.Info["location"]
+  /** The connected account with a fresh token, or undefined when signed out. */
+  readonly account: Effect.Effect<Connected | undefined>
+}
+
+export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies) {
+  const scope = yield* Scope.Scope
+  const once = Semaphore.makeUnsafe(1)
+  const waiting = new Set<string>()
+
+  const schedule = (sessionID: string, removed = false) => {
+    if (!removed && waiting.has(sessionID)) return Effect.void
+    if (!removed) waiting.add(sessionID)
+    return once
+      .withPermit(
+        Effect.suspend(() => {
+          waiting.delete(sessionID)
+          return removed ? forget(deps, sessionID) : keep(deps, sessionID)
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to keep a conversation in the 자비수 account", { cause }),
+        ),
+        Effect.forkIn(scope, { startImmediately: true }),
+        Effect.asVoid,
+      )
+  }
+
+  const catchUp = Effect.fn("JabisuSync.catchUp")(function* () {
+    const ready = yield* readiness(deps)
+    if (!ready) return
+    const listed = yield* deps.sessions
+      .list({ directory: deps.location.directory, parentID: null, order: "desc", limit: CATCH_UP })
+      .pipe(Effect.orElseSucceed(() => ({ data: [] as Session.Info[] })))
+    for (const session of listed.data) {
+      if (DateTime.toEpochMillis(session.time.created) < ready.consent.at) continue
+      const kept = yield* record(deps.storage, ready.account.accountID, session.id)
+      if (kept && kept.updated >= DateTime.toEpochMillis(session.time.updated)) continue
+      yield* schedule(session.id)
+    }
+  })
+
+  yield* deps.bus
+    .subscribe([
+      SessionEvent.Execution.Succeeded,
+      SessionEvent.Execution.Failed,
+      SessionEvent.Execution.Interrupted,
+      SessionEvent.Renamed,
+    ])
+    .pipe(
+      Stream.runForEach((event) => schedule(event.data.sessionID)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+  yield* deps.bus.subscribe(SessionEvent.Deleted).pipe(
+    Stream.runForEach((event) => schedule(event.data.sessionID, true)),
+    Effect.forkScoped({ startImmediately: true }),
+  )
+  return { catchUp: () => catchUp().pipe(Effect.catchCause(() => Effect.void)) }
+})
+
+type Ready = { readonly account: Connected; readonly consent: ConsentRecord; readonly origin: string }
+
+/** Keeping runs only on 내 PC, for an account this PC agreed for and the server has not turned off since. */
+const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Dependencies, "storage" | "account">) {
+  const kind = yield* pc(deps.storage)
+  if (kind?.kind !== "home") return undefined
+  const account = yield* deps.account
+  if (!account) return undefined
+  const agreed = yield* consent(deps.storage, account.accountID)
+  if (!agreed) return undefined
+  if ((yield* deps.storage.get(keys.off(account.accountID))) !== undefined) return undefined
+  return { account, consent: agreed, origin: kind.origin } satisfies Ready
+})
+
+const record = Effect.fn("JabisuSync.record")(function* (storage: Storage, accountID: string, sessionID: string) {
+  return Option.getOrUndefined(decodeKept(yield* storage.get(keys.kept(accountID, sessionID))))
+})
+
+const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: [], title: "", updated: 0 }
+
+/** Looks at one conversation and brings the server in line with what may be kept of it. */
+export const keep = Effect.fn("JabisuSync.keep")(function* (
+  deps: Pick<Dependencies, "http" | "storage" | "sessions" | "account">,
+  sessionID: string,
+) {
+  const ready = yield* readiness(deps)
+  if (!ready) return
+  const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
+  if (Option.isNone(session)) return
+  const info = session.value
+  // Sub-agent runs belong to their parent's conversation. Which folder's instance looks is the bus's to decide: it
+  // delivers a conversation's events only to the instance of the folder that owns it.
+  if (info.parentID) return
+  // Stage 1 keeps the conversations started after the person agreed; older ones are looked at in a later stage.
+  if (DateTime.toEpochMillis(info.time.created) < ready.consent.at) return
+
+  const key = keys.kept(ready.account.accountID, sessionID)
+  const previous = (yield* record(deps.storage, ready.account.accountID, sessionID)) ?? EMPTY
+  const updated = DateTime.toEpochMillis(info.time.updated)
+  const save = (next: Partial<KeptRecord>) => deps.storage.set(key, { ...previous, updated, ...next })
+  // Once something clearly sensitive showed, or the person removed it on the server, it stays here.
+  if (previous.status === "local" || previous.status === "gone" || previous.status === "too_big") return yield* save({})
+
+  const messages = yield* deps.sessions.messages({ sessionID: info.id, order: "asc" })
+  const text = textOnly(messages)
+  // A conversation is judged on what was said: until a question has its answer there is nothing to keep, not even
+  // the title, which a conversation can be given before its first question.
+  if (text.questions.length === 0 || text.answers.length === 0) return
+  const title = withoutPaths(info.title ?? "")
+  const judged = classify({ title, text })
+  const url = `${ready.account.server}/v1/sync/conversations/${encodeURIComponent(sessionID)}`
+
+  if (judged.verdict === "local") {
+    if (previous.ids.length > 0 || previous.rev > 0) {
+      const removed = yield* request(deps.http, "DELETE", url, ready.account.access)
+      if (removed.status !== 200 && removed.status !== 404 && removed.status !== 410)
+        return yield* Effect.fail(new Error(`the server kept the conversation (${removed.status})`))
+    }
+    return yield* save({ status: "local", reasons: judged.reasons, rev: 0, seq: 0, ids: [] })
+  }
+  // Until the person answers, an uncertain conversation is not uploaded, nor is anything added to one kept before.
+  if (judged.verdict === "ask") return yield* save({ status: "held", reasons: judged.reasons })
+
+  const sizes = text.pieces.map((piece) => Buffer.byteLength(JSON.stringify(piece.data)))
+  if (sizes.some((size) => size > MESSAGE_LIMIT) || sizes.reduce((a, b) => a + b, 0) > CONVERSATION_LIMIT)
+    return yield* save({ status: "too_big", reasons: ["size"] })
+
+  const known = new Set(previous.ids)
+  const current = new Set(text.pieces.map((piece) => piece.id))
+  const fresh = text.pieces.filter((piece) => !known.has(piece.id))
+  const removed = previous.ids.filter((id) => !current.has(id))
+  if (previous.status === "kept" && fresh.length === 0 && removed.length === 0 && previous.title === title)
+    return yield* save({})
+
+  const body = (base: { readonly rev: number; readonly seq: number }, pieces: readonly Piece[]) => ({
+    base_rev: base.rev,
+    after_seq: base.seq,
+    title,
+    updated_at: updated,
+    origin: ready.origin,
+    info: {
+      format: "jabisu-text-1",
+      created: DateTime.toEpochMillis(info.time.created),
+      ...(info.agent === undefined ? {} : { agent: info.agent }),
+      ...(info.model === undefined ? {} : { model: info.model }),
+    },
+    messages: pieces,
+    removed,
+  })
+  let response = yield* request(deps.http, "PUT", url, ready.account.access, body(previous, fresh))
+  if (response.status === 409 && errorType(response.body) === "jabisu_sync_conflict") {
+    // An earlier upload may have reached the server while its answer was lost: when everything the server has that
+    // this PC did not record is this conversation's own, the server's version is this PC's and the upload resumes.
+    const detail = conflict(response.body)
+    const news = detail?.news
+    const own = news !== undefined && !news.more && news.messages.every((each) => current.has(each.id))
+    if (!detail || !own) return yield* save({ status: "conflict", reasons: ["changed-elsewhere"] })
+    const landed = new Set(news.messages.map((each) => each.id))
+    const rest = fresh.filter((piece) => !landed.has(piece.id))
+    response = yield* request(deps.http, "PUT", url, ready.account.access, body(detail, rest))
+  }
+  const type = errorType(response.body)
+  if (response.status === 200) {
+    const saved = decodeSaved(response.body)
+    if (Option.isNone(saved)) return yield* Effect.fail(new Error("the server's answer was not understood"))
+    // New messages land after the ones already kept, so the server now holds exactly what would go up, in order.
+    const ids = text.pieces.map((piece) => piece.id)
+    return yield* save({ status: "kept", reasons: [], rev: saved.value.rev, seq: saved.value.seq, ids, title })
+  }
+  if (response.status === 409 && type === "jabisu_sync_off")
+    return yield* deps.storage.set(keys.off(ready.account.accountID), { at: yield* Clock.currentTimeMillis })
+  if (response.status === 409) return yield* save({ status: "conflict", reasons: ["changed-elsewhere"] })
+  if (response.status === 410) return yield* save({ status: "gone", reasons: [], rev: 0, seq: 0, ids: [] })
+  if (response.status === 413) return yield* save({ status: "too_big", reasons: ["size"] })
+  // Full (507), signed out (401) or the server away: nothing is recorded, so the next look tries again.
+  return yield* Effect.fail(new Error(`the server did not keep the conversation (${response.status} ${type ?? ""})`))
+})
+
+/** A conversation deleted on this PC is deleted from the account too, if it was kept there. */
+export const forget = Effect.fn("JabisuSync.forget")(function* (
+  deps: Pick<Dependencies, "http" | "storage" | "account">,
+  sessionID: string,
+) {
+  const account = yield* deps.account
+  if (!account) return
+  const previous = yield* record(deps.storage, account.accountID, sessionID)
+  if (!previous) return
+  if (previous.ids.length > 0 || previous.rev > 0) {
+    const url = `${account.server}/v1/sync/conversations/${encodeURIComponent(sessionID)}`
+    const removed = yield* request(deps.http, "DELETE", url, account.access)
+    if (removed.status !== 200 && removed.status !== 404 && removed.status !== 410)
+      return yield* Effect.fail(new Error(`the server kept the deleted conversation (${removed.status})`))
+  }
+  yield* deps.storage.remove(keys.kept(account.accountID, sessionID))
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Reply = { readonly status: number; readonly body: unknown }
+
+function request(
+  http: HttpClient.HttpClient,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  url: string,
+  token: string,
+  body?: unknown,
+): Effect.Effect<Reply, unknown> {
+  const base = HttpClientRequest.make(method)(url).pipe(
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.bearerToken(token),
+  )
+  return HttpClient.withScope(http)
+    .execute(body === undefined ? base : HttpClientRequest.bodyJsonUnsafe(base, body))
+    .pipe(
+      Effect.flatMap((response) =>
+        response.json.pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((json): Reply => ({ status: response.status, body: json })),
+        ),
+      ),
+      Effect.scoped,
+      Effect.timeoutOrElse({
+        duration: FETCH_TIMEOUT,
+        orElse: () => Effect.fail(new Error("자비수 계정 서버가 답하지 않아요")),
+      }),
+    )
+}
+
+const Refusal = Schema.Struct({ error: Schema.Struct({ type: Schema.optional(Schema.String) }) })
+const decodeRefusal = Schema.decodeUnknownOption(Refusal)
+
+function errorType(body: unknown) {
+  return Option.getOrUndefined(decodeRefusal(body))?.error.type
+}
+
+const Conflict = Schema.Struct({
+  error: Schema.Struct({
+    jabisu: Schema.Struct({
+      rev: Schema.Number,
+      seq: Schema.Number,
+      news: Schema.optional(
+        Schema.Struct({
+          messages: Schema.Array(Schema.Struct({ id: Schema.String })),
+          more: Schema.optional(Schema.Boolean),
+        }),
+      ),
+    }),
+  }),
+})
+const decodeConflict = Schema.decodeUnknownOption(Conflict)
+
+function conflict(body: unknown) {
+  return Option.getOrUndefined(decodeConflict(body))?.error.jabisu
+}
+
+const decodeSaved = Schema.decodeUnknownOption(Schema.Struct({ rev: Schema.Number, seq: Schema.Number }))
