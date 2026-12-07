@@ -8,6 +8,8 @@ import { Bus } from "../../bus.js"
 import { Session } from "../../session.js"
 import { SessionEvent } from "../../session/event.js"
 import { SessionMessage } from "../../session/message.js"
+import path from "path"
+import { Workroom } from "./workroom.js"
 
 // 대화 연동, stage 1 (명상's decisions, 2026-12-08; design: 대화_연동_설계.md next to the gateway): on a PC the person
 // called 「내 PC」 and after they agreed to the notice, a conversation started from then on is kept in their 자비수
@@ -36,6 +38,8 @@ const ATTACHMENT_LIMIT = 10 * 1024 * 1024
 // A pasted text this long reads as a document rather than a question.
 const PASTED_DOCUMENT = 3000
 const FETCH_TIMEOUT = Duration.seconds(15)
+// How often conversations continued on another PC are looked for while the app runs.
+const RECEIVE_EVERY = Duration.minutes(2)
 // Conversations looked at when the app starts or the account connects, newest first.
 const CATCH_UP = 50
 
@@ -55,7 +59,8 @@ type ConsentRecord = typeof ConsentRecord.Type
 /**
  * Where one conversation stands: kept on the server (`kept`), waiting for the person's answer (`held`), on this PC
  * only because something clearly sensitive showed (`local`), too large to keep (`too_big`), removed on the server by
- * the person (`gone`), or changed on another PC in a way this stage does not merge (`conflict`).
+ * the person (`gone`), or changed on another PC while this PC also wrote to it (`conflict`, settled by the next
+ * receive, which moves this PC's part to a conversation of its own).
  */
 const KeptRecord = Schema.Struct({
   status: Schema.Literals(["kept", "held", "local", "too_big", "gone", "conflict"]),
@@ -69,7 +74,7 @@ const KeptRecord = Schema.Struct({
   /** The conversation's last change that was looked at, in epoch milliseconds. */
   updated: Schema.Number,
 })
-type KeptRecord = typeof KeptRecord.Type
+export type KeptRecord = typeof KeptRecord.Type
 
 const decodePc = Schema.decodeUnknownOption(PcRecord)
 const decodeConsent = Schema.decodeUnknownOption(ConsentRecord)
@@ -81,7 +86,19 @@ export const keys = {
   consent: (accountID: string) => `consent:${accountID}`,
   off: (accountID: string) => `off:${accountID}`,
   kept: (accountID: string, sessionID: string) => `kept:${accountID}:${sessionID}`,
+  /** Where the list of changed conversations was read up to. */
+  cursor: (accountID: string) => `cursor:${accountID}`,
+  /** Conversations a receive had to leave for later, such as one answering at the time. */
+  pending: (accountID: string) => `pending:${accountID}`,
+  /** Which app process receives for the account now, and until when; another process waits its turn. */
+  receiving: (accountID: string) => `receiving:${accountID}`,
 }
+
+/**
+ * One look at a time in this process, whichever folder's instance asks: an upload, a deletion and a receive that
+ * rebuilds a conversation never touch the same conversation or its record at once.
+ */
+export const lock = Semaphore.makeUnsafe(1)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What goes up: the words only.
@@ -125,7 +142,11 @@ export function textOnly(messages: readonly SessionMessage.Info[]): Text {
       tools = new Set()
       for (const file of message.files ?? []) attachments.push({ mime: file.mime, bytes: decodedBytes(file.data) })
     }
-    if (message.type === "assistant") for (const part of message.content) if (part.type === "tool") tools.add(part.name)
+    if (message.type === "assistant") {
+      for (const part of message.content) if (part.type === "tool") tools.add(part.name)
+      // A message received from another PC names its tools in metadata, its calls having stayed there.
+      for (const name of named(message.metadata)) tools.add(name)
+    }
     const reduced = reduce(message, [...tools])
     if (!reduced) continue
     if (reduced.type === "assistant") tools = new Set()
@@ -199,6 +220,14 @@ function withoutFileMentions(message: SessionMessage.User) {
     before = mention.start
   }
   return text
+}
+
+const Named = Schema.Struct({ jabisu: Schema.Struct({ tools: Schema.Array(Schema.String) }) })
+const decodeNamed = Schema.decodeUnknownOption(Named)
+
+/** The tools an answer received from another PC names in its metadata. */
+function named(metadata: unknown): readonly string[] {
+  return Option.match(decodeNamed(metadata), { onNone: () => [], onSome: (value) => value.jabisu.tools })
 }
 
 function lastSegment(value: string) {
@@ -462,17 +491,20 @@ export type Dependencies = {
   readonly location: Session.Info["location"]
   /** The connected account with a fresh token, or undefined when signed out. */
   readonly account: Effect.Effect<Connected | undefined>
+  /** The person's home folder, under which the 작업실 folder is. */
+  readonly home: string
+  /** Brings in what other PCs kept since the last look; run under {@link lock}. */
+  readonly receive?: Effect.Effect<void, unknown>
 }
 
 export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies) {
   const scope = yield* Scope.Scope
-  const once = Semaphore.makeUnsafe(1)
   const waiting = new Set<string>()
 
   const schedule = (sessionID: string, removed = false) => {
     if (!removed && waiting.has(sessionID)) return Effect.void
     if (!removed) waiting.add(sessionID)
-    return once
+    return lock
       .withPermit(
         Effect.suspend(() => {
           waiting.delete(sessionID)
@@ -488,19 +520,35 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
       )
   }
 
+  const receive = deps.receive
+  const received = receive
+    ? lock
+        .withPermit(receive)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("failed to bring in conversations kept from another PC", { cause }),
+          ),
+        )
+    : Effect.void
+
   const catchUp = Effect.fn("JabisuSync.catchUp")(function* () {
     const ready = yield* readiness(deps)
     if (!ready) return
+    yield* received
     const listed = yield* deps.sessions
       .list({ directory: deps.location.directory, parentID: null, order: "desc", limit: CATCH_UP })
       .pipe(Effect.orElseSucceed(() => ({ data: [] as Session.Info[] })))
     for (const session of listed.data) {
-      if (DateTime.toEpochMillis(session.time.created) < ready.consent.at) continue
       const kept = yield* record(deps.storage, ready.account.accountID, session.id)
+      if (!kept && DateTime.toEpochMillis(session.time.created) < ready.consent.at) continue
       if (kept && kept.updated >= DateTime.toEpochMillis(session.time.updated)) continue
       yield* schedule(session.id)
     }
   })
+
+  // Another PC's continuations arrive while the app runs; every folder's instance asks, and the receive itself makes
+  // sure one look runs at a time and not more often than it should.
+  if (receive) yield* Effect.sleep(RECEIVE_EVERY).pipe(Effect.andThen(received), Effect.forever, Effect.forkScoped)
 
   yield* deps.bus
     .subscribe([
@@ -520,10 +568,10 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
   return { catchUp: () => catchUp().pipe(Effect.catchCause(() => Effect.void)) }
 })
 
-type Ready = { readonly account: Connected; readonly consent: ConsentRecord; readonly origin: string }
+export type Ready = { readonly account: Connected; readonly consent: ConsentRecord; readonly origin: string }
 
 /** Keeping runs only on 내 PC, for an account this PC agreed for and the server has not turned off since. */
-const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Dependencies, "storage" | "account">) {
+export const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Dependencies, "storage" | "account">) {
   const kind = yield* pc(deps.storage)
   if (kind?.kind !== "home") return undefined
   const account = yield* deps.account
@@ -534,7 +582,11 @@ const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Depend
   return { account, consent: agreed, origin: kind.origin } satisfies Ready
 })
 
-const record = Effect.fn("JabisuSync.record")(function* (storage: Storage, accountID: string, sessionID: string) {
+export const record = Effect.fn("JabisuSync.record")(function* (
+  storage: Storage,
+  accountID: string,
+  sessionID: string,
+) {
   return Option.getOrUndefined(decodeKept(yield* storage.get(keys.kept(accountID, sessionID))))
 })
 
@@ -542,7 +594,7 @@ const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: []
 
 /** Looks at one conversation and brings the server in line with what may be kept of it. */
 export const keep = Effect.fn("JabisuSync.keep")(function* (
-  deps: Pick<Dependencies, "http" | "storage" | "sessions" | "account">,
+  deps: Pick<Dependencies, "http" | "storage" | "sessions" | "account" | "home">,
   sessionID: string,
 ) {
   const ready = yield* readiness(deps)
@@ -553,11 +605,13 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
   // Sub-agent runs belong to their parent's conversation. Which folder's instance looks is the bus's to decide: it
   // delivers a conversation's events only to the instance of the folder that owns it.
   if (info.parentID) return
-  // Stage 1 keeps the conversations started after the person agreed; older ones are looked at in a later stage.
-  if (DateTime.toEpochMillis(info.time.created) < ready.consent.at) return
+  // Kept are the conversations started after the person agreed and the ones received from another PC since; older
+  // ones are looked at in a later stage.
+  const stored = yield* record(deps.storage, ready.account.accountID, sessionID)
+  if (!stored && DateTime.toEpochMillis(info.time.created) < ready.consent.at) return
 
   const key = keys.kept(ready.account.accountID, sessionID)
-  const previous = (yield* record(deps.storage, ready.account.accountID, sessionID)) ?? EMPTY
+  const previous = stored ?? EMPTY
   const updated = DateTime.toEpochMillis(info.time.updated)
   const save = (next: Partial<KeptRecord>) => deps.storage.set(key, { ...previous, updated, ...next })
   // Once something clearly sensitive showed, or the person removed it on the server, it stays here.
@@ -569,7 +623,17 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
   // the title, which a conversation can be given before its first question.
   if (text.questions.length === 0 || text.answers.length === 0) return
   const title = withoutPaths(info.title ?? "")
-  const judged = classify({ title, text })
+  // A 작업실's name lets another PC put the conversation in its 작업실 of the same name; it is judged with the title.
+  const room = Workroom.owned({ home: deps.home }, info.location.directory)
+    ? path.basename(info.location.directory)
+    : undefined
+  const judged = classify({
+    title: room
+      ? `${title}
+${room}`
+      : title,
+    text,
+  })
   const url = `${ready.account.server}/v1/sync/conversations/${encodeURIComponent(sessionID)}`
 
   if (judged.verdict === "local") {
@@ -605,6 +669,7 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
       created: DateTime.toEpochMillis(info.time.created),
       ...(info.agent === undefined ? {} : { agent: info.agent }),
       ...(info.model === undefined ? {} : { model: info.model }),
+      ...(room === undefined ? {} : { room }),
     },
     messages: pieces,
     removed,
@@ -640,11 +705,13 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
 
 /** A conversation deleted on this PC is deleted from the account too, if it was kept there. */
 export const forget = Effect.fn("JabisuSync.forget")(function* (
-  deps: Pick<Dependencies, "http" | "storage" | "account">,
+  deps: Pick<Dependencies, "http" | "storage" | "sessions" | "account">,
   sessionID: string,
 ) {
   const account = yield* deps.account
   if (!account) return
+  // A receive rebuilds a conversation by deleting it and bringing it back under the same ID: that is no deletion.
+  if (Option.isSome(yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option))) return
   const previous = yield* record(deps.storage, account.accountID, sessionID)
   if (!previous) return
   if (previous.ids.length > 0 || previous.rev > 0) {
@@ -660,7 +727,7 @@ export const forget = Effect.fn("JabisuSync.forget")(function* (
 
 type Reply = { readonly status: number; readonly body: unknown }
 
-function request(
+export function request(
   http: HttpClient.HttpClient,
   method: "GET" | "POST" | "PUT" | "DELETE",
   url: string,
@@ -691,7 +758,7 @@ function request(
 const Refusal = Schema.Struct({ error: Schema.Struct({ type: Schema.optional(Schema.String) }) })
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
-function errorType(body: unknown) {
+export function errorType(body: unknown) {
   return Option.getOrUndefined(decodeRefusal(body))?.error.type
 }
 

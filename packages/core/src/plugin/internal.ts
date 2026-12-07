@@ -61,6 +61,7 @@ import { Ripgrep } from "../ripgrep.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
+import { SessionTransfer } from "../session/transfer.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { Shell } from "../shell.js"
 import { ShellSelect } from "../shell/select.js"
@@ -146,6 +147,8 @@ const services = [
   Session.Service,
   SessionCompaction.Service,
   SessionInstructions.Service,
+  // 자비수's 대화 연동 rebuilds a conversation it received from another PC.
+  SessionTransfer.Service,
   SubagentJob.Service,
   Shell.Service,
   ShellSelect.Service,
@@ -200,6 +203,7 @@ export const requirements = LayerNode.group([
   Session.node,
   SessionCompaction.node,
   SessionInstructions.node,
+  SessionTransfer.node,
   SubagentJob.node,
   Shell.node,
   ShellSelect.node,

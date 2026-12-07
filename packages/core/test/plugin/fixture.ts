@@ -11,6 +11,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Bus } from "@opencode/core/bus"
 import { FileSystem } from "@opencode/core/filesystem"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { Form } from "@opencode/core/form"
 import { Generate } from "@opencode/core/generate"
 import { Integration } from "@opencode/core/integration"
@@ -24,6 +25,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
+import { SessionTransfer } from "@opencode/core/session/transfer"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -39,6 +41,7 @@ import { WebSearch } from "@opencode/core/websearch"
 import { Worktree } from "@opencode/core/worktree"
 import { WorktreeStrategies } from "@opencode/core/worktree/strategies"
 import { Effect, Layer } from "effect"
+import { tempGlobalLayer } from "../fixture/global"
 import { tempLocationLayer } from "../fixture/location"
 import { emptyMcpLayer } from "../fixture/mcp"
 
@@ -76,6 +79,7 @@ export const makePluginTestLayer = (permission = permissionLayer) =>
       AppProcess.node,
       FileSystem.node,
       FSUtil.node,
+      Global.node,
       Location.node,
       Npm.node,
       Credential.node,
@@ -97,6 +101,7 @@ export const makePluginTestLayer = (permission = permissionLayer) =>
       ManagedPolicy.node,
       Mcp.node,
       Session.node,
+      SessionTransfer.node,
       PersistentPty.node,
       LocationServiceMap.node,
       Permission.node,
@@ -114,6 +119,7 @@ export const makePluginTestLayer = (permission = permissionLayer) =>
     ]),
     [
       Location.node.replace(tempLocationLayer),
+      Global.node.replace(tempGlobalLayer),
       Npm.node.replace(npmLayer),
       Config.node.replace(configLayer),
       Mcp.node.replace(emptyMcpLayer),

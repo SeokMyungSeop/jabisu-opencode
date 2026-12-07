@@ -11,8 +11,12 @@ import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Integration } from "../../integration.js"
 import { IntegrationConnection } from "../../integration/connection.js"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { Session } from "../../session.js"
 import { SessionCompaction } from "../../session/compaction.js"
+import { SessionTransfer } from "../../session/transfer.js"
+import { JabisuReceive } from "./receive.js"
 import { JabisuSync } from "./sync.js"
 
 // 자비수 계정: the person signs in to 명상's relay server (gateway) the way the ChatGPT and OpenCode Console sign-ins
@@ -207,7 +211,15 @@ type Snapshot<C extends Connection = Connection> = {
   readonly plan: string | undefined
 }
 
-export const Plugin = define<HttpClient.HttpClient | Bus.Service | Session.Service | Scope.Scope>({
+export const Plugin = define<
+  | HttpClient.HttpClient
+  | Bus.Service
+  | Session.Service
+  | SessionTransfer.Service
+  | FSUtil.Service
+  | Global.Service
+  | Scope.Scope
+>({
   id: "jabisu.account",
   effect: Effect.fn(function* (ctx) {
     if (ctx.app.channel !== "jabisu") return
@@ -215,6 +227,9 @@ export const Plugin = define<HttpClient.HttpClient | Bus.Service | Session.Servi
     if (!base) return
     const bus = yield* Bus.Service
     const sessions = yield* Session.Service
+    const transfer = yield* SessionTransfer.Service
+    const fs = yield* FSUtil.Service
+    const { home } = yield* Global.Service
     const client = yield* HttpClient.HttpClient
     const http = HttpClient.mapRequest(client, HttpClientRequest.setHeader("User-Agent", App.useragent(ctx.app)))
     const scope = yield* Scope.Scope
@@ -351,7 +366,13 @@ export const Plugin = define<HttpClient.HttpClient | Bus.Service | Session.Servi
       Effect.map((credential) => (credential?.type === "oauth" ? connected(credential, base) : undefined)),
       Effect.orElseSucceed(() => undefined),
     )
-    const sync = yield* JabisuSync.start({ http, storage: ctx.storage, bus, sessions, location: ctx.location, account })
+    const shared = { http, storage: ctx.storage, sessions, account, home }
+    const sync = yield* JabisuSync.start({
+      ...shared,
+      bus,
+      location: ctx.location,
+      receive: JabisuReceive.receive({ ...shared, transfer, fs }),
+    })
 
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),

@@ -163,13 +163,16 @@ function setup(options: { readonly storage?: Record<string, unknown>; readonly c
     storage,
     sessions,
     location: { directory: DIRECTORY } as Session.Info["location"],
+    home: "C:\\Users\\test",
     account: Effect.succeed(ACCOUNT),
   }
   const keep = (sessionID = "ses_one") => Effect.runPromise(JabisuSync.keep(deps, sessionID).pipe(Effect.exit))
   const forget = (sessionID = "ses_one") => Effect.runPromise(JabisuSync.forget(deps, sessionID))
+  /** The conversation deleted on this PC. */
+  const drop = (sessionID = "ses_one") => byID.delete(sessionID)
   const record = (sessionID = "ses_one") => storage.values.get(JabisuSync.keys.kept("acct_1", sessionID)) as any
   const puts = () => server.state.requests.filter((each) => each.method === "PUT")
-  return { server, storage, keep, forget, record, puts }
+  return { server, storage, keep, forget, drop, record, puts }
 }
 
 describe("JabisuSync.textOnly", () => {
@@ -374,7 +377,8 @@ describe("JabisuSync.keep", () => {
     const first = puts()[0]!
     expect(first.path).toBe("/v1/sync/conversations/ses_one")
     expect(first.body).toMatchObject({ base_rev: 0, after_seq: 0, title: "회의 준비", origin: "pc_home", removed: [] })
-    expect(first.body?.info).toEqual({ format: "jabisu-text-1", created: 2_000, agent: "build", model })
+    // The 작업실's name goes with it, so another PC can put the conversation in its 작업실 of the same name.
+    expect(first.body?.info).toEqual({ format: "jabisu-text-1", created: 2_000, agent: "build", model, room: "보고서" })
     expect(first.body?.messages.map((piece: { id: string }) => piece.id)).toEqual(one.value.messages.map((m) => m.id))
     expect(JSON.stringify(first.body)).not.toContain("자비수 작업실")
     expect(record()).toMatchObject({ status: "kept", rev: 1, seq: 3 })
@@ -486,8 +490,12 @@ describe("JabisuSync.keep", () => {
 
   test("deletes a kept conversation from the account when it is deleted on this PC", async () => {
     const one = conversation({ messages: [user("질문"), answer([said("답")])] })
-    const { keep, forget, record, server } = setup({ conversations: [one] })
+    const { keep, forget, drop, record, server } = setup({ conversations: [one] })
     await keep()
+    // A receive that rebuilds it deletes and brings it back at once: while it is here, nothing is deleted.
+    await forget()
+    expect(server.state.requests.map((each) => each.method)).toEqual(["PUT"])
+    drop()
     await forget()
     expect(server.state.requests.at(-1)).toEqual({ method: "DELETE", path: "/v1/sync/conversations/ses_one" })
     expect(record()).toBeUndefined()
