@@ -20,7 +20,8 @@ import { Workroom } from "./workroom.js"
 //
 // Receiving runs on 내 PC after the person agreed, like keeping, and on an office PC, which shows what other PCs kept
 // but never uploads its own (명상, 2026-12-08). A conversation deleted on another PC is deleted here too, unless this
-// PC wrote to it since: that part has nowhere else, so the conversation stays here, no longer kept.
+// PC wrote to it since: that part has nowhere else, so the conversation stays here, no longer kept. When everything
+// kept is removed on the web, what is on this PC stays, on this PC only (명상, 2026-12-08; JabisuSync.stopped).
 
 /** Where a received conversation goes when this PC has no 작업실 of the same name. */
 export const OTHER_PC = "다른 PC에서 온 대화"
@@ -47,6 +48,8 @@ const Listed = Schema.Struct({
   ),
   cursor: Schema.Number,
   more: Schema.optional(Schema.Boolean),
+  /** Counts 「보관한 대화 모두 지우기」; servers from before it leave it out. */
+  epoch: Schema.optional(Schema.Number),
 })
 const decodeListed = Schema.decodeUnknownOption(Listed)
 
@@ -115,6 +118,22 @@ export const receive = Effect.fn("JabisuReceive.receive")(function* (deps: Depen
     const listed = response.status === 200 ? decodeListed(response.body) : Option.none()
     if (Option.isNone(listed))
       return yield* Effect.fail(new Error(`the server did not list the kept conversations (${response.status})`))
+    const epoch = listed.value.epoch
+    if (epoch !== undefined) {
+      const seen = Option.getOrUndefined(decodeCursor(yield* deps.storage.get(JabisuSync.keys.epoch(accountID))))
+      // Everything kept was removed on the web while this PC was away, and keeping was turned on again since. The
+      // removed conversations leave no marker: this PC handles it as if it had heard then, and looks again from the
+      // start, which an office PC does now and 내 PC once the person agrees on it again.
+      if (seen !== undefined && seen !== epoch) {
+        yield* JabisuSync.stopped(deps.storage, accountID)
+        yield* deps.storage.set(JabisuSync.keys.epoch(accountID), epoch)
+        later.clear()
+        if (!(yield* listening(deps))) break
+        cursor = 0
+        continue
+      }
+      if (seen === undefined) yield* deps.storage.set(JabisuSync.keys.epoch(accountID), epoch)
+    }
     for (const item of listed.value.conversations) yield* look(item.id, item)
     cursor = listed.value.cursor
     yield* deps.storage.set(JabisuSync.keys.cursor(accountID), cursor)

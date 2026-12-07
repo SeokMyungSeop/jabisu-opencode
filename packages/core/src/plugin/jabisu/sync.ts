@@ -58,7 +58,8 @@ type ConsentRecord = typeof ConsentRecord.Type
 
 /**
  * Where one conversation stands: kept on the server (`kept`), waiting for the person's answer (`held`), on this PC
- * only because something clearly sensitive showed (`local`), too large to keep (`too_big`), removed on the server by
+ * only because something clearly sensitive showed or everything kept was removed on the web (`local`, with the rule
+ * names or {@link WIPED} as reasons), too large to keep (`too_big`), removed on the server by
  * the person (`gone`), or changed on another PC while this PC also wrote to it (`conflict`, settled by the next
  * receive, which moves this PC's part to a conversation of its own).
  */
@@ -88,6 +89,8 @@ export const keys = {
   kept: (accountID: string, sessionID: string) => `kept:${accountID}:${sessionID}`,
   /** Where the list of changed conversations was read up to. */
   cursor: (accountID: string) => `cursor:${accountID}`,
+  /** The server's count of 「보관한 대화 모두 지우기」 when this PC last listed: a new count means one happened since. */
+  epoch: (accountID: string) => `epoch:${accountID}`,
   /** Conversations a receive had to leave for later, such as one answering at the time. */
   pending: (accountID: string) => `pending:${accountID}`,
   /** Which app process receives for the account now, and until when; another process waits its turn. */
@@ -466,9 +469,11 @@ export const remember = Effect.fn("JabisuSync.remember")(function* (
   const response = yield* request(deps.http, "POST", `${account.server}/v1/sync/on`, account.access, { notice: NOTICE })
   if (response.status === 200) {
     // Agreeing again, as when signing in again, keeps the first agreement's time: the conversations kept since then
-    // go on being kept.
+    // go on being kept. After everything kept was removed on the web, keeping starts over from now: what was on this
+    // PC then stays here (명상, 2026-12-08).
     const agreed = yield* consent(deps.storage, account.accountID)
-    yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: agreed?.at ?? now })
+    const wiped = (yield* deps.storage.get(keys.off(account.accountID))) !== undefined
+    yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: wiped ? now : (agreed?.at ?? now) })
     yield* deps.storage.remove(keys.off(account.accountID))
     return
   }
@@ -532,9 +537,10 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
     : Effect.void
 
   const catchUp = Effect.fn("JabisuSync.catchUp")(function* () {
+    // An office PC receives too, without uploading; the receive itself knows who may.
+    yield* received
     const ready = yield* readiness(deps)
     if (!ready) return
-    yield* received
     const listed = yield* deps.sessions
       .list({ directory: deps.location.directory, parentID: null, order: "desc", limit: CATCH_UP })
       .pipe(Effect.orElseSucceed(() => ({ data: [] as Session.Info[] })))
@@ -590,19 +596,37 @@ export const record = Effect.fn("JabisuSync.record")(function* (
   return Option.getOrUndefined(decodeKept(yield* storage.get(keys.kept(accountID, sessionID))))
 })
 
+/** Why a conversation that was kept stays on this PC only: everything kept was removed on the web. */
+export const WIPED = "wiped"
+
 /**
- * Keeping was turned off on the web, which removes everything kept (「보관한 대화 모두 지우기」): this PC stops
- * uploading until the person agrees again, and forgets what it knew of the server's copies, whose numbering starts
- * over. Conversations on this PC stay.
+ * Keeping was turned off on the web, which removes everything kept (「보관한 대화 모두 지우기」), whether this PC heard
+ * it then or learns it later from a new {@link keys.epoch}: this PC stops uploading until the person agrees again,
+ * and the conversations on this PC stay here, on this PC only, even once keeping is on again (명상, 2026-12-08).
+ * What this PC knew of the server's copies no longer matches anything there.
  */
 export const stopped = Effect.fn("JabisuSync.stopped")(function* (storage: Storage, accountID: string) {
-  yield* storage.set(keys.off(accountID), { at: yield* Clock.currentTimeMillis })
+  const now = yield* Clock.currentTimeMillis
+  yield* storage.set(keys.off(accountID), { at: now })
   yield* storage.remove(keys.cursor(accountID))
   yield* storage.remove(keys.pending(accountID))
+  yield* storage.remove(keys.epoch(accountID))
   let after: string | undefined
   while (true) {
     const page = yield* storage.scan({ prefix: `kept:${accountID}:`, ...(after === undefined ? {} : { after }) })
-    for (const entry of page.entries) yield* storage.remove(entry.key)
+    for (const entry of page.entries) {
+      const kept = Option.getOrUndefined(decodeKept(entry.value))
+      // Ones this PC already keeps to itself say why; the rest were on the server, or waited to go there.
+      if (kept && (kept.status === "local" || kept.status === "too_big" || kept.status === "gone")) continue
+      yield* storage.set(entry.key, {
+        ...(kept ?? { title: "", updated: now }),
+        status: "local",
+        reasons: [WIPED],
+        rev: 0,
+        seq: 0,
+        ids: [],
+      } satisfies KeptRecord)
+    }
     if (page.next === undefined || page.entries.length === 0) break
     after = page.next
   }
@@ -697,6 +721,9 @@ ${room}`
     // An earlier upload may have reached the server while its answer was lost: when everything the server has that
     // this PC did not record is this conversation's own, the server's version is this PC's and the upload resumes.
     const detail = conflict(response.body)
+    // The server's revisions only grow: one behind what this PC recorded means everything kept was removed on the web
+    // since, which this PC has not heard yet. What is here stays here.
+    if (detail && detail.rev < previous.rev) return yield* stopped(deps.storage, ready.account.accountID)
     const news = detail?.news
     const own = news !== undefined && !news.more && news.messages.every((each) => current.has(each.id))
     if (!detail || !own) return yield* save({ status: "conflict", reasons: ["changed-elsewhere"] })

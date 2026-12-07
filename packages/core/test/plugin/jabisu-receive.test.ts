@@ -110,6 +110,8 @@ function vault() {
   const state = {
     enabled: true,
     change: 0,
+    /** Counts 「보관한 대화 모두 지우기」. */
+    epoch: 1,
     requests: [] as string[],
     puts: [] as { path: string; body: any }[],
     conversations: new Map<
@@ -187,6 +189,7 @@ function vault() {
         })),
         cursor: changed.at(-1)?.[1].change ?? after,
         more: false,
+        epoch: state.epoch,
       })
     }
     const conversationID = decodeURIComponent(url.pathname.replace("/v1/sync/conversations/", ""))
@@ -222,7 +225,13 @@ function vault() {
       Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
     ),
   )
-  return { state, http, save }
+  /** 「보관한 대화 모두 지우기」 on the web: the conversations go without a marker, the numbering goes on. */
+  const wipe = () => {
+    state.conversations.clear()
+    state.enabled = false
+    state.epoch++
+  }
+  return { state, http, save, wipe }
 }
 
 function memory(initial: Record<string, unknown>) {
@@ -467,19 +476,51 @@ describe("JabisuReceive", () => {
     expect(unagreed.server.state.requests).toEqual([])
   })
 
-  test("forgets what it knew of the server once keeping is off on the web, leaving the conversations", async () => {
-    const { local, receive, server, storage, uploaded } = setup()
+  test("keeps the conversations on this PC only once everything kept is removed on the web", async () => {
+    const { local, receive, server, storage, uploaded, record } = setup()
     uploaded("ses_one", [user("질문"), said("답")])
+    storage.values.set(JabisuSync.keys.kept("acct_1", "ses_secret"), {
+      status: "local",
+      reasons: ["phone"],
+      rev: 0,
+      seq: 0,
+      ids: [],
+      title: "",
+      updated: 1,
+    })
     await receive()
-    expect(storage.values.has(JabisuSync.keys.cursor("acct_1"))).toBe(true)
-    // 「보관한 대화 모두 지우기」 on the web: everything kept goes, keeping is off, and the numbering starts over.
-    server.state.conversations.clear()
-    server.state.enabled = false
+    expect(storage.values.get(JabisuSync.keys.epoch("acct_1"))).toBe(1)
+    server.wipe()
     await receive()
     expect(storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
     expect(storage.values.has(JabisuSync.keys.cursor("acct_1"))).toBe(false)
-    expect(storage.values.has(JabisuSync.keys.kept("acct_1", "ses_one"))).toBe(false)
+    expect(record("ses_one")).toMatchObject({ status: "local", reasons: [JabisuSync.WIPED], rev: 0, ids: [] })
+    expect(record("ses_secret")).toMatchObject({ status: "local", reasons: ["phone"] })
     expect(local.store.has("ses_one")).toBe(true)
+    expect(local.removed).toEqual([])
+  })
+
+  test("learns of a removal it missed from the server's count, on an office PC and on 내 PC", async () => {
+    const messages = [user("세종시 소개해 줘"), said("행정중심복합도시예요.")]
+    const pieces = messages.map((message) => ({ id: message.id, data: encode(message) }))
+    for (const kind of ["office", "home"] as const) {
+      const pc = { [JabisuSync.keys.pc]: { kind, origin: `pc_${kind}`, at: 0 } }
+      const { local, receive, server, storage, record } = setup({ storage: { ...pc, ...AGREEMENT } })
+      server.save("ses_old", { title: "예전 대화", info: INFO, origin: "pc_other", messages: pieces })
+      await receive()
+      expect(record("ses_old")).toMatchObject({ status: "kept" })
+      // Removed on the web and turned on again on another PC while this PC was away; a new conversation follows.
+      server.wipe()
+      server.state.enabled = true
+      server.save("ses_new", { title: "새 대화", info: INFO, origin: "pc_other", messages: pieces })
+      await receive()
+      expect(record("ses_old")).toMatchObject({ status: "local", reasons: [JabisuSync.WIPED] })
+      expect(local.store.has("ses_old")).toBe(true)
+      expect(storage.values.get(JabisuSync.keys.epoch("acct_1"))).toBe(2)
+      expect(storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
+      // An office PC shows what is kept from now on; 내 PC waits until the person agrees on it again.
+      expect(local.store.has("ses_new")).toBe(kind === "office")
+    }
   })
 
   test("leaves receiving to another app process that is at it", async () => {

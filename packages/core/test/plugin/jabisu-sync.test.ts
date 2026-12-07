@@ -495,6 +495,20 @@ describe("JabisuSync.keep", () => {
     expect(gone.puts()).toHaveLength(2)
   })
 
+  test("keeps a conversation on this PC when the server lost it to a removal on the web it has not heard of", async () => {
+    const one = conversation({ messages: [user("질문"), answer([said("답")])] })
+    const { keep, record, server, puts, storage } = setup({ conversations: [one] })
+    await keep()
+    // Everything kept was removed on the web and keeping turned on again elsewhere: the server has no trace of it.
+    server.state.conversations.clear()
+    one.add(user("이어서"), answer([said("네")]))
+    await keep()
+    expect(puts().map((each) => each.body?.base_rev)).toEqual([0, 1])
+    expect(server.state.conversations.has("ses_one")).toBe(false)
+    expect(record()).toMatchObject({ status: "local", reasons: [JabisuSync.WIPED], rev: 0, ids: [] })
+    expect(storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(true)
+  })
+
   test("deletes a kept conversation from the account when it is deleted on this PC", async () => {
     const one = conversation({ messages: [user("질문"), answer([said("답")])] })
     const { keep, forget, drop, record, server } = setup({ conversations: [one] })
@@ -548,6 +562,14 @@ describe("JabisuSync.remember", () => {
       notice: JabisuSync.NOTICE,
       at: AGREED,
     })
+
+    // After everything kept was removed on the web, agreeing again starts from now: what was here then stays here.
+    const wiped = await signIn(
+      { sync: "on" },
+      { storage: { ...HOME, ...AGREEMENT, [JabisuSync.keys.off("acct_1")]: { at: AGREED + 1 } } },
+    )
+    expect((wiped.storage.values.get(JabisuSync.keys.consent("acct_1")) as { at: number }).at).toBeGreaterThan(AGREED)
+    expect(wiped.storage.values.has(JabisuSync.keys.off("acct_1"))).toBe(false)
   })
 
   test("keeps nothing when the server shows a newer notice, on an office PC, or when the person chose 나중에", async () => {
