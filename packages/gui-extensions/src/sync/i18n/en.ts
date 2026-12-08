@@ -60,7 +60,7 @@ export default {
   "reason.license": "a driver's license number",
   "reason.passport": "a passport number",
   "reason.address": "a home address",
-  "reason.secret": "a password or secret key",
+  "reason.secret": "a secret key",
   "reason.marker": "a confidential mark",
   "reason.document-number": "a document number",
   "reason.large-attachment": "a very large attachment",

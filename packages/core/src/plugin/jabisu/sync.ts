@@ -20,12 +20,15 @@ import { Workroom } from "./workroom.js"
 // person's answer, which a later stage asks for; until then it is not uploaded. An office PC uploads nothing.
 
 /** The notice the person agrees to before conversations are kept; the server refuses a consent to any other one. */
-export const NOTICE = "2026-12-08.2"
+// Version .3 (명상's decision, 2026-12-08): what this PC keeps for personal details may go up when the person picks it
+// in a confirm dialog, except a secret key, a resident number or a card number (NEVER); the account terms say the same.
+export const NOTICE = "2026-12-08.3"
 export const NOTICE_TEXT = [
   "켜면 자비수가 올려도 된다고 본 대화의 글(질문과 답, 대화 제목)을 계정에 보관해요. 다른 PC에서 보여 주기 위해서예요.",
   "· 자비수가 읽은 파일의 내용, 명령 결과, 파일 경로, AI의 생각 과정은 올리지 않아요.",
-  "· 주민등록번호, 전화번호, 계좌·카드 번호, 비밀번호 같은 것이 보이는 대화는 이 PC에만 둬요.",
-  "· 올려도 될지 애매한 대화는 여쭤본 뒤에만 올려요.",
+  "· 주민등록번호, 전화번호, 주소, 계좌·카드 번호, 비밀 키 같은 것이 보이는 대화는 저절로 올리지 않고 이 PC에 둬요.",
+  "· 그중 전화번호·주소·계좌 번호 같은 것은 「설정 › 연동」의 확인 창에서 직접 고르신 때만 올려요. 비밀 키·주민등록번호·카드 번호는 골라도 올리지 않아요.",
+  "· 올려도 될지 애매한 대화는 「설정 › 연동」에서 고르신 뒤에만 올려요.",
   "· 보관한 대화는 「내 계정」에서 언제든 모두 지울 수 있어요.",
   `(대화 연동 안내 ${NOTICE} 판)`,
 ].join("\n")

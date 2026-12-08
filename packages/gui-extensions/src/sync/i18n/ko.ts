@@ -59,7 +59,7 @@ export default {
   "reason.license": "운전면허 번호",
   "reason.passport": "여권 번호",
   "reason.address": "집 주소",
-  "reason.secret": "비밀번호나 비밀 키",
+  "reason.secret": "비밀 키",
   "reason.marker": "「대외비」 같은 표시",
   "reason.document-number": "문서 번호",
   "reason.large-attachment": "아주 큰 첨부 파일",
