@@ -74,8 +74,20 @@ const KeptRecord = Schema.Struct({
   title: Schema.String,
   /** The conversation's last change that was looked at, in epoch milliseconds. */
   updated: Schema.Number,
+  /** Rule names the person let through in 「설정 › 연동」: a conversation showing only these goes up. */
+  allowed: Schema.optional(Schema.Array(Schema.String)),
+  /** The person asked to send a conversation the server no longer keeps: the next upload starts it over. */
+  revive: Schema.optional(Schema.Boolean),
 })
 export type KeptRecord = typeof KeptRecord.Type
+
+/** Why a conversation stays on this PC because the person chose 「이 PC에만」 in 「설정 › 연동」. */
+export const CHOSEN = "chosen"
+/**
+ * What never leaves this PC, whatever the person chooses: a secret key, a resident or card number (명상, 2026-12-08),
+ * and an attachment too large to keep.
+ */
+export const NEVER: ReadonlySet<string> = new Set(["secret", "resident-number", "card", "large-attachment"])
 
 const decodePc = Schema.decodeUnknownOption(PcRecord)
 const decodeConsent = Schema.decodeUnknownOption(ConsentRecord)
@@ -349,6 +361,9 @@ const ASK: readonly Rule[] = [
   { name: "pasted-document", test: (text) => text.length > PASTED_DOCUMENT, in: "written" },
 ]
 
+/** Reasons that keep a conversation on this PC by themselves: sending one anyway needs the person's confirmation. */
+export const PERSONAL: ReadonlySet<string> = new Set([...LOCAL.map((rule) => rule.name), "large-attachment"])
+
 function luhn(digits: string) {
   let sum = 0
   for (let index = 0; index < digits.length; index++) {
@@ -362,18 +377,28 @@ function luhn(digits: string) {
   return digits.length >= 13 && sum % 10 === 0
 }
 
-/** Whether a conversation may be kept, judged on its title and the words that would go up. */
-export function classify(input: { readonly title?: string; readonly text: Text }): Verdict {
+/**
+ * Whether a conversation may be kept, judged on its title and the words that would go up. What the person let through
+ * in 「설정 › 연동」 (`allowed`) no longer stops it, except what never leaves this PC.
+ */
+export function classify(input: {
+  readonly title?: string
+  readonly text: Text
+  readonly allowed?: ReadonlySet<string>
+}): Verdict {
   const written = [input.title ?? "", ...input.text.questions]
   const texts = { written, answers: input.text.answers, all: [...written, ...input.text.answers] }
+  const stops = (name: string) => NEVER.has(name) || !input.allowed?.has(name)
   const hit = (rules: readonly Rule[]) =>
     rules.filter((rule) => texts[rule.in ?? "all"].some((text) => rule.test(text))).map((rule) => rule.name)
   const local = hit(LOCAL)
   if (input.text.attachments.some((file) => file.bytes > ATTACHMENT_LIMIT)) local.push("large-attachment")
-  if (local.length > 0) return { verdict: "local", reasons: local }
+  const kept = local.filter(stops)
+  if (kept.length > 0) return { verdict: "local", reasons: kept }
   const ask = hit(ASK)
   if (input.text.attachments.length > 0) ask.push("attachment")
-  if (ask.length > 0) return { verdict: "ask", reasons: ask }
+  const asked = ask.filter(stops)
+  if (asked.length > 0) return { verdict: "ask", reasons: asked }
   return { verdict: "ok", reasons: [] }
 }
 
@@ -456,31 +481,56 @@ export const remember = Effect.fn("JabisuSync.remember")(function* (
   answer: Readonly<Record<string, unknown>> | undefined,
   account: Connected,
 ) {
-  const previous = yield* pc(deps.storage)
   const chosen = answer?.[PC_FIELD] === "home" || answer?.[PC_FIELD] === "office" ? answer[PC_FIELD] : undefined
-  const kind = chosen ?? previous?.kind
+  const kind = chosen ? yield* answerKind(deps.storage, chosen, account.accountID) : (yield* pc(deps.storage))?.kind
   if (!kind) return
-  const now = yield* Clock.currentTimeMillis
-  if (chosen && chosen !== previous?.kind)
-    yield* deps.storage.set(keys.pc, { kind: chosen, origin: previous?.origin ?? crypto.randomUUID(), at: now })
   if (kind === "office" || answer?.[SYNC_FIELD] === "off")
     return yield* deps.storage.remove(keys.consent(account.accountID))
   if (answer?.[SYNC_FIELD] !== "on") return
+  const refused = yield* agree(deps, account)
+  if (refused)
+    yield* Effect.logWarning("the 자비수 account did not turn keeping conversations on", {
+      status: refused.status,
+      type: refused.type,
+    })
+})
+
+/** Records the kind of this PC; an office PC keeps nothing, so its agreement goes. */
+export const answerKind = Effect.fn("JabisuSync.answerKind")(function* (
+  storage: Storage,
+  kind: PcKind,
+  accountID: string | undefined,
+) {
+  const previous = yield* pc(storage)
+  if (kind !== previous?.kind)
+    yield* storage.set(keys.pc, {
+      kind,
+      origin: previous?.origin ?? crypto.randomUUID(),
+      at: yield* Clock.currentTimeMillis,
+    })
+  if (kind === "office" && accountID !== undefined) yield* storage.remove(keys.consent(accountID))
+  return kind
+})
+
+/**
+ * Turns keeping on at the server against this app's notice and records the agreement on this PC; the refusal, when
+ * the server refused (a notice it no longer shows, say).
+ */
+export const agree = Effect.fn("JabisuSync.agree")(function* (
+  deps: { readonly http: HttpClient.HttpClient; readonly storage: Storage },
+  account: Connected,
+) {
   const response = yield* request(deps.http, "POST", `${account.server}/v1/sync/on`, account.access, { notice: NOTICE })
-  if (response.status === 200) {
-    // Agreeing again, as when signing in again, keeps the first agreement's time: the conversations kept since then
-    // go on being kept. After everything kept was removed on the web, keeping starts over from now: what was on this
-    // PC then stays here (명상, 2026-12-08).
-    const agreed = yield* consent(deps.storage, account.accountID)
-    const wiped = (yield* deps.storage.get(keys.off(account.accountID))) !== undefined
-    yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: wiped ? now : (agreed?.at ?? now) })
-    yield* deps.storage.remove(keys.off(account.accountID))
-    return
-  }
-  yield* Effect.logWarning("the 자비수 account did not turn keeping conversations on", {
-    status: response.status,
-    type: errorType(response.body),
-  })
+  if (response.status !== 200) return { status: response.status, type: errorType(response.body) }
+  // Agreeing again, as when signing in again, keeps the first agreement's time: the conversations kept since then go
+  // on being kept. After everything kept was removed on the web, keeping starts over from now: what was on this PC
+  // then stays here (명상, 2026-12-08).
+  const now = yield* Clock.currentTimeMillis
+  const agreed = yield* consent(deps.storage, account.accountID)
+  const wiped = (yield* deps.storage.get(keys.off(account.accountID))) !== undefined
+  yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: wiped ? now : (agreed?.at ?? now) })
+  yield* deps.storage.remove(keys.off(account.accountID))
+  return undefined
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -611,25 +661,37 @@ export const stopped = Effect.fn("JabisuSync.stopped")(function* (storage: Stora
   yield* storage.remove(keys.cursor(accountID))
   yield* storage.remove(keys.pending(accountID))
   yield* storage.remove(keys.epoch(accountID))
+  for (const { sessionID, record: kept } of yield* records(storage, accountID)) {
+    // Ones this PC already keeps to itself say why; the rest were on the server, or waited to go there.
+    if (kept && (kept.status === "local" || kept.status === "too_big" || kept.status === "gone")) continue
+    yield* storage.set(keys.kept(accountID, sessionID), {
+      ...(kept ?? { title: "", updated: now }),
+      status: "local",
+      reasons: [WIPED],
+      rev: 0,
+      seq: 0,
+      ids: [],
+      revive: false,
+    } satisfies KeptRecord)
+  }
+})
+
+/** Every conversation this PC keeps a record of for the account; undefined where a record is unreadable. */
+export const records = Effect.fn("JabisuSync.records")(function* (storage: Storage, accountID: string) {
+  const prefix = keys.kept(accountID, "")
+  const found: { readonly sessionID: string; readonly record: KeptRecord | undefined }[] = []
   let after: string | undefined
   while (true) {
-    const page = yield* storage.scan({ prefix: `kept:${accountID}:`, ...(after === undefined ? {} : { after }) })
-    for (const entry of page.entries) {
-      const kept = Option.getOrUndefined(decodeKept(entry.value))
-      // Ones this PC already keeps to itself say why; the rest were on the server, or waited to go there.
-      if (kept && (kept.status === "local" || kept.status === "too_big" || kept.status === "gone")) continue
-      yield* storage.set(entry.key, {
-        ...(kept ?? { title: "", updated: now }),
-        status: "local",
-        reasons: [WIPED],
-        rev: 0,
-        seq: 0,
-        ids: [],
-      } satisfies KeptRecord)
-    }
+    const page = yield* storage.scan({ prefix, ...(after === undefined ? {} : { after }) })
+    for (const entry of page.entries)
+      found.push({
+        sessionID: entry.key.slice(prefix.length),
+        record: Option.getOrUndefined(decodeKept(entry.value)),
+      })
     if (page.next === undefined || page.entries.length === 0) break
     after = page.next
   }
+  return found
 })
 
 const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: [], title: "", updated: 0 }
@@ -675,6 +737,7 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
 ${room}`
       : title,
     text,
+    allowed: new Set(previous.allowed ?? []),
   })
   const url = `${ready.account.server}/v1/sync/conversations/${encodeURIComponent(sessionID)}`
 
@@ -693,16 +756,19 @@ ${room}`
   if (sizes.some((size) => size > MESSAGE_LIMIT) || sizes.reduce((a, b) => a + b, 0) > CONVERSATION_LIMIT)
     return yield* save({ status: "too_big", reasons: ["size"] })
 
-  const known = new Set(previous.ids)
+  // A conversation the person sends again after the server removed it starts there anew, under the same ID.
+  const revive = previous.revive === true
+  const base = revive ? { rev: 0, seq: 0, ids: [] } : previous
+  const known = new Set(base.ids)
   const current = new Set(text.pieces.map((piece) => piece.id))
   const fresh = text.pieces.filter((piece) => !known.has(piece.id))
-  const removed = previous.ids.filter((id) => !current.has(id))
+  const removed = base.ids.filter((id) => !current.has(id))
   if (previous.status === "kept" && fresh.length === 0 && removed.length === 0 && previous.title === title)
     return yield* save({})
 
-  const body = (base: { readonly rev: number; readonly seq: number }, pieces: readonly Piece[]) => ({
-    base_rev: base.rev,
-    after_seq: base.seq,
+  const body = (from: { readonly rev: number; readonly seq: number }, pieces: readonly Piece[]) => ({
+    base_rev: from.rev,
+    after_seq: from.seq,
     title,
     updated_at: updated,
     origin: ready.origin,
@@ -715,15 +781,16 @@ ${room}`
     },
     messages: pieces,
     removed,
+    ...(revive ? { revive: true } : {}),
   })
-  let response = yield* request(deps.http, "PUT", url, ready.account.access, body(previous, fresh))
+  let response = yield* request(deps.http, "PUT", url, ready.account.access, body(base, fresh))
   if (response.status === 409 && errorType(response.body) === "jabisu_sync_conflict") {
     // An earlier upload may have reached the server while its answer was lost: when everything the server has that
     // this PC did not record is this conversation's own, the server's version is this PC's and the upload resumes.
     const detail = conflict(response.body)
     // The server's revisions only grow: one behind what this PC recorded means everything kept was removed on the web
     // since, which this PC has not heard yet. What is here stays here.
-    if (detail && detail.rev < previous.rev) return yield* stopped(deps.storage, ready.account.accountID)
+    if (detail && detail.rev < base.rev) return yield* stopped(deps.storage, ready.account.accountID)
     const news = detail?.news
     const own = news !== undefined && !news.more && news.messages.every((each) => current.has(each.id))
     if (!detail || !own) return yield* save({ status: "conflict", reasons: ["changed-elsewhere"] })
@@ -737,7 +804,8 @@ ${room}`
     if (Option.isNone(saved)) return yield* Effect.fail(new Error("the server's answer was not understood"))
     // New messages land after the ones already kept, so the server now holds exactly what would go up, in order.
     const ids = text.pieces.map((piece) => piece.id)
-    return yield* save({ status: "kept", reasons: [], rev: saved.value.rev, seq: saved.value.seq, ids, title })
+    const { rev, seq } = saved.value
+    return yield* save({ status: "kept", reasons: [], rev, seq, ids, title, revive: false })
   }
   if (response.status === 409 && type === "jabisu_sync_off")
     return yield* stopped(deps.storage, ready.account.accountID)

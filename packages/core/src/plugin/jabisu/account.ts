@@ -3,6 +3,7 @@ export * as JabisuAccount from "./account.js"
 import { Clock, Duration, Effect, FiberHandle, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { Form } from "@opencode/schema/form"
+import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHttpResponse } from "@opencode/plugin/effect/session"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -18,6 +19,7 @@ import { SessionCompaction } from "../../session/compaction.js"
 import { SessionTransfer } from "../../session/transfer.js"
 import { JabisuReceive } from "./receive.js"
 import { JabisuSync } from "./sync.js"
+import { JabisuSyncSettings } from "./sync-settings.js"
 
 // 자비수 계정: the person signs in to 명상's relay server (gateway) the way the ChatGPT and OpenCode Console sign-ins
 // work (OAuth device flow, RFC 8628), and the server decides which models the account may use. A free account sees
@@ -373,6 +375,34 @@ export const Plugin = define<
       location: ctx.location,
       receive: JabisuReceive.receive({ ...shared, transfer, fs }),
     })
+
+    // 「설정 › 연동」 asks this PC's state and passes the person's choices; the page reaches the default folder's instance.
+    const settings: JabisuSyncSettings.Dependencies = {
+      ...shared,
+      catchUp: sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid),
+    }
+    const reason = (error: unknown) =>
+      error instanceof JabisuSyncSettings.SettingsError ? error.reason : "대화 연동 설정을 바꾸지 못했어요."
+    yield* ctx.rpc
+      .register(JabisuSyncRpc.Definition, {
+        status: (_input, call) =>
+          JabisuSyncSettings.status(settings).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
+        choose: (input, call) =>
+          JabisuSyncSettings.choose(settings, input).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
+        turn: (input, call) =>
+          JabisuSyncSettings.turn(settings, input.on).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
+        kind: (input, call) =>
+          JabisuSyncSettings.kind(settings, input.kind).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
+      })
+      .pipe(Effect.catchCause((cause) => Effect.logWarning("the 「설정 › 연동」 page cannot reach this PC", { cause })))
 
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),

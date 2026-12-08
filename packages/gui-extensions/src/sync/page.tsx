@@ -1,0 +1,389 @@
+import { createResource, For, onCleanup, Show, type JSX } from "solid-js"
+import { Button } from "@opencode/ui/button"
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Switch } from "@opencode/ui/switch"
+import { showToast } from "@opencode/ui/toast"
+import { useMutation } from "@tanstack/solid-query"
+import type { RpcCallOptions, RpcClient } from "@opencode/client/promise"
+import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
+import { builtin, locationOf } from "../builtin-server"
+import { useExtension, type ServerRef } from "../sdk"
+import type definition from "./index"
+
+// The reasons the 자비수 account plugin names, each with its own words here. Another name shows as it is.
+const REASONS = [
+  "email",
+  "people",
+  "amounts",
+  "draft",
+  "marker-in-answer",
+  "pasted-document",
+  "attachment",
+  "resident-number",
+  "phone",
+  "card",
+  "account",
+  "license",
+  "passport",
+  "address",
+  "secret",
+  "marker",
+  "document-number",
+  "large-attachment",
+  "size",
+  "gone",
+  "wiped",
+  "chosen",
+] as const
+
+type Reason = (typeof REASONS)[number]
+
+const isReason = (value: string): value is Reason => REASONS.some((each) => each === value)
+
+type Client = RpcClient<typeof JabisuSyncRpc.Definition>
+
+/** 「설정 › 연동」: whether this PC keeps its conversations, and the ones that wait for the person or stay here. */
+export default function SyncPage() {
+  const ctx = useExtension<typeof definition>()
+
+  const client = (server: ServerRef) => server.client.rpc(JabisuSyncRpc.Definition)
+
+  const [status, { mutate, refetch }] = createResource(
+    () => builtin(ctx.servers),
+    (server) => client(server).status({}, { location: locationOf(server) }),
+  )
+
+  const act = useMutation(() => ({
+    mutationFn: async (input: {
+      run: (rpc: Client, options: RpcCallOptions) => Promise<JabisuSyncRpc.Status>
+      done?: string
+    }) => {
+      const server = builtin(ctx.servers)
+
+      if (!server) return
+
+      mutate(await input.run(client(server), { location: locationOf(server) }))
+
+      if (input.done) showToast({ variant: "success", title: input.done })
+    },
+    // A refused choice may still have changed where the conversation stands, so the page reads it again.
+    onError: (error) => {
+      showToast({ variant: "error", title: ctx.t("failed"), description: error.message })
+      void refetch()
+    },
+  }))
+
+  const label = (reason: string) =>
+    isReason(reason) ? ctx.t(`reason.${reason}`) : ctx.t("reason.other", { name: reason })
+
+  const reasons = (item: JabisuSyncRpc.Item) => item.reasons.map(label).join(", ")
+  const title = (item: JabisuSyncRpc.Item) => item.title || ctx.t("untitled")
+
+  const date = (item: JabisuSyncRpc.Item) =>
+    new Date(item.updated).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })
+
+  // A question the person answers in a dialog; closing it any other way is no.
+  const ask = (input: { title: string; body: string; action: string }) =>
+    new Promise<boolean>((resolve) => {
+      ctx.dialogs.open((dialog) => (
+        <Confirm
+          {...input}
+          cancel={ctx.t("turn.cancel")}
+          onAnswer={(yes) => {
+            resolve(yes)
+            dialog.close()
+          }}
+        />
+      ))
+    })
+
+  const turnOn = async (notice: string) => {
+    if (!(await ask({ title: ctx.t("turn.confirm.title"), body: notice, action: ctx.t("turn.confirm.action") }))) return
+    act.mutate({ run: (rpc, options) => rpc.turn({ on: true }, options) })
+  }
+
+  const turnOff = () => act.mutate({ run: (rpc, options) => rpc.turn({ on: false }, options) })
+
+  const kind = (next: "home" | "office") => act.mutate({ run: (rpc, options) => rpc.kind({ kind: next }, options) })
+
+  const upload = async (item: JabisuSyncRpc.Item) => {
+    if (
+      item.upload === "confirm" &&
+      !(await ask({
+        title: ctx.t("upload.confirm.title"),
+        body: ctx.t("upload.confirm.body", { title: title(item), reasons: reasons(item) }),
+        action: ctx.t("upload.confirm.action"),
+      }))
+    )
+      return
+    act.mutate({
+      run: (rpc, options) => rpc.choose({ sessionID: item.id, choice: "upload" }, options),
+      done: ctx.t("upload.done"),
+    })
+  }
+
+  const here = (item: JabisuSyncRpc.Item) =>
+    act.mutate({
+      run: (rpc, options) => rpc.choose({ sessionID: item.id, choice: "here" }, options),
+      done: ctx.t("here.done"),
+    })
+
+  return (
+    <div class="settings-section">
+      <h3 class="settings-section-title">{ctx.t("title")}</h3>
+      <p class="text-13-regular text-text-weak">{ctx.t("intro")}</p>
+
+      <Show when={status.error}>
+        <div data-component="settings-list">
+          <Row title={ctx.t("unavailable")} description="">
+            <Button type="button" size="small" variant="neutral" onClick={() => void refetch()}>
+              {ctx.t("unavailable.retry")}
+            </Button>
+          </Row>
+        </div>
+      </Show>
+
+      <Show when={!status.error && status.latest}>
+        {(current) => (
+          <Show
+            when={current().connected}
+            fallback={
+              <div data-component="settings-list">
+                <Row title={ctx.t("signed-out")} description="" />
+              </div>
+            }
+          >
+            <Show when={current().kind === null}>
+              <div data-component="settings-list">
+                <Row title={ctx.t("kind.ask")} description={ctx.t("kind.why")}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="neutral"
+                    disabled={act.isPending}
+                    onClick={() => kind("home")}
+                  >
+                    {ctx.t("kind.home")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="ghost"
+                    disabled={act.isPending}
+                    onClick={() => kind("office")}
+                  >
+                    {ctx.t("kind.office")}
+                  </Button>
+                </Row>
+              </div>
+            </Show>
+
+            <Show when={current().kind === "office"}>
+              <div data-component="settings-list">
+                <Row
+                  title={ctx.t("kind.current.office")}
+                  description={ctx.t("kind.office.description", { folder: current().folder })}
+                >
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="neutral"
+                    disabled={act.isPending}
+                    onClick={() => kind("home")}
+                  >
+                    {ctx.t("kind.to-home")}
+                  </Button>
+                </Row>
+              </div>
+            </Show>
+
+            <Show when={current().kind === "home"}>
+              <Show when={current().stopped}>
+                <div data-component="settings-list">
+                  <Row title={ctx.t("stopped.title")} description={ctx.t("stopped.description")}>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="neutral"
+                      disabled={act.isPending}
+                      onClick={() => void turnOn(current().notice)}
+                    >
+                      {ctx.t("stopped.action")}
+                    </Button>
+                  </Row>
+                </div>
+              </Show>
+
+              <div data-component="settings-list">
+                <Show when={!current().stopped}>
+                  <Row title={ctx.t("turn.title")} description={ctx.t("turn.description")}>
+                    <Switch
+                      checked={current().on}
+                      disabled={act.isPending}
+                      onChange={(checked) => (checked ? void turnOn(current().notice) : turnOff())}
+                    />
+                  </Row>
+                </Show>
+                <Row title={ctx.t("kind.current.home")} description={ctx.t("kind.home.description")}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="ghost"
+                    disabled={act.isPending}
+                    onClick={() => kind("office")}
+                  >
+                    {ctx.t("kind.to-office")}
+                  </Button>
+                </Row>
+                <Row
+                  title={ctx.t("vault.title")}
+                  description={
+                    current().vault
+                      ? ctx.t("vault.description", {
+                          count: current().vault?.conversations ?? 0,
+                          used: bytes(current().vault?.used ?? 0),
+                          limit: bytes(current().vault?.limit ?? 0),
+                        })
+                      : ctx.t("vault.unknown")
+                  }
+                >
+                  <Show when={current().web}>
+                    {(web) => (
+                      <Button type="button" size="small" variant="ghost" onClick={() => ctx.system.openExternal(web())}>
+                        {ctx.t("vault.open")}
+                      </Button>
+                    )}
+                  </Show>
+                </Row>
+              </div>
+
+              <Show when={current().on && current().held.length > 0}>
+                <div data-component="settings-list" data-action="settings-sync-held">
+                  <Row
+                    title={ctx.t("held.title", { count: current().held.length })}
+                    description={ctx.t("held.description")}
+                  />
+                  <For each={current().held}>
+                    {(item) => (
+                      <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="neutral"
+                          disabled={act.isPending}
+                          onClick={() => void upload(item)}
+                        >
+                          {ctx.t("held.upload")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={act.isPending}
+                          onClick={() => here(item)}
+                        >
+                          {ctx.t("held.here")}
+                        </Button>
+                      </Row>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={current().on && current().local.length > 0}>
+                <div data-component="settings-list" data-action="settings-sync-local">
+                  <Row
+                    title={ctx.t("local.title", { count: current().local.length })}
+                    description={ctx.t("local.description")}
+                  />
+                  <For each={current().local}>
+                    {(item) => (
+                      <Row
+                        nested
+                        title={title(item)}
+                        description={`${date(item)} · ${reasons(item)}${item.upload === "no" ? ` · ${ctx.t("reason.never")}` : ""}`}
+                      >
+                        <Show when={item.upload !== "no"}>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            disabled={act.isPending}
+                            onClick={() => void upload(item)}
+                          >
+                            {ctx.t("local.upload")}
+                          </Button>
+                        </Show>
+                      </Row>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </Show>
+          </Show>
+        )}
+      </Show>
+    </div>
+  )
+}
+
+/** A size in bytes, as a person reads it. */
+function bytes(value: number) {
+  if (value < 1024) return `${value}B`
+
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)}KB`
+
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)}MB`
+
+  return `${(value / 1024 / 1024 / 1024).toFixed(1)}GB`
+}
+
+function Confirm(props: {
+  title: string
+  body: string
+  action: string
+  cancel: string
+  onAnswer: (yes: boolean) => void
+}) {
+  // Closing the dialog any other way is no: nothing changes.
+  onCleanup(() => props.onAnswer(false))
+
+  return (
+    <Dialog fit>
+      <DialogHeader>
+        <DialogTitleGroup title={props.title} />
+      </DialogHeader>
+      <DialogBody class="flex flex-col gap-2 px-6 pb-2 text-13-regular text-text-base whitespace-pre-line">
+        {props.body}
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={() => props.onAnswer(false)}>
+          {props.cancel}
+        </Button>
+        <Button type="button" variant="contrast" autofocus onClick={() => props.onAnswer(true)}>
+          {props.action}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  )
+}
+
+// The host's settings row markup; its stylesheet is loaded with the settings screen. A nested row belongs to the
+// group row above it.
+function Row(props: { title: string; description: string; nested?: boolean; children?: JSX.Element }) {
+  return (
+    <div data-component="settings-row" classList={{ "pl-4": props.nested }}>
+      <div data-slot="settings-row-copy">
+        <div data-slot="settings-row-title">{props.title}</div>
+        <Show when={props.description}>
+          <div data-slot="settings-row-description">{props.description}</div>
+        </Show>
+      </div>
+      <Show when={props.children}>
+        <div data-slot="settings-row-control" class="flex flex-wrap items-center justify-end gap-2">
+          {props.children}
+        </div>
+      </Show>
+    </div>
+  )
+}

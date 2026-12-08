@@ -20,6 +20,7 @@ import bundledSkills from "./bundled-skills"
 import work from "./work"
 import bring from "./bring"
 import law from "./law"
+import sync from "./sync"
 
 /**
  * Built-in extensions with their main entries. Lists every built-in so their ids stay reserved. `builtins.typecheck.ts`
@@ -47,4 +48,5 @@ export const builtins = Extension.compose(
   work,
   law,
   bring,
+  sync,
 )
