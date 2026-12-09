@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Clock, Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -191,11 +191,17 @@ const respond = (kind: "primary" | "title", response: Response) =>
   })
 
 describe("JabisuAccount", () => {
-  it.effect("is not offered without its server or off the jabisu channel", () =>
+  test("uses the public server unless the environment names another", () => {
+    expect(JabisuAccount.server({})).toBe("https://account.sejong-nexus.ai.kr")
+    expect(JabisuAccount.server({ [JabisuAccount.ENV]: "  " })).toBe(JabisuAccount.DEFAULT_SERVER)
+    expect(JabisuAccount.server({ [JabisuAccount.ENV]: "http://127.0.0.1:4327/" })).toBe("http://127.0.0.1:4327")
+    expect(JabisuAccount.server({ [JabisuAccount.ENV]: "ftp://gateway.test" })).toBeUndefined()
+  })
+
+  it.effect("is not offered with a server that is not HTTP(S) or off the jabisu channel", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const providers = yield* Provider.Service
-      yield* withEnv({ [JabisuAccount.ENV]: undefined }, () => addPlugin())
       yield* withEnv(URL_ENV, () => addPlugin("latest"))
       yield* withEnv({ [JabisuAccount.ENV]: "ftp://gateway.test" }, () => addPlugin())
       expect(yield* integrations.get(integrationID)).toBeUndefined()

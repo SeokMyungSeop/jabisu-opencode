@@ -54,7 +54,7 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   NvidiaPlugin,
   OllamaPlugin,
   OpencodePlugin,
-  // 자비수 계정 on the jabisu channel, once JABISU_ACCOUNT_URL names its server.
+  // 자비수 계정 on the jabisu channel, against the public server unless JABISU_ACCOUNT_URL names another.
   JabisuAccount.Plugin,
   SnowflakeCortexPlugin,
   OpenAIPlugin,

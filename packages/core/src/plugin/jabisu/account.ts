@@ -28,7 +28,9 @@ import { JabisuSyncSettings } from "./sync-settings.js"
 
 export const ID = "jabisu-account"
 export const NAME = "자비수 계정"
-/** Where the server is. There is no public server yet, so without it 자비수 계정 is not offered at all. */
+/** The public 자비수 account server (명상, 2026-12-09: from the build that shows 대화 연동). */
+export const DEFAULT_SERVER = "https://account.sejong-nexus.ai.kr"
+/** Names another server instead, such as a test server; one that is not HTTP(S) leaves 자비수 계정 out. */
 export const ENV = "JABISU_ACCOUNT_URL"
 export const SIGNED_OUT = "자비수 계정을 다시 연결해 주세요"
 /** The plan the server reports on every signed-in answer; a change means the model list changed. */
@@ -116,10 +118,13 @@ export function inputFor(limit: { readonly context: number; readonly output: num
   return low
 }
 
-/** The server's base URL from the environment, without a trailing slash, or undefined when unset or not HTTP(S). */
+/**
+ * The server's base URL without a trailing slash: the one the environment names, else the public one; undefined when
+ * the environment names one that is not HTTP(S), which is a mistake to show rather than to replace.
+ */
 export function server(env: NodeJS.ProcessEnv = process.env) {
   const input = env[ENV]?.trim()
-  if (!input) return undefined
+  if (!input) return DEFAULT_SERVER
   try {
     const url = new URL(input)
     if (url.protocol !== "http:" && url.protocol !== "https:") return undefined
