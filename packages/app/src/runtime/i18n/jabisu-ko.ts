@@ -53,7 +53,8 @@ export const MISSING: Record<string, string> = {
   "provider.connect.console.continue": "브라우저에서 계속",
   "provider.connect.console.retry": "다시 시도",
   "provider.connect.console.serviceKeyDescription": "OpenCode Console의 서비스 계정 API 키로 연결합니다.",
-  "provider.connect.console.instructions": "브라우저에서 계속하세요. 브라우저에 보이는 코드가 아래 코드와 같은지 확인하세요.",
+  "provider.connect.console.instructions":
+    "브라우저에서 계속하세요. 브라우저에 보이는 코드가 아래 코드와 같은지 확인하세요.",
   "provider.connect.console.deviceCode": "기기 코드",
   "provider.connect.console.deviceCode.label": "기기 코드: {{code}}",
   "provider.connect.console.waiting": "확인을 기다리는 중…",
@@ -76,7 +77,8 @@ export const MISSING: Record<string, string> = {
   "provider.connect.chatgptUsageLimit.description": "ChatGPT 설정에서 사용량과 한도를 확인하세요.",
   "provider.connect.chatgptUsageLimit.manage": "사용량 관리",
   "provider.connect.chatgptUsageLimit.close": "닫기",
-  "provider.connect.console.refreshFailed": "계정은 연결되었지만 모델을 불러오지 못했습니다. 다시 시도해 새로 고치세요.",
+  "provider.connect.console.refreshFailed":
+    "계정은 연결되었지만 모델을 불러오지 못했습니다. 다시 시도해 새로 고치세요.",
   "provider.connect.console.connected": "OpenCode 연결됨",
   "provider.connect.console.noModels":
     "계정은 연결되었지만 이 Console 워크스페이스에 쓸 수 있는 모델이 없습니다. Console에서 설정을 확인한 뒤 새로 고치세요.",
@@ -87,7 +89,8 @@ export const MISSING: Record<string, string> = {
   "provider.connect.console.useApiKey": "API 키 사용",
   "provider.connect.remote.title": "「{{server}}」에서 연결하는 중",
   "provider.connect.remote.description": "연결 정보는 이 서버에 저장되고, 모델은 이 서버를 거쳐 쓸 수 있습니다.",
-  "provider.connect.oauth.auto.confirmationCode.description": "승인하기 전에 브라우저에 같은 코드가 보이는지 확인하세요.",
+  "provider.connect.oauth.auto.confirmationCode.description":
+    "승인하기 전에 브라우저에 같은 코드가 보이는지 확인하세요.",
   "provider.connect.oauth.auto.description":
     "{{provider}}에 로그인하도록 브라우저가 열립니다. 로그인을 마치면 여기로 돌아오세요.",
   "provider.connect.oauth.code.description":
@@ -109,7 +112,8 @@ export const MISSING: Record<string, string> = {
   "server.connect.pair.link": "서버 컴퓨터에서 이 명령을 실행하면 페어링 링크와 QR 코드가 나옵니다.",
   "server.connect.scan.failed": "이 브라우저는 QR 코드를 읽지 못했습니다. 연결 정보를 직접 입력하세요.",
   "server.connect.link.expired": "만료되었거나 이미 쓴 페어링 링크입니다. opencode pair를 실행해 새 링크를 받으세요.",
-  "server.connect.link.unreachable": "{{url}}에 연결할 수 없습니다. 이 기기에서 서버에 닿는지 확인한 뒤 다시 시도하세요.",
+  "server.connect.link.unreachable":
+    "{{url}}에 연결할 수 없습니다. 이 기기에서 서버에 닿는지 확인한 뒤 다시 시도하세요.",
   "server.connect.link.legacy":
     "이전 버전 OpenCode의 페어링 코드입니다. 서버의 OpenCode를 업데이트한 뒤 opencode pair를 다시 실행하세요.",
   "server.connect.camera.native": "이 페이지는 HTTP에서 카메라를 쓸 수 없습니다. 위에 페어링 링크를 붙여넣으세요.",
@@ -239,6 +243,9 @@ const OVERRIDES: Record<string, string> = {
   "desktop.recovery.loadFailed": "자비수를 불러오지 못했습니다",
   "desktop.recovery.terminated": "자비수 창이 예기치 않게 종료되었습니다",
   "desktop.recovery.unresponsive": "자비수가 응답하지 않습니다",
+  // The heading of the ≡ menu on Windows and the app menu on macOS.
+  "desktop.menu.app": "자비수",
+  "desktop.menu.ariaLabel": "자비수 메뉴",
   "project.settings.extensions.empty.mcps.description": "자비수에서 쓸 수 있는 일손빌림이 여기에 표시됩니다",
   "project.settings.extensions.empty.plugins.description": "자비수에서 쓸 수 있는 일머리묶음이 여기에 표시됩니다",
   "project.settings.extensions.empty.skills.description": "자비수에서 쓸 수 있는 일머리가 여기에 표시됩니다",

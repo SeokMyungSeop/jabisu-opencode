@@ -48,6 +48,8 @@ describe("자비수 Korean", () => {
     )
     expect(shown["command.session.previous"]).toBe("이전 대화")
     expect(shown["settings.tab.about"]).toBe("정보")
+    // The ≡ menu's heading names 자비수, not OpenCode.
+    expect(shown["desktop.menu.app"]).toBe("자비수")
   })
 
   test("fills in only strings upstream has not translated yet", () => {
