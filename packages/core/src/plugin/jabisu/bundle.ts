@@ -70,16 +70,22 @@ import file62 from "./skills/hwpx/templates/report/section0.xml" with { type: "t
 import file63 from "./skills/myungkyung/SKILL.md" with { type: "text" }
 import file64 from "./skills/pptx/SKILL.md" with { type: "text" }
 import file65 from "./skills/pptx/scripts/md2pptx.py" with { type: "text" }
-import file66 from "./skills/sketchy-explain/SKILL.md" with { type: "text" }
-import file67 from "./skills/tdd/SKILL.md" with { type: "text" }
-import file68 from "./skills/tdd/mocking.md" with { type: "text" }
-import file69 from "./skills/tdd/tests.md" with { type: "text" }
-import file70 from "./skills/work-profile/SKILL.md" with { type: "text" }
-import file71 from "./skills/xlsx/SKILL.md" with { type: "text" }
-import file72 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
+import file66 from "./skills/research-helper/SKILL.md" with { type: "text" }
+import file67 from "./skills/research-helper/interview.md" with { type: "text" }
+import file68 from "./skills/research-helper/parallel.md" with { type: "text" }
+import file69 from "./skills/research-helper/verify.md" with { type: "text" }
+import file70 from "./skills/sketchy-explain/SKILL.md" with { type: "text" }
+import file71 from "./skills/tdd/SKILL.md" with { type: "text" }
+import file72 from "./skills/tdd/mocking.md" with { type: "text" }
+import file73 from "./skills/tdd/tests.md" with { type: "text" }
+import file74 from "./skills/work-profile/SKILL.md" with { type: "text" }
+import file75 from "./skills/xlsx/SKILL.md" with { type: "text" }
+import file76 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
 
 /** Each bundled skill file by its path under the skills folder, as text or as the path of an embedded file. */
-export const files: ReadonlyArray<{ readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }> = [
+export const files: ReadonlyArray<
+  { readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }
+> = [
   { path: "admin-docs/SKILL.md", text: String(file0) },
   { path: "admin-docs/forms.md", text: String(file1) },
   { path: "admin-docs/scripts/check_style.py", text: String(file2) },
@@ -146,11 +152,15 @@ export const files: ReadonlyArray<{ readonly path: string; readonly text: string
   { path: "myungkyung/SKILL.md", text: String(file63) },
   { path: "pptx/SKILL.md", text: String(file64) },
   { path: "pptx/scripts/md2pptx.py", text: String(file65) },
-  { path: "sketchy-explain/SKILL.md", text: String(file66) },
-  { path: "tdd/SKILL.md", text: String(file67) },
-  { path: "tdd/mocking.md", text: String(file68) },
-  { path: "tdd/tests.md", text: String(file69) },
-  { path: "work-profile/SKILL.md", text: String(file70) },
-  { path: "xlsx/SKILL.md", text: String(file71) },
-  { path: "xlsx/scripts/csv2xlsx.py", text: String(file72) },
+  { path: "research-helper/SKILL.md", text: String(file66) },
+  { path: "research-helper/interview.md", text: String(file67) },
+  { path: "research-helper/parallel.md", text: String(file68) },
+  { path: "research-helper/verify.md", text: String(file69) },
+  { path: "sketchy-explain/SKILL.md", text: String(file70) },
+  { path: "tdd/SKILL.md", text: String(file71) },
+  { path: "tdd/mocking.md", text: String(file72) },
+  { path: "tdd/tests.md", text: String(file73) },
+  { path: "work-profile/SKILL.md", text: String(file74) },
+  { path: "xlsx/SKILL.md", text: String(file75) },
+  { path: "xlsx/scripts/csv2xlsx.py", text: String(file76) },
 ]

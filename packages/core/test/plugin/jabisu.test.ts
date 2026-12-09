@@ -311,58 +311,68 @@ const withProgramFiles = (directory: string) =>
   )
 
 describe("JabisuPlugin.Plugin", () => {
-  it.live("bundles its skills with their files, with 명경 on beside its skill and Context7 off, on the jabisu channel", () =>
-    Effect.gen(function* () {
-      const { skills, servers } = yield* run("jabisu", {})
-      const byId = new Map(skills.map((skill) => [String(skill.id), skill]))
+  it.live(
+    "bundles its skills with their files, with 명경 on beside its skill and Context7 off, on the jabisu channel",
+    () =>
+      Effect.gen(function* () {
+        const { skills, servers } = yield* run("jabisu", {})
+        const byId = new Map(skills.map((skill) => [String(skill.id), skill]))
 
-      expect([...byId.keys()].toSorted()).toEqual([
-        "admin-docs",
-        "codebase-design",
-        "craft-apps",
-        "diagnosing-bugs",
-        "docx",
-        "frontend-design",
-        "grill-me",
-        "grilling",
-        "handoff",
-        "hwpx",
-        "myungkyung",
-        "pptx",
-        "sketchy-explain",
-        "tdd",
-        "work-profile",
-        "xlsx",
-      ])
-      // grill-me is user-invoked only, as its frontmatter says.
-      expect(byId.get("grill-me")?.autoinvoke).toBe(false)
-      // tdd links tests.md beside it, so the file must exist next to the skill's path.
-      const tdd = byId.get("tdd")
-      expect(tdd?.content).toContain("[tests.md](tests.md)")
-      expect(yield* Effect.promise(() => fs.readFile(path.join(path.dirname(tdd!.path), "tests.md"), "utf8"))).toBe(
-        yield* Effect.promise(() => fs.readFile(source("skills/tdd/tests.md"), "utf8")),
-      )
-      expect(servers.context7).toEqual({ type: "remote", url: "https://mcp.context7.com/mcp", disabled: true })
-      expect(servers.myungkyung).toEqual({
-        type: "remote",
-        url: "https://myungkyung.sejong-nexus.ai.kr/api/mcp",
-        disabled: false,
-      })
-      // The saju skill is on from the start, like every bundled skill, and names the tools the server promises.
-      expect(byId.get("myungkyung")?.autoinvoke).not.toBe(false)
-      for (const tool of ["saju_chart", "saju_reading", "saju_year"])
-        expect(byId.get("myungkyung")?.content).toContain(tool)
-      // The drawing skill is on too, and its server is not there until its tool has downloaded it.
-      expect(byId.get("sketchy-explain")?.autoinvoke).not.toBe(false)
-      // Anthropic's design skill comes with its licence beside it.
-      expect(
-        yield* Effect.promise(() =>
-          fs.readFile(path.join(path.dirname(byId.get("frontend-design")!.path), "LICENSE.txt"), "utf8"),
-        ),
-      ).toContain("Apache License")
-      expect(byId.get("sketchy-explain")?.content).toContain("sketchy_turn_on")
-      expect(servers.sketchy).toBeUndefined()
-    }),
+        expect([...byId.keys()].toSorted()).toEqual([
+          "admin-docs",
+          "codebase-design",
+          "craft-apps",
+          "diagnosing-bugs",
+          "docx",
+          "frontend-design",
+          "grill-me",
+          "grilling",
+          "handoff",
+          "hwpx",
+          "myungkyung",
+          "pptx",
+          "research-helper",
+          "sketchy-explain",
+          "tdd",
+          "work-profile",
+          "xlsx",
+        ])
+        // grill-me is user-invoked only, as its frontmatter says.
+        expect(byId.get("grill-me")?.autoinvoke).toBe(false)
+        // tdd links tests.md beside it, so the file must exist next to the skill's path.
+        const tdd = byId.get("tdd")
+        expect(tdd?.content).toContain("[tests.md](tests.md)")
+        expect(yield* Effect.promise(() => fs.readFile(path.join(path.dirname(tdd!.path), "tests.md"), "utf8"))).toBe(
+          yield* Effect.promise(() => fs.readFile(source("skills/tdd/tests.md"), "utf8")),
+        )
+        expect(servers.context7).toEqual({ type: "remote", url: "https://mcp.context7.com/mcp", disabled: true })
+        expect(servers.myungkyung).toEqual({
+          type: "remote",
+          url: "https://myungkyung.sejong-nexus.ai.kr/api/mcp",
+          disabled: false,
+        })
+        // The saju skill is on from the start, like every bundled skill, and names the tools the server promises.
+        expect(byId.get("myungkyung")?.autoinvoke).not.toBe(false)
+        for (const tool of ["saju_chart", "saju_reading", "saju_year"])
+          expect(byId.get("myungkyung")?.content).toContain(tool)
+        // The drawing skill is on too, and its server is not there until its tool has downloaded it.
+        expect(byId.get("sketchy-explain")?.autoinvoke).not.toBe(false)
+        // Anthropic's design skill comes with its licence beside it.
+        expect(
+          yield* Effect.promise(() =>
+            fs.readFile(path.join(path.dirname(byId.get("frontend-design")!.path), "LICENSE.txt"), "utf8"),
+          ),
+        ).toContain("Apache License")
+        expect(byId.get("sketchy-explain")?.content).toContain("sketchy_turn_on")
+        // The research skill hands work to subagents and keeps its three guides beside it.
+        const research = byId.get("research-helper")
+        expect(research?.content).toContain("subagent")
+        for (const guide of ["parallel.md", "verify.md", "interview.md"])
+          expect(yield* Effect.promise(() => fs.readFile(path.join(path.dirname(research!.path), guide), "utf8"))).toBe(
+            yield* Effect.promise(() => fs.readFile(source(`skills/research-helper/${guide}`), "utf8")),
+          )
+        expect(servers.sketchy).toBeUndefined()
+      }),
   )
 
   it.live("gives each document skill the Python helper for the shared package folder, and copies binary files", () =>
@@ -575,9 +585,7 @@ describe("JabisuPlugin.Plugin", () => {
       const { servers, added, reloads, config } = yield* run("jabisu", {})
       // SAFETY: the plugin added this tool under its name; the test gives it what the model would.
       const turnOn = added.get(McpTurnOn.name) as ReturnType<typeof McpTurnOn.tool>
-      const saved = Effect.promise(() =>
-        fs.readFile(JabisuMcp.switches({ config }), "utf8").catch(() => undefined),
-      )
+      const saved = Effect.promise(() => fs.readFile(JabisuMcp.switches({ config }), "utf8").catch(() => undefined))
 
       const once = yield* turnOn.execute({ id: "myungkyung" })
       expect(servers.myungkyung?.disabled).toBe(false)
@@ -816,7 +824,14 @@ describe("JabisuPlugin work assistant", () => {
           : undefined
 
       const answer = rules((yield* run("jabisu", {}, undefined, { config })).instructions)?.content ?? ""
-      for (const rule of ["맞장구·아부", "핵심 답변 → 상세 설명 → 출처 목록", "webfetch", "출처 미확인", "~로 추정됨", ".go.kr"])
+      for (const rule of [
+        "맞장구·아부",
+        "핵심 답변 → 상세 설명 → 출처 목록",
+        "webfetch",
+        "출처 미확인",
+        "~로 추정됨",
+        ".go.kr",
+      ])
         expect(answer).toContain(rule)
       // A skill's or a 집현전's own format comes first.
       expect(answer).toContain("집현전 지침에 정한 답변 형식")

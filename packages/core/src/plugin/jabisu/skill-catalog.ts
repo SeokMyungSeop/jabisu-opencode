@@ -23,7 +23,17 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
   "admin-docs": {
     title: "행정 문서 양식",
     summary: "보고서·메모보고·회의록·출장결과보고·보도자료를 기관 양식의 한글 파일로 만들고 공문서 표기를 검사해요",
-    keywords: ["보도자료", "결과보고", "출장보고", "메모보고", "회의록", "계획(안)", "보고서", "표기 검사", "공문서 작성법"],
+    keywords: [
+      "보도자료",
+      "결과보고",
+      "출장보고",
+      "메모보고",
+      "회의록",
+      "계획(안)",
+      "보고서",
+      "표기 검사",
+      "공문서 작성법",
+    ],
     on: true,
   },
   docx: {
@@ -54,6 +64,14 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     title: "Craft 앱으로 편집",
     summary: "PC에 깔린 Craft 앱으로 영상·소리·사진·PDF를 편집해요",
     keywords: ["영상", "동영상", "자막", "소리", "사진", "PDF 편집", "FilmCraft"],
+    on: true,
+  },
+  // Hands research to subagents through the engine's subagent tool; guidance only, no scripts and no server.
+  "research-helper": {
+    title: "연구 도우미",
+    summary:
+      "연구·조사를 일꾼 여럿에게 나눠 맡기고, 숫자·인용·분석을 따로 다시 확인하고, 면담 녹취를 둘이 따로 분류해요",
+    keywords: ["연구", "조사", "문헌", "일꾼", "나눠서", "반박", "검증", "다시 확인", "면담", "녹취", "질적 코딩"],
     on: true,
   },
   handoff: {
