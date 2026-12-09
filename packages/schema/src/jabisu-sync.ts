@@ -42,6 +42,11 @@ export const Status = Schema.Struct({
   on: Schema.Boolean,
   /** Everything kept was removed on the web: keeping waits until the person agrees again on this PC. */
   stopped: Schema.Boolean,
+  /**
+   * Every conversation already on this PC was looked at since keeping was turned on; until then more may still come up
+   * to ask about. True whenever keeping is not on.
+   */
+  scanned: Schema.Boolean,
   /** The notice the person agrees to when turning keeping on. */
   notice: Schema.String,
   /** The 작업실 folder where other PCs' conversations show when this PC has none of the same name. */
@@ -57,7 +62,15 @@ export const Status = Schema.Struct({
 })
 export type Status = typeof Status.Type
 
-export const Choice = Schema.Literals(["upload", "here"])
+/**
+ * The person's answer for some conversations at once: the ones to send and the ones to keep on this PC only.
+ * `confirmed` says the page asked first, which a conversation kept here for personal details needs to go up.
+ */
+export const Choice = Schema.Struct({
+  upload: Schema.Array(Schema.String),
+  here: Schema.Array(Schema.String),
+  confirmed: Schema.Boolean,
+})
 export type Choice = typeof Choice.Type
 
 /** Why an action did not happen, in words the page shows. */
@@ -69,11 +82,8 @@ export const Definition = Rpc.define({
   id: "jabisu.sync",
   methods: {
     status: { input: Schema.toStandardSchemaV1(Schema.Struct({})), ...status },
-    /** 「올리기」, 「그래도 올리기」 or 「이 PC에만」 for one conversation. */
-    choose: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ sessionID: Schema.String, choice: Choice })),
-      ...status,
-    },
+    /** The answer for the conversations waiting for it, or 「그래도 올리기」 for one kept on this PC. */
+    choose: { input: Schema.toStandardSchemaV1(Choice), ...status },
     /** Turns keeping on (agreeing to `Status.notice`) or off on this PC. */
     turn: { input: Schema.toStandardSchemaV1(Schema.Struct({ on: Schema.Boolean })), ...status },
     /** Answers 「이 PC는 어떤 PC인가요?」 again. */

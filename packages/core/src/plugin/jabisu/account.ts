@@ -376,11 +376,12 @@ export const Plugin = define<
       receive: JabisuReceive.receive({ ...shared, transfer, fs }),
     })
 
+    // A look at this PC's conversations can take long the first time after agreeing (every conversation already here),
+    // so nothing waits for it.
+    const catchUp = sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
+
     // 「설정 › 연동」 asks this PC's state and passes the person's choices; the page reaches the default folder's instance.
-    const settings: JabisuSyncSettings.Dependencies = {
-      ...shared,
-      catchUp: sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid),
-    }
+    const settings: JabisuSyncSettings.Dependencies = { ...shared, catchUp }
     const reason = (error: unknown) =>
       error instanceof JabisuSyncSettings.SettingsError ? error.reason : "대화 연동 설정을 바꾸지 못했어요."
     yield* ctx.rpc
@@ -406,11 +407,11 @@ export const Plugin = define<
 
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),
-      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()), Effect.andThen(sync.catchUp()))),
+      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()), Effect.andThen(catchUp))),
       Effect.forkScoped({ startImmediately: true }),
     )
     yield* poll()
-    yield* sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }))
+    yield* catchUp
   }),
 })
 

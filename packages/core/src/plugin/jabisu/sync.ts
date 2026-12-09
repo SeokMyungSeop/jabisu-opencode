@@ -1,6 +1,6 @@
 export * as JabisuSync from "./sync.js"
 
-import { Clock, DateTime, Duration, Effect, Option, Schema, Scope, Semaphore, Stream } from "effect"
+import { Clock, DateTime, Duration, Effect, Exit, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import type { StorageDomain } from "@opencode/plugin/effect/storage"
 import type { Form } from "@opencode/schema/form"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -11,20 +11,24 @@ import { SessionMessage } from "../../session/message.js"
 import path from "path"
 import { Workroom } from "./workroom.js"
 
-// 대화 연동, stage 1 (명상's decisions, 2026-12-08; design: 대화_연동_설계.md next to the gateway): on a PC the person
-// called 「내 PC」 and after they agreed to the notice, a conversation started from then on is kept in their 자비수
-// account so another PC can show it. Only its words go up (the questions, the answer text and the title); what the
-// tools read or ran, the paths they were given, the model's reasoning and the engine's own summaries stay on this PC.
-// The app judges every conversation here before anything leaves: one that clearly holds personal or secret data stays
-// on this PC, and one that might (names with titles, many amounts, a pasted document, an attachment) waits for the
-// person's answer, which a later stage asks for; until then it is not uploaded. An office PC uploads nothing.
+// 대화 연동 (명상's decisions, 2026-12-08; design: 대화_연동_설계.md next to the gateway): on a PC the person called
+// 「내 PC」 and after they agreed to the notice, their conversations are kept in their 자비수 account so another PC can
+// show them: the new ones as they go, and once after agreeing, the ones already on this PC (stage 4), except archived
+// ones and, after everything kept was removed on the web, the ones from before keeping started again. Only the words
+// go up (the questions, the answer text and the title); what the tools read or ran, the paths they were given, the
+// model's reasoning and the engine's own summaries stay on this PC. The app judges every conversation here before
+// anything leaves: one that clearly holds personal or secret data stays on this PC, and one that might (names with
+// titles, many amounts, a pasted document, an attachment) waits for the person's answer in 「설정 › 연동」; until then it
+// is not uploaded. An office PC uploads nothing.
 
 /** The notice the person agrees to before conversations are kept; the server refuses a consent to any other one. */
 // Version .3 (명상's decision, 2026-12-08): what this PC keeps for personal details may go up when the person picks it
 // in a confirm dialog, except a secret key, a resident number or a card number (NEVER); the account terms say the same.
-export const NOTICE = "2026-12-08.3"
+// Version .4 (stage 4): the conversations already on this PC are looked at too.
+export const NOTICE = "2026-12-08.4"
 export const NOTICE_TEXT = [
   "켜면 자비수가 올려도 된다고 본 대화의 글(질문과 답, 대화 제목)을 계정에 보관해요. 다른 PC에서 보여 주기 위해서예요.",
+  "· 이 PC에 이미 있던 대화도 같은 기준으로 살펴보고 올려요.",
   "· 자비수가 읽은 파일의 내용, 명령 결과, 파일 경로, AI의 생각 과정은 올리지 않아요.",
   "· 주민등록번호, 전화번호, 주소, 계좌·카드 번호, 비밀 키 같은 것이 보이는 대화는 저절로 올리지 않고 이 PC에 둬요.",
   "· 그중 전화번호·주소·계좌 번호 같은 것은 「설정 › 연동」의 확인 창에서 직접 고르신 때만 올려요. 비밀 키·주민등록번호·카드 번호는 골라도 올리지 않아요.",
@@ -92,9 +96,12 @@ export const CHOSEN = "chosen"
  */
 export const NEVER: ReadonlySet<string> = new Set(["secret", "resident-number", "card", "large-attachment"])
 
+const Stamp = Schema.Struct({ at: Schema.Number })
+
 const decodePc = Schema.decodeUnknownOption(PcRecord)
 const decodeConsent = Schema.decodeUnknownOption(ConsentRecord)
 const decodeKept = Schema.decodeUnknownOption(KeptRecord)
+const decodeStamp = Schema.decodeUnknownOption(Stamp)
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 
 export const keys = {
@@ -110,6 +117,13 @@ export const keys = {
   pending: (accountID: string) => `pending:${accountID}`,
   /** Which app process receives for the account now, and until when; another process waits its turn. */
   receiving: (accountID: string) => `receiving:${accountID}`,
+  /**
+   * When keeping started again after everything kept was removed on the web: a conversation started before then that
+   * this PC holds no record of stays here. It outlasts turning keeping off and on, which the removal did not undo.
+   */
+  since: (accountID: string) => `since:${accountID}`,
+  /** The agreement (its time) for which every conversation already on this PC was looked at. */
+  scanned: (accountID: string) => `scanned:${accountID}`,
 }
 
 /**
@@ -525,12 +539,13 @@ export const agree = Effect.fn("JabisuSync.agree")(function* (
 ) {
   const response = yield* request(deps.http, "POST", `${account.server}/v1/sync/on`, account.access, { notice: NOTICE })
   if (response.status !== 200) return { status: response.status, type: errorType(response.body) }
-  // Agreeing again, as when signing in again, keeps the first agreement's time: the conversations kept since then go
-  // on being kept. After everything kept was removed on the web, keeping starts over from now: what was on this PC
-  // then stays here (명상, 2026-12-08).
+  // Agreeing again, as when signing in again, keeps the first agreement's time, for which this PC's conversations
+  // were already looked at. After everything kept was removed on the web, keeping starts over from now: what was on
+  // this PC then stays here (명상, 2026-12-08).
   const now = yield* Clock.currentTimeMillis
   const agreed = yield* consent(deps.storage, account.accountID)
   const wiped = (yield* deps.storage.get(keys.off(account.accountID))) !== undefined
+  if (wiped) yield* deps.storage.set(keys.since(account.accountID), { at: now })
   yield* deps.storage.set(keys.consent(account.accountID), { notice: NOTICE, at: wiped ? now : (agreed?.at ?? now) })
   yield* deps.storage.remove(keys.off(account.accountID))
   return undefined
@@ -594,15 +609,14 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
     yield* received
     const ready = yield* readiness(deps)
     if (!ready) return
+    // Once after agreeing, every conversation already on this PC, whichever folder it is in; one look at a time in
+    // this process, which the other folders' instances leave to it.
+    if (!(yield* scanned(deps.storage, ready)))
+      return yield* scanning.withPermitsIfAvailable(1)(scan(deps)).pipe(Effect.asVoid)
     const listed = yield* deps.sessions
       .list({ directory: deps.location.directory, parentID: null, order: "desc", limit: CATCH_UP })
       .pipe(Effect.orElseSucceed(() => ({ data: [] as Session.Info[] })))
-    for (const session of listed.data) {
-      const kept = yield* record(deps.storage, ready.account.accountID, session.id)
-      if (!kept && DateTime.toEpochMillis(session.time.created) < ready.consent.at) continue
-      if (kept && kept.updated >= DateTime.toEpochMillis(session.time.updated)) continue
-      yield* schedule(session.id)
-    }
+    for (const session of listed.data) if (yield* due(deps.storage, ready, session)) yield* schedule(session.id)
   })
 
   // Another PC's continuations arrive while the app runs; every folder's instance asks, and the receive itself makes
@@ -627,7 +641,13 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
   return { catchUp: () => catchUp().pipe(Effect.catchCause(() => Effect.void)) }
 })
 
-export type Ready = { readonly account: Connected; readonly consent: ConsentRecord; readonly origin: string }
+export type Ready = {
+  readonly account: Connected
+  readonly consent: ConsentRecord
+  readonly origin: string
+  /** See {@link keys.since}; 0 when everything kept was never removed. */
+  readonly since: number
+}
 
 /** Keeping runs only on 내 PC, for an account this PC agreed for and the server has not turned off since. */
 export const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Dependencies, "storage" | "account">) {
@@ -638,7 +658,79 @@ export const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick
   const agreed = yield* consent(deps.storage, account.accountID)
   if (!agreed) return undefined
   if ((yield* deps.storage.get(keys.off(account.accountID))) !== undefined) return undefined
-  return { account, consent: agreed, origin: kind.origin } satisfies Ready
+  const since = Option.getOrUndefined(decodeStamp(yield* deps.storage.get(keys.since(account.accountID))))?.at ?? 0
+  return { account, consent: agreed, origin: kind.origin, since } satisfies Ready
+})
+
+/**
+ * Whether a conversation this PC holds no record of may be looked at: not one the person archived, nor one started
+ * before keeping started again after everything kept was removed on the web.
+ */
+const open = (info: Session.Info, ready: Ready) =>
+  info.time.archived === undefined && DateTime.toEpochMillis(info.time.created) >= ready.since
+
+/** Whether a conversation needs a look: it changed since the last one, or it was never looked at and may be. */
+const due = Effect.fn("JabisuSync.due")(function* (storage: Storage, ready: Ready, info: Session.Info) {
+  const kept = yield* record(storage, ready.account.accountID, info.id)
+  if (!kept) return open(info, ready)
+  return kept.updated < DateTime.toEpochMillis(info.time.updated)
+})
+
+/** Whether every conversation already on this PC was looked at for this agreement. */
+export const scanned = Effect.fn("JabisuSync.scanned")(function* (storage: Storage, ready: Ready) {
+  const stamp = Option.getOrUndefined(decodeStamp(yield* storage.get(keys.scanned(ready.account.accountID))))
+  return stamp?.at === ready.consent.at
+})
+
+/** Conversations one listing reads while looking at the ones already on this PC. */
+const SCAN_PAGE = 100
+/** Failed uploads in a row after which that look stops until the app starts again. */
+const SCAN_FAILURES = 3
+/** One look at the conversations already on this PC at a time in this process. */
+const scanning = Semaphore.makeUnsafe(1)
+
+/**
+ * Looks at every conversation already on this PC, newest first and whichever folder it is in, one at a time under
+ * {@link lock}, then records that it did for this agreement; it looks again when the agreement changed meanwhile
+ * (turned off and on) and stops when keeping does. A failed upload leaves the look unfinished, so the next start
+ * looks again, passing quickly over what was already looked at.
+ */
+export const scan = Effect.fn("JabisuSync.scan")(function* (
+  deps: Pick<Dependencies, "http" | "storage" | "sessions" | "account" | "home">,
+) {
+  while (true) {
+    const ready = yield* readiness(deps)
+    if (!ready || (yield* scanned(deps.storage, ready))) return
+    let cursor: Session.ListCursor | undefined
+    let failed = 0
+    let finished = true
+    while (true) {
+      const page = yield* deps.sessions
+        .list(
+          cursor === undefined
+            ? { parentID: null, archived: false, order: "desc", limit: SCAN_PAGE }
+            : { cursor, limit: SCAN_PAGE },
+        )
+        .pipe(Effect.option)
+      if (Option.isNone(page) || !(yield* readiness(deps))) return
+      for (const info of page.value.data) {
+        if (!(yield* due(deps.storage, ready, info))) continue
+        const looked = yield* lock.withPermit(keep(deps, info.id)).pipe(Effect.exit)
+        if (Exit.isSuccess(looked)) {
+          failed = 0
+          continue
+        }
+        finished = false
+        failed += 1
+        yield* Effect.logWarning("failed to keep a conversation already on this PC", { cause: looked.cause })
+        if (failed >= SCAN_FAILURES) return
+      }
+      cursor = page.value.cursor.next
+      if (page.value.data.length < SCAN_PAGE || cursor === undefined) break
+    }
+    if (!finished) return
+    yield* deps.storage.set(keys.scanned(ready.account.accountID), { at: ready.consent.at })
+  }
 })
 
 export const record = Effect.fn("JabisuSync.record")(function* (
@@ -712,10 +804,9 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
   // Sub-agent runs belong to their parent's conversation. Which folder's instance looks is the bus's to decide: it
   // delivers a conversation's events only to the instance of the folder that owns it.
   if (info.parentID) return
-  // Kept are the conversations started after the person agreed and the ones received from another PC since; older
-  // ones are looked at in a later stage.
+  // A conversation looked at before goes on being looked at; another one only when it may be.
   const stored = yield* record(deps.storage, ready.account.accountID, sessionID)
-  if (!stored && DateTime.toEpochMillis(info.time.created) < ready.consent.at) return
+  if (!stored && !open(info, ready)) return
 
   const key = keys.kept(ready.account.accountID, sessionID)
   const previous = stored ?? EMPTY

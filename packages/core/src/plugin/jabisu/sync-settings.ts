@@ -43,16 +43,27 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
   const account = yield* deps.account
   const about = { kind, notice: JabisuSync.NOTICE_TEXT, folder: JabisuReceive.OTHER_PC }
   if (!account)
-    return { ...about, connected: false, on: false, stopped: false, vault: null, web: null, held: [], local: [] }
+    return {
+      ...about,
+      connected: false,
+      on: false,
+      stopped: false,
+      scanned: true,
+      vault: null,
+      web: null,
+      held: [],
+      local: [],
+    }
   const home = kind === "home"
-  const agreed = yield* JabisuSync.consent(deps.storage, account.accountID)
+  const ready = yield* JabisuSync.readiness(deps)
   const off = (yield* deps.storage.get(JabisuSync.keys.off(account.accountID))) !== undefined
   const lists = home ? yield* listed(deps, account.accountID) : { held: [], local: [] }
   return {
     ...about,
     connected: true,
-    on: home && agreed !== undefined && !off,
+    on: ready !== undefined,
     stopped: home && off,
+    scanned: ready ? yield* JabisuSync.scanned(deps.storage, ready) : true,
     vault: yield* vault(deps, account),
     web: account.server,
     ...lists,
@@ -106,18 +117,47 @@ const listed = Effect.fn("JabisuSyncSettings.listed")(function* (
   return { held: newest(held), local: newest(local) }
 })
 
+const OFF = "이 PC의 대화 연동이 꺼져 있어요. 먼저 켜 주세요."
+
+/**
+ * The person's answer for some conversations: the ones to keep on this PC go first, then the ones to send. Each is
+ * done on its own; what could not be done is told after the rest was.
+ */
+export const choose = Effect.fn("JabisuSyncSettings.choose")(function* (
+  deps: Dependencies,
+  input: JabisuSyncRpc.Choice,
+) {
+  if (!(yield* JabisuSync.readiness(deps))) return yield* new SettingsError({ reason: OFF })
+  const failed: string[] = []
+  const each = [
+    ...input.here.map((sessionID) => ({ sessionID, choice: "here" as const })),
+    ...input.upload.map((sessionID) => ({ sessionID, choice: "upload" as const })),
+  ]
+  for (const one of each) {
+    const done = yield* answer(deps, { ...one, confirmed: input.confirmed }).pipe(Effect.flip, Effect.option)
+    if (Option.isNone(done)) continue
+    // Keeping went off meanwhile: nothing after it can be done either.
+    if (done.value.reason === OFF) return yield* done.value
+    failed.push(done.value.reason)
+  }
+  if (failed.length === 1) return yield* new SettingsError({ reason: failed[0] ?? "" })
+  if (failed.length > 1)
+    return yield* new SettingsError({ reason: `대화 ${failed.length}개는 고른 대로 하지 못했어요. ${failed[0]}` })
+  return yield* status(deps)
+})
+
 /**
  * 「올리기」 or 「그래도 올리기」: the reasons it showed no longer stop the conversation, and it goes up now, started
  * over on the server when the server removed it. 「이 PC에만」: it stays here, taken off the server if it was there.
  */
-export const choose = Effect.fn("JabisuSyncSettings.choose")(function* (
+const answer = Effect.fn("JabisuSyncSettings.answer")(function* (
   deps: Dependencies,
-  input: { readonly sessionID: string; readonly choice: JabisuSyncRpc.Choice },
+  input: { readonly sessionID: string; readonly choice: "upload" | "here"; readonly confirmed: boolean },
 ) {
   yield* JabisuSync.lock.withPermit(
     Effect.gen(function* () {
       const ready = yield* JabisuSync.readiness(deps)
-      if (!ready) return yield* new SettingsError({ reason: "이 PC의 대화 연동이 꺼져 있어요. 먼저 켜 주세요." })
+      if (!ready) return yield* new SettingsError({ reason: OFF })
       const accountID = ready.account.accountID
       const record = yield* JabisuSync.record(deps.storage, accountID, input.sessionID)
       if (!record || record.status === "kept" || record.status === "conflict")
@@ -145,7 +185,13 @@ export const choose = Effect.fn("JabisuSyncSettings.choose")(function* (
         return
       }
 
-      if (upload(record) === "no") return yield* new SettingsError({ reason: "이 대화는 올릴 수 없어요." })
+      const may = upload(record)
+      if (may === "no") return yield* new SettingsError({ reason: "이 대화는 올릴 수 없어요." })
+      // It was waiting when the page showed it and has since been kept here for personal details: the page asks first.
+      if (may === "confirm" && record.status !== "held" && !input.confirmed)
+        return yield* new SettingsError({
+          reason: "개인정보가 새로 보여서 이 PC에 두었어요. 「이 PC에만 있는 대화」에서 확인하고 골라 주세요.",
+        })
       const fresh = record.status !== "held"
       yield* deps.storage.set(key, {
         ...record,
@@ -168,7 +214,6 @@ export const choose = Effect.fn("JabisuSyncSettings.choose")(function* (
       if (after === "too_big") return yield* new SettingsError({ reason: "대화가 너무 커서 올릴 수 없어요." })
     }),
   )
-  return yield* status(deps)
 })
 
 /** Turns keeping on for this PC, agreeing to the notice, or off; turning it off keeps what the server has. */

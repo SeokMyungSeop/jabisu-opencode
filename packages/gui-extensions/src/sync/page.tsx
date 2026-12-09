@@ -1,5 +1,6 @@
-import { createResource, For, onCleanup, Show, type JSX } from "solid-js"
+import { createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { Button } from "@opencode/ui/button"
+import { Checkbox } from "@opencode/ui/checkbox"
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Switch } from "@opencode/ui/switch"
 import { showToast } from "@opencode/ui/toast"
@@ -53,6 +54,9 @@ export default function SyncPage() {
     (server) => client(server).status({}, { location: locationOf(server) }),
   )
 
+  // The waiting conversations the person ticked to keep; the rest stay on this PC when they decide.
+  const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set())
+
   const act = useMutation(() => ({
     mutationFn: async (input: {
       run: (rpc: Client, options: RpcCallOptions) => Promise<JabisuSyncRpc.Status>
@@ -63,6 +67,8 @@ export default function SyncPage() {
       if (!server) return
 
       mutate(await input.run(client(server), { location: locationOf(server) }))
+
+      setPicked(new Set<string>())
 
       if (input.done) showToast({ variant: "success", title: input.done })
     },
@@ -117,16 +123,55 @@ export default function SyncPage() {
     )
       return
     act.mutate({
-      run: (rpc, options) => rpc.choose({ sessionID: item.id, choice: "upload" }, options),
+      run: (rpc, options) => rpc.choose({ upload: [item.id], here: [], confirmed: item.upload === "confirm" }, options),
       done: ctx.t("upload.done"),
     })
   }
 
-  const here = (item: JabisuSyncRpc.Item) =>
-    act.mutate({
-      run: (rpc, options) => rpc.choose({ sessionID: item.id, choice: "here" }, options),
-      done: ctx.t("here.done"),
+  const pick = (id: string, on: boolean) =>
+    setPicked((current) => {
+      const next = new Set(current)
+
+      if (on) next.add(id)
+      else next.delete(id)
+
+      return next
     })
+
+  const counts = (items: readonly JabisuSyncRpc.Item[]) => {
+    const upload = items.filter((item) => picked().has(item.id)).length
+
+    return { upload, here: items.length - upload }
+  }
+
+  const all = (items: readonly JabisuSyncRpc.Item[]) => items.every((item) => picked().has(item.id))
+
+  const toggleAll = (items: readonly JabisuSyncRpc.Item[]) =>
+    setPicked(all(items) ? new Set<string>() : new Set(items.map((item) => item.id)))
+
+  // One answer for every conversation the list shows: the ticked ones go up, the rest stay here.
+  const decide = async (items: readonly JabisuSyncRpc.Item[]) => {
+    const count = counts(items)
+
+    if (
+      !(await ask({
+        title: ctx.t("held.confirm.title"),
+        body: ctx.t("held.confirm.body", count),
+        action: ctx.t("held.confirm.action"),
+      }))
+    )
+      return
+
+    const upload: string[] = []
+    const here: string[] = []
+
+    for (const item of items) (picked().has(item.id) ? upload : here).push(item.id)
+
+    act.mutate({
+      run: (rpc, options) => rpc.choose({ upload, here, confirmed: false }, options),
+      done: ctx.t("held.done"),
+    })
+  }
 
   return (
     <div class="settings-section">
@@ -257,36 +302,60 @@ export default function SyncPage() {
                 </Row>
               </div>
 
+              <Show when={current().on && !current().scanned}>
+                <div data-component="settings-list" data-action="settings-sync-scan">
+                  <Row title={ctx.t("scan.title")} description={ctx.t("scan.description")}>
+                    <Button type="button" size="small" variant="ghost" onClick={() => void refetch()}>
+                      {ctx.t("scan.refresh")}
+                    </Button>
+                  </Row>
+                </div>
+              </Show>
+
               <Show when={current().on && current().held.length > 0}>
                 <div data-component="settings-list" data-action="settings-sync-held">
                   <Row
                     title={ctx.t("held.title", { count: current().held.length })}
                     description={ctx.t("held.description")}
-                  />
+                  >
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      disabled={act.isPending}
+                      onClick={() => toggleAll(current().held)}
+                    >
+                      {all(current().held) ? ctx.t("held.none") : ctx.t("held.all")}
+                    </Button>
+                  </Row>
                   <For each={current().held}>
                     {(item) => (
                       <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="neutral"
+                        <Checkbox
+                          hideLabel
+                          checked={picked().has(item.id)}
                           disabled={act.isPending}
-                          onClick={() => void upload(item)}
+                          onChange={(checked) => pick(item.id, checked)}
                         >
-                          {ctx.t("held.upload")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="ghost"
-                          disabled={act.isPending}
-                          onClick={() => here(item)}
-                        >
-                          {ctx.t("held.here")}
-                        </Button>
+                          {ctx.t("held.pick", { title: title(item) })}
+                        </Checkbox>
                       </Row>
                     )}
                   </For>
+                  <Row
+                    title={ctx.t("held.decide.title", counts(current().held))}
+                    description={ctx.t("held.decide.description")}
+                  >
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="neutral"
+                      disabled={act.isPending}
+                      onClick={() => void decide(current().held)}
+                    >
+                      {ctx.t("held.decide")}
+                    </Button>
+                  </Row>
                 </div>
               </Show>
 
