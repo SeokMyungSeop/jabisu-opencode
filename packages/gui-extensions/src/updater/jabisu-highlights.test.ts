@@ -34,4 +34,15 @@ describe("자비수 highlights after an update", () => {
     for (const release of JABISU_HIGHLIGHTS)
       for (const page of release.items) expect(page.title && page.description).toBeTruthy()
   })
+
+  test("shipped releases go newest first, so a jump over several shows the newest pages", () => {
+    const shipped = JABISU_HIGHLIGHTS.map((release) => release.version)
+
+    for (const [index, version] of shipped.entries())
+      if (index > 0) expect(highlightsSince(version, shipped[index - 1]!)).not.toEqual([])
+  })
+
+  test("a test build such as 1.5.11-1 shows the pages of 1.5.11", () => {
+    expect(highlightsSince("1.5.10", "1.5.11-1")[0]?.title).toBe("자비수 계정으로 로그인")
+  })
 })

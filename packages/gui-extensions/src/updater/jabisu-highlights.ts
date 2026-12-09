@@ -5,6 +5,31 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    version: "1.5.11",
+    items: [
+      {
+        title: "자비수 계정으로 로그인",
+        description:
+          "「AI 연결」에서 「자비수 계정」을 고르고 로그인하세요. 계정에서 쓸 수 있는 AI 모델을 키를 넣지 않고 바로 써요. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 물어요.",
+      },
+      {
+        title: "다른 PC에서 대화를 이어 가요",
+        description:
+          "대화 연동을 켜면 대화의 글을 자비수 계정에 보관해, 다른 PC의 자비수에서 이어 볼 수 있어요. 파일 내용·명령 결과·AI의 생각 부분은 이 PC에만 남고, 사무실 PC는 받기만 해요.",
+      },
+      {
+        title: "개인정보가 보이는 대화는 올리지 않아요",
+        description:
+          "주민등록번호·전화번호·계좌 번호·비밀 키 같은 것이 보이는 대화는 저절로 올리지 않아요. 올릴지 애매한 대화는 「설정 › 연동」에서 여러 개를 골라 「이대로 정하기」로 한 번에 정해요.",
+      },
+      {
+        title: "연구 도우미 일머리",
+        description:
+          "「나눠서 조사해 줘」라고 하면 문헌 읽기·자료 정리·분석·반박 찾기를 일꾼 여럿에게 동시에 맡겨요. 숫자와 인용을 따로 다시 확인하고, 면담 녹취를 둘이 따로 분류해 어긋난 곳만 보여 줘요. 일꾼 수만큼 비용이 늘어요.",
+      },
+    ],
+  },
+  {
     version: "1.5.10",
     items: [
       {
@@ -74,8 +99,7 @@ const parts = (version: string) => {
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined
 }
 
-const compare = (a: readonly number[], b: readonly number[]) =>
-  a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
+const compare = (a: readonly number[], b: readonly number[]) => a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
 
 /**
  * The highlights of the releases after `previous` up to `current`, newest first. A version that cannot be read gives
