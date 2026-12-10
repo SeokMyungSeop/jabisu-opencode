@@ -11,7 +11,7 @@ import { createSessionUsage } from "./usage"
  * Above the message box of a conversation that fills its window: what tidying it now gains and costs, and the
  * person's choice. Any answer settles it for this conversation.
  */
-export function TidyNotice(props: { session: MountedSession }) {
+export function TidyNotice(props: { session: MountedSession; compact: () => Promise<void> }) {
   const ctx = useExtension<typeof definition>()
   const { context } = createSessionUsage(() => props.session)
 
@@ -24,7 +24,7 @@ export function TidyNotice(props: { session: MountedSession }) {
     if (!id) return false
 
     return asks({
-      usage: context()?.usage,
+      usage: context()?.filled,
       off: ctx.stores.tidy.value.off === true,
       answered: answer().value ? answer().value?.answered === true : undefined,
       child: !!data().get(id)?.parentID,
@@ -43,17 +43,23 @@ export function TidyNotice(props: { session: MountedSession }) {
       draft.answered = true
     })
 
+  // The waiting compaction hides the notice at once. Only a request the server took settles the conversation: after
+  // a refusal the notice is back, so the person can try again.
   const tidy = () => {
-    const session = props.session
+    const record = answer()
 
-    settle()
-    void session.server.data.session.compact({ sessionID: session.id }).catch((cause: unknown) => {
-      showToast({
-        variant: "error",
-        title: ctx.t("tidy.failed"),
-        description: cause instanceof Error ? cause.message : undefined,
-      })
-    })
+    void props.compact().then(
+      () =>
+        record.update((draft) => {
+          draft.answered = true
+        }),
+      (cause: unknown) =>
+        showToast({
+          variant: "error",
+          title: ctx.t("tidy.failed"),
+          description: cause instanceof Error ? cause.message : undefined,
+        }),
+    )
   }
 
   const never = () => {
@@ -69,19 +75,19 @@ export function TidyNotice(props: { session: MountedSession }) {
       <div
         data-component="context-tidy-notice"
         role="group"
-        aria-label={ctx.t("tidy.title", { percent: String(context()?.usage ?? 0) })}
+        aria-label={ctx.t("tidy.title", { percent: String(context()?.filled ?? 0) })}
         class="mb-2 flex items-start gap-3 rounded-[12px] border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3"
       >
         <Icon name="status" size="small" class="mt-0.5 shrink-0 text-v2-icon-icon-base" />
         <div class="flex min-w-0 flex-1 flex-col gap-2">
           <div class="text-[14px] font-[600] text-v2-text-text-base">
-            {ctx.t("tidy.title", { percent: String(context()?.usage ?? 0) })}
+            {ctx.t("tidy.title", { percent: String(context()?.filled ?? 0) })}
           </div>
           <div class="text-[13px] leading-[1.5] text-v2-text-text-muted">{ctx.t("tidy.description")}</div>
           <div class="h-1.5 w-full overflow-hidden rounded-full bg-v2-background-bg-layer-04">
             <div
               class="h-full rounded-full bg-v2-icon-icon-base"
-              style={{ width: `${Math.min(context()?.usage ?? 0, 100)}%` }}
+              style={{ width: `${Math.min(context()?.filled ?? 0, 100)}%` }}
             />
           </div>
           <div class="flex flex-wrap gap-2">

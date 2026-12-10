@@ -73,18 +73,17 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
 /**
  * Where this PC's conversations stand, for the 작업실 list. The account keeps a conversation whose record says so,
  * one that also changed here included (`conflict`); every other conversation, with a record or without, is on this
- * PC only. A PC that neither keeps nor receives tells nothing apart.
+ * PC only. A PC that neither keeps nor receives tells nothing apart. Only 내 PC has conversations waiting for an
+ * answer, as in {@link status}: an office PC sends nothing, whatever records it holds from when it was 내 PC.
  */
 export const marks = Effect.fn("JabisuSyncSettings.marks")(function* (deps: Pick<Dependencies, "storage" | "account">) {
   const listening = yield* JabisuReceive.listening(deps)
   if (!listening) return { on: false, kept: [], held: [] } satisfies JabisuSyncRpc.Marks
-  const kept: string[] = []
-  const held: string[] = []
-  for (const { sessionID, record } of yield* JabisuSync.records(deps.storage, listening.account.accountID)) {
-    if (record?.status === "kept" || record?.status === "conflict") kept.push(sessionID)
-    if (record?.status === "held") held.push(sessionID)
-  }
-  return { on: true, kept, held } satisfies JabisuSyncRpc.Marks
+  const home = (yield* JabisuSync.pc(deps.storage))?.kind === "home"
+  const records = yield* JabisuSync.records(deps.storage, listening.account.accountID)
+  const having = (...statuses: JabisuSync.KeptRecord["status"][]) =>
+    records.flatMap((each) => (each.record && statuses.includes(each.record.status) ? [each.sessionID] : []))
+  return { on: true, kept: having("kept", "conflict"), held: home ? having("held") : [] } satisfies JabisuSyncRpc.Marks
 })
 
 /** What the account keeps now; null when the server does not answer, which the page only leaves out. */

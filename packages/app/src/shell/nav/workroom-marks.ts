@@ -22,17 +22,27 @@ export function whereBy(marks: Pick<JabisuSyncRpc.Marks, "kept" | "held">) {
 /**
  * The rooms as one kind of conversation shows them. A conversation waiting for the person's answer is still on this
  * PC only. Under 「보관됨」 or 「이 PC만」 a room with no such conversation is left out, so nothing reads as empty.
+ * What is on screen always shows, whatever its kind: a conversation just started is not kept yet, and it must not
+ * drop out of the list the person is looking at.
  */
 export function showWorkrooms<P>(
   rooms: readonly Workroom<P>[],
   showing: Showing,
   where: (sessionID: string) => Where,
+  screen: {
+    /** The conversation on screen. */
+    readonly session?: string
+    /** Whether the tab on screen is in this room, a new conversation not sent yet included. */
+    readonly room: (room: Workroom<P>) => boolean
+  },
 ): readonly Workroom<P>[] {
   if (showing === "all") return rooms
 
   return rooms.flatMap((room) => {
-    const sessions = room.sessions.filter((session) => (where(session.id) === "kept") === (showing === "kept"))
+    const sessions = room.sessions.filter(
+      (session) => session.id === screen.session || (where(session.id) === "kept") === (showing === "kept"),
+    )
 
-    return sessions.length > 0 ? [{ ...room, sessions }] : []
+    return sessions.length > 0 || screen.room(room) ? [{ ...room, sessions }] : []
   })
 }

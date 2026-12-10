@@ -8,6 +8,7 @@ import { createEffect, createMemo, on, onCleanup, onMount, Show, type Accessor }
 import { Composer } from "@/composer/composer"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls } from "@/composer/selection"
+import type { ComposerControls } from "@/composer/adapter"
 import { setCursorPosition } from "@/composer/editor/dom"
 import { promptLength } from "@/composer/prompt-parts"
 import { useCommand } from "@/shell/commands/command"
@@ -264,12 +265,7 @@ export function createActiveSessionRegion(input: {
       navigateMessageByOffset: input.timeline.actions.navigateMessage,
       revert,
       focusInput: focus,
-      model: () => {
-        const selection = controls().model.selection
-        const model = selection.current()
-
-        return model ? { id: model.id, providerID: model.provider.id, variant: selection.variant.current() } : undefined
-      },
+      model: () => selectedModel(controls().model.selection),
     })
     command.register("session-palette", () => [
       {
@@ -335,6 +331,13 @@ export function createActiveSessionRegion(input: {
 
 export type ActiveSessionRegionModel = ReturnType<typeof createActiveSessionRegion>
 
+/** The model the message box shows, which a compaction runs with: the session follows it only when a prompt is sent. */
+function selectedModel(selection: ComposerControls["model"]["selection"]) {
+  const model = selection.current()
+
+  return model ? { id: model.id, providerID: model.provider.id, variant: selection.variant.current() } : undefined
+}
+
 export function ActiveSessionComposerRegion(props: {
   session: SessionModel
   model: SessionComposerController
@@ -344,6 +347,7 @@ export function ActiveSessionComposerRegion(props: {
   suggestionBoundary: () => HTMLElement | undefined
 }) {
   const location = useWorkspaceLocation()
+  const data = useData()
 
   // Only the server's LocationNotFoundError for the session's own Location replaces the composer.
   const missing = createMemo(() => {
@@ -377,6 +381,13 @@ export function ActiveSessionComposerRegion(props: {
             get screen() {
               return props.screen
             },
+            compact: () =>
+              data.session
+                .compact({
+                  sessionID: props.view.id,
+                  model: selectedModel(props.model.composer.model.selection),
+                })
+                .then(() => undefined),
           }}
         />
       }

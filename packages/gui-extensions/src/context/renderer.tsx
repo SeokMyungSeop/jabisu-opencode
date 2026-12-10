@@ -69,7 +69,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   ctx.add(Slot, {
     at: "session.composer.top",
-    render: (input) => <TidyNotice session={input.session} />,
+    render: (input) => <TidyNotice session={input.session} compact={input.compact} />,
   })
 
   // One tab object for every session, so neither strip updates nor a session switch remount its trigger; the label

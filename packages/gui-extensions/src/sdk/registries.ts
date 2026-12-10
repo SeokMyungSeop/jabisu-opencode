@@ -580,6 +580,11 @@ export interface SlotMap {
     readonly screen: SessionScreen
     /** The routed session; a new object when another session is routed. */
     readonly session: MountedSession
+    /**
+     * Summarizes the routed session's earlier part now, with the model its message box shows, as the app's own
+     * compact command does. Resolves once the server took the request and rejects when it refused.
+     */
+    compact(): Promise<void>
   }
   /** Under the error card of a turn that failed. */
   readonly "session.error": {

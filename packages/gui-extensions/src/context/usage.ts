@@ -37,6 +37,9 @@ export function createSessionUsage(session: Accessor<MountedSession>) {
       message.tokens.cache.read +
       message.tokens.cache.write
 
+    // The engine compacts against the model's input limit where it has one, which can be well under the window.
+    const room = entry?.model?.limit.input || limit
+
     return {
       message,
       provider: entry?.provider.name ?? message.model.providerID,
@@ -44,6 +47,8 @@ export function createSessionUsage(session: Accessor<MountedSession>) {
       total,
       limit,
       usage: limit ? Math.round((total / limit) * 100) : null,
+      /** The share, in percent, of what the model takes in before the engine tidies by itself; the notice asks by it. */
+      filled: room ? Math.round((total / room) * 100) : null,
     }
   })
 

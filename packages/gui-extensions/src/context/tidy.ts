@@ -2,7 +2,9 @@ import { Schema } from "effect"
 
 // 자비수 (명상's decision, 2026-12-10): automatic compaction stays on, and near 70% of the window a conversation asks
 // once whether to tidy it now, saying what that gains and what it costs. The engine still compacts by itself near
-// 85%, so not answering loses nothing.
+// 85%, so not answering loses nothing. The share is of what the model takes in (its input limit where it has one),
+// the size the engine compacts against; a model whose window is under about 53k tokens is tidied before 70% and
+// never asks.
 
 /** Whether long conversations ask at all; the person turns it off with 「다시 묻지 않기」 or in settings. */
 export const TidyPrefs = Schema.Struct({ off: Schema.optional(Schema.Boolean) })
@@ -15,7 +17,7 @@ export const ASK_FROM = 70
 
 /** Whether the conversation asks now. `answered` is undefined while the conversation's own record still loads. */
 export function asks(input: {
-  /** The share of the window in use, in percent; null or undefined while it is not known. */
+  /** The share in use of what the model takes in, in percent; null or undefined while it is not known. */
   usage: number | null | undefined
   off: boolean
   answered: boolean | undefined

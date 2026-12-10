@@ -924,9 +924,9 @@ describe("JabisuSyncSettings", () => {
     // Everything in neither list is on this PC only, a conversation without a record included.
     expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: ["ses_mail"] })
 
-    // An office PC receives what other PCs kept, so it still tells those apart.
+    // An office PC receives what other PCs kept, so it still tells those apart; it sends nothing, so nothing waits.
     await page.kind("office")
-    expect(await page.marks()).toMatchObject({ on: true, kept: ["ses_both", "ses_kept"] })
+    expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: [] })
 
     // 내 PC with keeping off neither keeps nor receives.
     await page.kind("home")

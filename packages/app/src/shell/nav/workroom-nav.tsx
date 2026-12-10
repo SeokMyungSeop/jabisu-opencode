@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show, startTransition, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show, startTransition, type JSX } from "solid-js"
 import { Schema } from "effect"
 import { useQuery } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
@@ -52,8 +52,9 @@ const WHERE_LABEL = {
 
 const NO_MARKS: JabisuSyncRpc.Marks = { on: false, kept: [], held: [] }
 
-// How often the list asks where conversations stand: a turn's upload and a receive from another PC change it.
-const MARKS_EVERY = 30_000
+// How often the list asks where conversations stand: a turn's upload and a receive from another PC change it. The
+// plugin answers from its own records on this PC, so asking is cheap.
+const MARKS_EVERY = 10_000
 
 const NavSchema = Persistence.struct({
   open: Schema.Boolean,
@@ -140,9 +141,8 @@ function WhereMark(props: { where: Where; label?: string }) {
       stroke-linecap="round"
       stroke-linejoin="round"
     >
-      <Show when={props.label}>
-        <title>{props.label}</title>
-      </Show>
+      {/* A direct child of the svg, as in PinMark: inside a Show it would be an HTML title, which shows no tooltip. */}
+      <title>{props.label}</title>
       <Show when={props.where === "kept"}>
         <path d="M4.6 12.5h6.9a2.6 2.6 0 0 0 .5-5.15A4 4 0 0 0 4.3 6.6 3 3 0 0 0 4.6 12.5Z" />
       </Show>
@@ -229,37 +229,6 @@ export function WorkroomNav() {
     )
   })
 
-  // Where each conversation stands, as the 자비수 account plugin on this PC's own server records it. Another server,
-  // or a PC that neither keeps nor receives, tells nothing apart, and the list then looks as it always did.
-  const marks = useQuery(() => ({
-    queryKey: ["jabisu-sync-marks", server()] as const,
-    enabled: !!ctx(),
-    refetchInterval: MARKS_EVERY,
-    retry: false,
-    queryFn: async () => {
-      const context = ctx()
-
-      if (!context) return NO_MARKS
-
-      return context.sdk.api
-        .rpc(JabisuSyncRpc.Definition)
-        .marks({}, { location: { directory: context.data.location.default().directory } })
-        .catch(() => NO_MARKS)
-    },
-  }))
-
-  const told = () => marks.data?.on === true
-  const where = createMemo(() => whereBy(marks.data ?? NO_MARKS))
-  // 「전체」 on every start, so no conversation is out of sight unless the person just chose so.
-  const [showing, setShowing] = createSignal<Showing>("all")
-  const shown = createMemo(() => showWorkrooms(rooms(), told() ? showing() : "all", where()))
-
-  const waiting = createMemo(() =>
-    told() ? rooms().reduce((sum, room) => sum + room.sessions.filter((s) => where()(s.id) === "held").length, 0) : 0,
-  )
-
-  const whereLabel = (kind: Where) => language.t(WHERE_LABEL[kind])
-
   // The room holding the tab on screen.
   const here = createMemo(() => {
     const now = current()
@@ -272,6 +241,64 @@ export function WorkroomNav() {
 
     return room ? pathKey(room.project.worktree) : undefined
   })
+
+  // Where each conversation stands, as the 자비수 account plugin on this PC's own server records it. Another server,
+  // or a PC that neither keeps nor receives, tells nothing apart, and the list then looks as it always did.
+  const own = () => {
+    const conn = server()
+
+    return !!conn && ServerConnection.builtin(conn)
+  }
+
+  const marks = useQuery(() => ({
+    queryKey: ["jabisu-sync-marks", server()] as const,
+    enabled: !!ctx() && own(),
+    refetchInterval: MARKS_EVERY,
+    retry: false,
+    // A read that fails throws, so the last marks stay until the next read instead of the list losing them.
+    queryFn: async () => {
+      const context = ctx()
+
+      if (!context) return NO_MARKS
+
+      return context.sdk.api
+        .rpc(JabisuSyncRpc.Definition)
+        .marks({}, { location: { directory: context.data.location.default().directory } })
+    },
+  }))
+
+  // A choice in 「설정 › 연동」 changes where conversations stand: read again once the person is back from settings.
+  createEffect(
+    on(
+      () => layout.route().type === "settings",
+      (open, was) => {
+        if (was && !open) void marks.refetch()
+      },
+      { defer: true },
+    ),
+  )
+
+  // Reading `data` suspends while the first read is on its way.
+  const known = () => (marks.isPending ? undefined : marks.data) ?? NO_MARKS
+  const told = () => known().on
+  const where = createMemo(() => whereBy(known()))
+  // 「전체」 on every start, so no conversation is out of sight unless the person just chose so.
+  const [showing, setShowing] = createSignal<Showing>("all")
+
+  const shown = createMemo(() => {
+    const now = current()
+
+    return showWorkrooms(rooms(), told() ? showing() : "all", where(), {
+      session: now && "session" in now ? now.session : undefined,
+      room: (room) => pathKey(room.project.worktree) === here(),
+    })
+  })
+
+  const waiting = createMemo(() =>
+    told() ? rooms().reduce((sum, room) => sum + room.sessions.filter((s) => where()(s.id) === "held").length, 0) : 0,
+  )
+
+  const whereLabel = (kind: Where) => language.t(WHERE_LABEL[kind])
 
   // Rooms the user opened or closed; the others follow the tab on screen.
   const [toggled, setToggled] = createSignal<Record<string, boolean>>({})
