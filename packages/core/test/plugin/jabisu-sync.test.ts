@@ -231,6 +231,8 @@ function setup(options: { readonly storage?: Record<string, unknown>; readonly c
   const settings = { ...deps, catchUp: Effect.sync(() => void caught++) }
   const page = {
     status: () => Effect.runPromise(JabisuSyncSettings.status(settings)),
+    /** The 작업실 list's marks. */
+    marks: () => Effect.runPromise(JabisuSyncSettings.marks(settings)),
     /** One conversation's 「그래도 올리기」 after the page asked, or 「이 PC에만」. */
     choose: (sessionID: string, choice: "upload" | "here") =>
       Effect.runPromise(
@@ -906,6 +908,30 @@ describe("JabisuSyncSettings", () => {
 
     await page.turn(false)
     expect(refusal(await page.choose("ses_one", "here"))).toContain("꺼져 있어요")
+  })
+
+  test("tells the 작업실 list which conversations the account keeps and which wait, only while this PC keeps or receives", async () => {
+    const { storage, page } = setup({ conversations: [] })
+    const set = (id: string, value: unknown) => storage.values.set(JabisuSync.keys.kept("acct_1", id), value)
+    set("ses_kept", local([], "kept"))
+    set("ses_both", local([], "conflict"))
+    set("ses_mail", local(["email"], "held"))
+    set("ses_phone", local(["phone"]))
+    set("ses_big", local(["size"], "too_big"))
+    set("ses_gone", local([], "gone"))
+    set("ses_broken", { status: "nonsense" })
+
+    // Everything in neither list is on this PC only, a conversation without a record included.
+    expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: ["ses_mail"] })
+
+    // An office PC receives what other PCs kept, so it still tells those apart.
+    await page.kind("office")
+    expect(await page.marks()).toMatchObject({ on: true, kept: ["ses_both", "ses_kept"] })
+
+    // 내 PC with keeping off neither keeps nor receives.
+    await page.kind("home")
+    await page.turn(false)
+    expect(await page.marks()).toEqual({ on: false, kept: [], held: [] })
   })
 
   test("turns keeping on and off on this PC, and answers the kind of PC again", async () => {

@@ -63,6 +63,20 @@ export const Status = Schema.Struct({
 export type Status = typeof Status.Type
 
 /**
+ * Where this PC's conversations stand, for the marks and the 「전체 · 보관됨 · 이 PC만」 filter of the 작업실 list
+ * (명상's decision, 2026-12-10). A conversation in neither list is on this PC only.
+ */
+export const Marks = Schema.Struct({
+  /** This PC keeps or receives conversations for a connected account; the list tells them apart only then. */
+  on: Schema.Boolean,
+  /** Conversations the account keeps, which the person's other PCs show too. */
+  kept: Schema.Array(Schema.String),
+  /** Conversations waiting for the person's answer before they go up; on this PC only until then. */
+  held: Schema.Array(Schema.String),
+})
+export type Marks = typeof Marks.Type
+
+/**
  * The person's answer for some conversations at once: the ones to send and the ones to keep on this PC only.
  * `confirmed` says the page asked first, which a conversation kept here for personal details needs to go up.
  */
@@ -82,6 +96,12 @@ export const Definition = Rpc.define({
   id: "jabisu.sync",
   methods: {
     status: { input: Schema.toStandardSchemaV1(Schema.Struct({})), ...status },
+    /** Read often by the 작업실 list, so it asks the server nothing. */
+    marks: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Marks),
+      errors,
+    },
     /** The answer for the conversations waiting for it, or 「그래도 올리기」 for one kept on this PC. */
     choose: { input: Schema.toStandardSchemaV1(Choice), ...status },
     /** Turns keeping on (agreeing to `Status.notice`) or off on this PC. */

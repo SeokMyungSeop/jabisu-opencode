@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show, startTransition, type JSX } from "
 import { Schema } from "effect"
 import { useQuery } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
+import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
 import { Icon, type IconProps } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
@@ -15,6 +16,7 @@ import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useServerCtx } from "@/runtime/server/runtime"
 import { sessionLabel } from "@/session/title"
 import { useSettingsDialog } from "@/settings/command"
+import { useSettingsSurface, type SettingsExtensionTab } from "@/settings/surface"
 import { useCommand } from "@/shell/commands/command"
 import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import type { LocalProject } from "@/shell/state/layout"
@@ -22,12 +24,36 @@ import { useLayout } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { pathKey } from "@/workspaces/path-key"
 import { useWorkroomActions } from "./workroom-actions"
+import { showWorkrooms, whereBy, type Showing, type Where } from "./workroom-marks"
 import { groupWorkrooms, type Workroom } from "./workrooms"
 
 // Conversations an open room lists before 「더 보기」.
 const SHOWN = 6
 
 const JIPHYEONJEON = "jiphyeonjeon.open"
+
+// SAFETY: the id of the 「설정 › 연동」 page the sync extension adds on the desktop; without that page settings open
+// on their first tab.
+const SYNC_PAGE = "sync" as SettingsExtensionTab
+
+const SHOWINGS = ["all", "kept", "here"] as const satisfies readonly Showing[]
+
+const SHOWING_LABEL = {
+  all: "jabisu.nav.showing.all",
+  kept: "jabisu.nav.showing.kept",
+  here: "jabisu.nav.showing.here",
+} as const satisfies Record<Showing, string>
+
+const WHERE_LABEL = {
+  kept: "jabisu.nav.where.kept",
+  held: "jabisu.nav.where.held",
+  here: "jabisu.nav.where.here",
+} as const satisfies Record<Where, string>
+
+const NO_MARKS: JabisuSyncRpc.Marks = { on: false, kept: [], held: [] }
+
+// How often the list asks where conversations stand: a turn's upload and a receive from another PC change it.
+const MARKS_EVERY = 30_000
 
 const NavSchema = Persistence.struct({
   open: Schema.Boolean,
@@ -94,8 +120,46 @@ function NavButton(props: { icon: IconProps["name"]; label: string; hint?: strin
   )
 }
 
+/** Where a conversation is, at the end of its row: a cloud, a question mark, or this PC. */
+function WhereMark(props: { where: Where; label?: string }) {
+  return (
+    <svg
+      role={props.label ? "img" : undefined}
+      aria-label={props.label}
+      aria-hidden={props.label ? undefined : true}
+      viewBox="0 0 16 16"
+      class="size-3.5 shrink-0"
+      classList={{
+        "text-v2-text-text-accent": props.where === "kept",
+        "text-v2-text-text-faint": props.where === "here",
+        "text-v2-text-text-base": props.where === "held",
+      }}
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.3"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <Show when={props.label}>
+        <title>{props.label}</title>
+      </Show>
+      <Show when={props.where === "kept"}>
+        <path d="M4.6 12.5h6.9a2.6 2.6 0 0 0 .5-5.15A4 4 0 0 0 4.3 6.6 3 3 0 0 0 4.6 12.5Z" />
+      </Show>
+      <Show when={props.where === "here"}>
+        <rect x="2.5" y="3.5" width="11" height="7" rx="1" />
+        <path d="M6 13h4M8 10.5V13" />
+      </Show>
+      <Show when={props.where === "held"}>
+        <circle cx="8" cy="8" r="5.5" />
+        <path d="M6.6 6.4a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.1M8 10.9v.1" />
+      </Show>
+    </svg>
+  )
+}
+
 /** The light beside a conversation, or a closed 작업실, the AI is working in. */
-function WorkingDot(props: { end?: boolean }) {
+function WorkingDot() {
   const language = useLanguage()
 
   return (
@@ -105,7 +169,6 @@ function WorkingDot(props: { end?: boolean }) {
       title={language.t("jabisu.nav.working")}
       // 녹청색 (verdigris), apart from the theme's green so the light reads as 「at work」 rather than 「done」.
       class="size-2 shrink-0 rounded-full bg-[#14a08f] shadow-[0_0_6px_#14a08f] motion-safe:animate-pulse"
-      classList={{ "ms-auto": !!props.end }}
     />
   )
 }
@@ -121,6 +184,7 @@ export function WorkroomNav() {
   const servers = useServers()
   const tabs = useTabs()
   const openSettings = useSettingsDialog()
+  const settings = useSettingsSurface()
   const openWorkroom = useNewWorkroom()
 
   // The tab on screen: its server lists the rooms, and its folder or conversation is the one marked.
@@ -164,6 +228,37 @@ export function WorkroomNav() {
       pinned,
     )
   })
+
+  // Where each conversation stands, as the 자비수 account plugin on this PC's own server records it. Another server,
+  // or a PC that neither keeps nor receives, tells nothing apart, and the list then looks as it always did.
+  const marks = useQuery(() => ({
+    queryKey: ["jabisu-sync-marks", server()] as const,
+    enabled: !!ctx(),
+    refetchInterval: MARKS_EVERY,
+    retry: false,
+    queryFn: async () => {
+      const context = ctx()
+
+      if (!context) return NO_MARKS
+
+      return context.sdk.api
+        .rpc(JabisuSyncRpc.Definition)
+        .marks({}, { location: { directory: context.data.location.default().directory } })
+        .catch(() => NO_MARKS)
+    },
+  }))
+
+  const told = () => marks.data?.on === true
+  const where = createMemo(() => whereBy(marks.data ?? NO_MARKS))
+  // 「전체」 on every start, so no conversation is out of sight unless the person just chose so.
+  const [showing, setShowing] = createSignal<Showing>("all")
+  const shown = createMemo(() => showWorkrooms(rooms(), told() ? showing() : "all", where()))
+
+  const waiting = createMemo(() =>
+    told() ? rooms().reduce((sum, room) => sum + room.sessions.filter((s) => where()(s.id) === "held").length, 0) : 0,
+  )
+
+  const whereLabel = (kind: Where) => language.t(WHERE_LABEL[kind])
 
   // The room holding the tab on screen.
   const here = createMemo(() => {
@@ -341,19 +436,25 @@ export function WorkroomNav() {
                       onClick={() => openSession(props.room, session)}
                     >
                       <span class="min-w-0 truncate">{sessionLabel(session)}</span>
-                      <Show
-                        when={state.loading()}
-                        fallback={
-                          <Show when={state.unread() && !active()}>
-                            <span
-                              class="ms-auto size-1.5 shrink-0 rounded-full bg-v2-text-text-accent group-hover/conversation:invisible"
-                              title={language.t("jabisu.nav.unread")}
-                            />
-                          </Show>
-                        }
-                      >
-                        <WorkingDot end />
-                      </Show>
+                      {/* The row's end: the AI's light or the new-answer dot, then where the conversation is. */}
+                      <span class="ms-auto flex shrink-0 items-center gap-1.5">
+                        <Show
+                          when={state.loading()}
+                          fallback={
+                            <Show when={state.unread() && !active()}>
+                              <span
+                                class="size-1.5 shrink-0 rounded-full bg-v2-text-text-accent group-hover/conversation:invisible"
+                                title={language.t("jabisu.nav.unread")}
+                              />
+                            </Show>
+                          }
+                        >
+                          <WorkingDot />
+                        </Show>
+                        <Show when={told()}>
+                          <WhereMark where={where()(session.id)} label={whereLabel(where()(session.id))} />
+                        </Show>
+                      </span>
                     </button>
                     <div class="absolute inset-y-0 end-1 flex items-center opacity-0 group-hover/conversation:opacity-100 group-data-[menu=true]/conversation:opacity-100 focus-within:opacity-100">
                       <Menu
@@ -372,6 +473,12 @@ export function WorkroomNav() {
                         />
                         <Menu.Portal>
                           <Menu.Content>
+                            <Show when={told() && where()(session.id) === "held"}>
+                              <Menu.Item onSelect={() => settings.open(SYNC_PAGE)}>
+                                {language.t("jabisu.nav.where.choose")}
+                              </Menu.Item>
+                              <Menu.Separator />
+                            </Show>
                             <Menu.Item onSelect={() => actions.retitle(session)}>
                               {language.t("jabisu.conversation.rename")}
                             </Menu.Item>
@@ -430,6 +537,37 @@ export function WorkroomNav() {
         <Icon name="plus" size="small" class="shrink-0" />
         <span class="min-w-0 truncate">{language.t("jabisu.workroom.new")}</span>
       </button>
+      {/* With a 자비수 account keeping conversations: every conversation, the kept ones, or this PC's only. */}
+      <Show when={told()}>
+        <div
+          role="radiogroup"
+          aria-label={language.t("jabisu.nav.showing.label")}
+          data-component="jabisu-nav-showing"
+          class="mb-2 flex h-7 shrink-0 items-stretch rounded-full border border-v2-border-border-base p-0.5 text-[12px]"
+        >
+          <For each={SHOWINGS}>
+            {(kind) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={showing() === kind}
+                data-showing={kind}
+                class="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-1"
+                classList={{
+                  "bg-v2-overlay-simple-overlay-pressed font-[600] text-v2-text-text-base": showing() === kind,
+                  "text-v2-text-text-muted hover:text-v2-text-text-base": showing() !== kind,
+                }}
+                onClick={() => setShowing(kind)}
+              >
+                <Show when={kind !== "all"}>
+                  <WhereMark where={kind === "kept" ? "kept" : "here"} />
+                </Show>
+                <span class="min-w-0 truncate">{language.t(SHOWING_LABEL[kind])}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <NavButton
         icon="magnifying-glass"
         label={language.t("jabisu.nav.search")}
@@ -448,9 +586,25 @@ export function WorkroomNav() {
         {language.t("jabisu.nav.workrooms")}
       </div>
       <div class="-me-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pe-1">
-        <For each={rooms()}>{(room) => <Room room={room} />}</For>
+        <Show when={waiting() > 0}>
+          <button
+            type="button"
+            data-action="jabisu-nav-waiting"
+            class={`${row} shrink-0 text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover`}
+            onClick={() => settings.open(SYNC_PAGE)}
+          >
+            <WhereMark where="held" />
+            <span class="min-w-0 truncate">{language.t("jabisu.nav.where.waiting", { count: waiting() })}</span>
+          </button>
+        </Show>
+        <For each={shown()}>{(room) => <Room room={room} />}</For>
         <Show when={ctx() && rooms().length === 0}>
           <p class="px-2 text-[12px] text-v2-text-text-faint">{language.t("jabisu.nav.empty")}</p>
+        </Show>
+        <Show when={rooms().length > 0 && shown().length === 0}>
+          <p class="px-2 text-[12px] text-v2-text-text-faint">
+            {language.t(showing() === "kept" ? "jabisu.nav.showing.kept.empty" : "jabisu.nav.showing.here.empty")}
+          </p>
         </Show>
       </div>
       <div class="mt-2 shrink-0 border-t border-v2-border-border-base pt-2">

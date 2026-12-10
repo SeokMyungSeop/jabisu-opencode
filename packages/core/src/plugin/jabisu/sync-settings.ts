@@ -70,6 +70,23 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
   } satisfies JabisuSyncRpc.Status
 })
 
+/**
+ * Where this PC's conversations stand, for the 작업실 list. The account keeps a conversation whose record says so,
+ * one that also changed here included (`conflict`); every other conversation, with a record or without, is on this
+ * PC only. A PC that neither keeps nor receives tells nothing apart.
+ */
+export const marks = Effect.fn("JabisuSyncSettings.marks")(function* (deps: Pick<Dependencies, "storage" | "account">) {
+  const listening = yield* JabisuReceive.listening(deps)
+  if (!listening) return { on: false, kept: [], held: [] } satisfies JabisuSyncRpc.Marks
+  const kept: string[] = []
+  const held: string[] = []
+  for (const { sessionID, record } of yield* JabisuSync.records(deps.storage, listening.account.accountID)) {
+    if (record?.status === "kept" || record?.status === "conflict") kept.push(sessionID)
+    if (record?.status === "held") held.push(sessionID)
+  }
+  return { on: true, kept, held } satisfies JabisuSyncRpc.Marks
+})
+
 /** What the account keeps now; null when the server does not answer, which the page only leaves out. */
 const vault = Effect.fn("JabisuSyncSettings.vault")(function* (
   deps: Pick<Dependencies, "http">,

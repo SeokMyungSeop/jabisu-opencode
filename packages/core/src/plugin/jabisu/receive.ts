@@ -146,7 +146,9 @@ export const receive = Effect.fn("JabisuReceive.receive")(function* (deps: Depen
 type Listening = { readonly account: JabisuSync.Connected }
 
 /** 내 PC receives once the person agreed to keeping; an office PC receives without uploading anything. */
-const listening = Effect.fn("JabisuReceive.listening")(function* (deps: Dependencies) {
+export const listening = Effect.fn("JabisuReceive.listening")(function* (
+  deps: Pick<Dependencies, "storage" | "account">,
+) {
   const kind = yield* JabisuSync.pc(deps.storage)
   if (kind?.kind === "home") return yield* JabisuSync.readiness(deps)
   if (kind?.kind !== "office") return undefined

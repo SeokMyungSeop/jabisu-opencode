@@ -395,6 +395,8 @@ export const Plugin = define<
           JabisuSyncSettings.status(settings).pipe(
             Effect.mapError((error) => call.error("refused", reason(error), {})),
           ),
+        marks: (_input, call) =>
+          JabisuSyncSettings.marks(settings).pipe(Effect.mapError((error) => call.error("refused", reason(error), {}))),
         choose: (input, call) =>
           JabisuSyncSettings.choose(settings, input).pipe(
             Effect.mapError((error) => call.error("refused", reason(error), {})),
