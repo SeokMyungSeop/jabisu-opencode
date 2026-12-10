@@ -3,8 +3,9 @@
 
 export * as JabisuPlugin from "./jabisu.js"
 
-import { ToolFailure } from "@opencode/ai"
+import { SystemPart, ToolFailure } from "@opencode/ai"
 import { define } from "@opencode/plugin/effect/plugin"
+import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
@@ -191,6 +192,13 @@ export const Plugin = define({
         }),
       { providerID: FreeConsole.ID },
     )
+    // A conversation on the console, and any worker it starts there, is told to leave files about other people alone.
+    const caution = (event: SessionHooks["context"]) =>
+      Effect.sync(() => {
+        event.system.push(SystemPart.make(FreeConsole.CAUTION))
+      })
+    yield* ctx.session.hook("context", caution, { providerID: FreeConsole.ID })
+    yield* ctx.session.hook("generate", caution, { providerID: FreeConsole.ID })
 
     // EXAONE is not in the model catalog: its provider and one model are defined here, behind the person's own key.
     yield* ctx.integration.transform((editor) => {

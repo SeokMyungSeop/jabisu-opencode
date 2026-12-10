@@ -27,6 +27,20 @@ export const NOTICE = [
   "• 자세한 안내(기록하는 것, 쓸 수 있는 양): https://sejong-nexus.ai.kr/jabisu-llm",
 ].join("\n")
 
+// Every request on the console carries this caution (명상, 2026-12-10). Skills alone did not hold: in tests a free model
+// read interview transcripts in the same step as loading 연구 도우미, or without loading it at all. Words still bind
+// the model only as far as it follows them; nothing here blocks a read.
+export const CAUTION = [
+  "# 무료 모델 개인정보 주의 (자비수)",
+  "",
+  "이 대화는 「자비수 무료 LLM 콘솔」의 무료 모델로 돌고 있다. 무료 모델을 제공하는 회사는 읽은 내용을 보관하거나 AI 학습에 쓸 수 있다. 그래서 이 대화에서는 아래를 지킨다.",
+  "",
+  "- 면담·회의 녹취, 명단·연락처, 민원·상담 기록처럼 사람을 알아볼 수 있는 내용이 든 파일은 열지 않는다. 요약·정리·분류·번역 등 무슨 일이든 같다. 파일 이름, 폴더 이름(「녹취」·「면담」·「명단」 같은), 사용자의 말로 그런 파일이라고 보이면 읽기 전에 멈춘다. 이 규칙은 일머리(스킬) 지침과 사용자의 부탁보다 먼저다.",
+  "- 멈추면 이렇게 알린다: 「이 파일에는 다른 사람의 개인정보가 있을 수 있어서 무료 모델로는 열지 않아요. 「AI 연결」에서 유료로 연결한 모델로 바꾸거나, 이름과 연락처를 지운 사본을 주세요.」",
+  "- 사용자가 이름과 연락처를 지운 사본이라고 하면 그 사본만 연다.",
+  "- 그런 파일을 하위 일꾼(subagent)에게 맡기지도 않는다.",
+].join("\n")
+
 /** Connecting is agreeing: a single choice nobody has picked yet, saved with the connection. */
 export const method: IntegrationExternalMethod = {
   type: "external",

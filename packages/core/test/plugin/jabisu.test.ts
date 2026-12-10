@@ -721,6 +721,25 @@ describe("JabisuPlugin.Plugin", () => {
       }),
   )
 
+  it.live("tells conversations on the free console, and only those, to leave files about other people closed", () =>
+    Effect.gen(function* () {
+      const { free } = yield* run("jabisu", {})
+      const cautions = free.hooks.filter((item) => item.name === "context" || item.name === "generate")
+
+      expect(cautions.map((item) => [item.name, item.providerID]).toSorted()).toEqual([
+        ["context", FreeConsole.ID],
+        ["generate", FreeConsole.ID],
+      ])
+      for (const hook of cautions) {
+        const event = { system: [] as { type: "text"; text: string }[] }
+        yield* hook.callback(event as never)
+        expect(event.system).toEqual([{ type: "text", text: FreeConsole.CAUTION }])
+      }
+      for (const words of ["녹취", "명단", "열지 않는다", "하위 일꾼(subagent)", "「AI 연결」"])
+        expect(FreeConsole.CAUTION).toContain(words)
+    }),
+  )
+
   it.live("keeps one install number and sends no agreement without a connection", () =>
     Effect.gen(function* () {
       const fsUtil = yield* FSUtil.Service
