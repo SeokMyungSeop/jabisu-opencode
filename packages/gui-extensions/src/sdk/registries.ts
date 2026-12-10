@@ -574,6 +574,13 @@ export interface SlotMap {
     /** The routed session; a new object when another session is routed. */
     readonly session: MountedSession
   }
+  /** Above the routed session's message box and the requests that wait there. */
+  readonly "session.composer.top": {
+    /** The owning session screen; always present. */
+    readonly screen: SessionScreen
+    /** The routed session; a new object when another session is routed. */
+    readonly session: MountedSession
+  }
   /** Under the error card of a turn that failed. */
   readonly "session.error": {
     /** The timeline's owning session screen. */

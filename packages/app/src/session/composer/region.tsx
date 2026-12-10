@@ -35,6 +35,8 @@ import { AutoApproveNotice } from "./auto-approve-notice"
 import { resolveSessionComposerSelection } from "./selection"
 import { createSessionRequestModel } from "../requests/model"
 import type { Region } from "@/runtime/extension/panels"
+import { ExtensionSlot } from "@/runtime/extension/render"
+import type { MountedSession, SessionScreen } from "@opencode/gui-extensions/sdk"
 import { SessionLocationMissing } from "./location-missing"
 import { useSessionPane } from "../pane"
 
@@ -336,6 +338,9 @@ export type ActiveSessionRegionModel = ReturnType<typeof createActiveSessionRegi
 export function ActiveSessionComposerRegion(props: {
   session: SessionModel
   model: SessionComposerController
+  /** The routed session and its screen, as extensions' content above the message box receives them. */
+  view: MountedSession
+  screen: SessionScreen
   suggestionBoundary: () => HTMLElement | undefined
 }) {
   const location = useWorkspaceLocation()
@@ -361,6 +366,19 @@ export function ActiveSessionComposerRegion(props: {
             permission={() => !!props.model.region.state.permissionRequest()}
           />
         </Show>
+      }
+      top={
+        <ExtensionSlot
+          at="session.composer.top"
+          input={{
+            get session() {
+              return props.view
+            },
+            get screen() {
+              return props.screen
+            },
+          }}
+        />
       }
       composer={
         <Show

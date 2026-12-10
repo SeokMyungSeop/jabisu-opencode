@@ -2,6 +2,7 @@ import { Extension, Store } from "../sdk"
 import { ContextUsage } from "./contract"
 import en from "./i18n/en"
 import { Currency } from "./money"
+import { TidyAnswer, TidyPrefs } from "./tidy"
 
 export default Extension.define({
   id: "context",
@@ -10,6 +11,9 @@ export default Extension.define({
   stores: {
     // 자비수: costs show in won by default, at the day's exchange rate unless the user sets one.
     currency: Store.global(Currency, { code: "KRW" }),
+    // 자비수: a conversation near 70% of its window asks once whether to tidy it; these hold the person's answers.
+    tidy: Store.global(TidyPrefs, {}),
+    tidied: Store.session(TidyAnswer, {}),
   },
   i18n: {
     en,

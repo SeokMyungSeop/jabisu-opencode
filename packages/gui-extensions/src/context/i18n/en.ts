@@ -77,4 +77,16 @@ export default {
   "currency.rate.fallback":
     "The daily rate has not been fetched yet, so costs use {{rate}} won per dollar. Enter a rate to use your own.",
   "currency.rate.manual": "Costs use the rate you entered. Clear it to use the rate fetched daily.",
+  "tidy.title": "This conversation is getting long ({{percent}}%)",
+  "tidy.description":
+    "Tidying it now makes answers faster and each question cheaper. The earlier part becomes a summary; the recent part stays as it is.",
+  "tidy.now": "Tidy now",
+  "tidy.later": "When it fills up",
+  "tidy.never": "Don't ask again",
+  "tidy.never.done": "Long conversations no longer ask. They are still tidied when they fill up.",
+  "tidy.failed": "Could not tidy the conversation",
+  "tidy.section": "Long conversations",
+  "tidy.ask.title": "Ask before a conversation fills up",
+  "tidy.ask.description":
+    "At 70% of the model's limit, ask whether to tidy the conversation now. It is tidied by itself near 85% either way.",
 }

@@ -5,6 +5,7 @@ import type definition from "./index"
 import { SessionContextUsage } from "./indicator"
 import { fetchRate, stale } from "./money"
 import { ContextSummary } from "./summary"
+import { TidyNotice } from "./tidy-notice"
 
 const setup: Setup<typeof definition> = (ctx) => {
   const SessionContextTab = lazy(() => import("./tab"))
@@ -47,6 +48,28 @@ const setup: Setup<typeof definition> = (ctx) => {
         <CurrencySection />
       </Suspense>
     ),
+  })
+
+  const TidySection = lazy(() => import("./tidy-section"))
+  ctx.add(SettingsPage, {
+    id: "tidy",
+    page: "general",
+    get title() {
+      return ctx.t("tidy.section")
+    },
+    get entries() {
+      return [{ id: "settings-tidy-ask", title: ctx.t("tidy.ask.title") }]
+    },
+    render: () => (
+      <Suspense>
+        <TidySection />
+      </Suspense>
+    ),
+  })
+
+  ctx.add(Slot, {
+    at: "session.composer.top",
+    render: (input) => <TidyNotice session={input.session} />,
   })
 
   // One tab object for every session, so neither strip updates nor a session switch remount its trigger; the label

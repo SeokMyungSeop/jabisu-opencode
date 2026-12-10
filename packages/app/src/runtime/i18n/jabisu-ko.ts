@@ -246,6 +246,9 @@ const OVERRIDES: Record<string, string> = {
   // The heading of the ≡ menu on Windows and the app menu on macOS.
   "desktop.menu.app": "자비수",
   "desktop.menu.ariaLabel": "자비수 메뉴",
+  // The same words as the notice a long conversation shows (「지금 정리」).
+  "command.session.compact": "대화 정리",
+  "command.session.compact.description": "앞부분을 요약해서 긴 대화를 가볍게 해요",
   "project.settings.extensions.empty.mcps.description": "자비수에서 쓸 수 있는 일손빌림이 여기에 표시됩니다",
   "project.settings.extensions.empty.plugins.description": "자비수에서 쓸 수 있는 일머리묶음이 여기에 표시됩니다",
   "project.settings.extensions.empty.skills.description": "자비수에서 쓸 수 있는 일머리가 여기에 표시됩니다",

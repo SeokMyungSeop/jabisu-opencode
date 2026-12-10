@@ -75,4 +75,16 @@ export default {
     "매일 받아오는 1달러당 환율: {{rate}}원 ({{date}}, 유럽중앙은행 기준). 직접 넣으면 그 값을 씁니다.",
   "currency.rate.fallback": "아직 환율을 받아오지 못해 1달러당 {{rate}}원으로 계산합니다. 직접 넣으면 그 값을 씁니다.",
   "currency.rate.manual": "직접 넣은 환율로 계산합니다. 지우면 매일 받아오는 환율로 돌아갑니다.",
+  "tidy.title": "대화가 길어졌어요 ({{percent}}%)",
+  "tidy.description":
+    "지금 정리하면 답이 빨라지고 질문마다 드는 비용이 줄어요. 앞부분은 요약으로 바뀌고, 최근 대화는 그대로 남아요.",
+  "tidy.now": "지금 정리",
+  "tidy.later": "가득 차면 알아서",
+  "tidy.never": "다시 묻지 않기",
+  "tidy.never.done": "이제 묻지 않아요. 대화가 가득 차면 지금처럼 알아서 정리해요.",
+  "tidy.failed": "대화를 정리하지 못했어요",
+  "tidy.section": "긴 대화",
+  "tidy.ask.title": "대화가 길어지면 정리할지 묻기",
+  "tidy.ask.description":
+    "대화가 모델 한도의 70%쯤 차면 지금 정리할지 물어요. 묻지 않아도 85%쯤에서는 알아서 정리해요.",
 }

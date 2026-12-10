@@ -20,6 +20,8 @@ export function SessionComposerRegion(props: {
   composer: JSX.Element
   /** 자비수's 진행 흐름 of the latest request, above the requests and the composer. */
   workflow?: JSX.Element
+  /** Extensions' content for the routed session, between the 진행 흐름 and the requests. */
+  top?: JSX.Element
 }) {
   const language = useLanguage()
   const controller = props.controller
@@ -37,6 +39,7 @@ export function SessionComposerRegion(props: {
         }}
       >
         {props.workflow}
+        {props.top}
         <Show when={controller.state.websearch.request()}>
           <SessionWebSearchDock model={controller.state.websearch} onSubmit={controller.onResponseSubmit} />
         </Show>
