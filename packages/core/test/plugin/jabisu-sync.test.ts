@@ -915,7 +915,7 @@ describe("JabisuSyncSettings", () => {
   test("says who is signed in, for the account page and the 작업실 list's account row", async () => {
     const { page } = setup({ conversations: [] })
 
-    expect(await page.who()).toEqual({ connected: true, email: "me@example.test" })
+    expect(await page.who()).toEqual({ connected: true, email: "me@example.test", web: SERVER })
     expect((await page.status()).email).toBe("me@example.test")
   })
 

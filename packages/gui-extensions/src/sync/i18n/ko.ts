@@ -6,7 +6,7 @@ export default {
   "account.signin.description": "구글 계정이나 이메일로 로그인해요. 브라우저가 열리고, 끝나면 이 화면으로 돌아와요.",
   "account.signin.action": "로그인",
   "account.signed-in": "로그인했어요",
-  "account.signed-in.description": "이 계정으로 자비수를 쓰고 있어요. 로그아웃하려면 「공급자」에서 연결을 끊어요.",
+  "account.signed-in.description": "이 계정으로 자비수를 쓰고 있어요. 로그아웃하려면 왼쪽 목록 아래의 내 이메일을 눌러 「로그아웃」을 골라요.",
   "account.manage": "공급자 열기",
   "sync.title": "대화 연동",
   intro:

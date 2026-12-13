@@ -75,7 +75,11 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
 /** Who is signed in on this PC, from the stored credential alone. */
 export const who = Effect.fn("JabisuSyncSettings.who")(function* (deps: Pick<Dependencies, "account">) {
   const account = yield* deps.account
-  return { connected: account !== undefined, email: account?.email ?? null } satisfies JabisuSyncRpc.Who
+  return {
+    connected: account !== undefined,
+    email: account?.email ?? null,
+    web: account?.server ?? null,
+  } satisfies JabisuSyncRpc.Who
 })
 
 /**

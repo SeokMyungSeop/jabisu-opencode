@@ -3,7 +3,9 @@ import { Schema } from "effect"
 import { useQuery } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
 import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
+import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Icon, type IconProps } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
@@ -11,6 +13,8 @@ import { displayName } from "@opencode/ui/project-avatar"
 import { homeSessionQuery, homeSessions } from "@/home/sessions/query"
 import { useNewWorkroom } from "@/new-session/workroom"
 import { openProviderConnect } from "@/providers/connect/open"
+import { usePlatform } from "@/runtime/platform/platform"
+import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
@@ -145,6 +149,37 @@ function PersonMark() {
   )
 }
 
+/** Asks before signing out: the conversations stay on this PC, and keeping them in the account stops until then. */
+function SignOutDialog(props: { onConfirm: () => void }) {
+  const dialog = useDialog()
+  const language = useLanguage()
+
+  return (
+    <Dialog fit>
+      <DialogHeader hideClose>
+        <DialogTitleGroup
+          title={language.t("jabisu.nav.account.signOut.title")}
+          description={language.t("jabisu.nav.account.signOut.description")}
+        />
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => dialog.close()}>
+          {language.t("common.cancel")}
+        </Button>
+        <Button
+          variant="contrast"
+          onClick={() => {
+            dialog.close()
+            props.onConfirm()
+          }}
+        >
+          {language.t("jabisu.nav.account.signOut")}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  )
+}
+
 /** Where a conversation is, at the end of its row: a cloud, a question mark, or this PC. */
 function WhereMark(props: { where: Where; label?: string }) {
   return (
@@ -210,6 +245,7 @@ export function WorkroomNav() {
   const openSettings = useSettingsDialog()
   const settings = useSettingsSurface()
   const dialog = useDialog()
+  const platform = usePlatform()
   const openWorkroom = useNewWorkroom()
 
   // The tab on screen: its server lists the rooms, and its folder or conversation is the one marked.
@@ -312,9 +348,49 @@ export function WorkroomNav() {
 
   const signedIn = () => (who.isPending ? undefined : who.data) ?? undefined
 
-  const openAccount = () => {
-    if (signedIn()?.connected) return settings.open(SYNC_PAGE)
+  // Signed in, the account row opens a menu, by either mouse button, as other apps' account rows do.
+  const [accountMenu, setAccountMenu] = createSignal(false)
 
+  // Signing out removes the account's credential on this PC, as 「설정 › 공급자」 does; the server then lists the
+  // providers and models again without it.
+  const signOut = async () => {
+    const context = ctx()
+
+    if (!context) return
+    const location = { directory: context.data.location.default().directory }
+    const account = await context.sdk.api.integration.get({ integrationID: ACCOUNT, location })
+
+    for (const connection of account.data.connections)
+      if (connection.type === "credential") await context.sdk.api.credential.remove({ credentialID: connection.id })
+    context.data.location.integration.invalidate()
+    context.data.location.provider.invalidate()
+    context.data.location.model.invalidate()
+    await Promise.all([
+      context.data.location.integration.sync(),
+      context.data.location.provider.sync(),
+      context.data.location.model.sync(),
+      who.refetch(),
+      marks.refetch(),
+    ])
+    showToast({ variant: "success", icon: "circle-check", title: language.t("jabisu.nav.account.signOut.done") })
+  }
+
+  const askSignOut = () =>
+    void dialog.show(() => (
+      <SignOutDialog
+        onConfirm={() =>
+          void signOut().catch((cause: unknown) =>
+            showToast({
+              variant: "error",
+              title: language.t("jabisu.nav.account.signOut.failed"),
+              description: cause instanceof Error ? cause.message : undefined,
+            }),
+          )
+        }
+      />
+    ))
+
+  const openAccount = () => {
     const conn = server()
 
     if (!conn) return
@@ -407,6 +483,9 @@ export function WorkroomNav() {
   }
 
   const row = "flex h-8 w-full min-w-0 items-center gap-2 rounded-[6px] px-2 text-start text-[13px]"
+
+  const accountRow =
+    "flex h-8 w-full shrink-0 items-center gap-2 rounded-[6px] px-2 text-start text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
 
   const Room = (props: { room: Workroom<LocalProject> }): JSX.Element => {
     const key = () => pathKey(props.room.project.worktree)
@@ -703,21 +782,52 @@ export function WorkroomNav() {
         {/* The person's account, where other apps show it: 「로그인」 until they sign in, then who they are. */}
         <Show when={signedIn()}>
           {(account) => (
-            <button
-              type="button"
-              data-action="jabisu-nav-account"
-              class="flex h-8 w-full shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
-              classList={{ "font-[600]": !account().connected }}
-              title={language.t("jabisu.nav.account.title")}
-              onClick={openAccount}
+            <Show
+              when={account().connected}
+              fallback={
+                <button
+                  type="button"
+                  data-action="jabisu-nav-account"
+                  class={`${accountRow} font-[600]`}
+                  title={language.t("jabisu.nav.account.title")}
+                  onClick={openAccount}
+                >
+                  <PersonMark />
+                  <span class="min-w-0 truncate">{language.t("jabisu.nav.account.signIn")}</span>
+                </button>
+              }
             >
-              <PersonMark />
-              <span class="min-w-0 truncate">
-                {account().connected
-                  ? (account().email ?? language.t("jabisu.nav.account.signedIn"))
-                  : language.t("jabisu.nav.account.signIn")}
-              </span>
-            </button>
+              <Menu gutter={4} modal={false} placement="top-start" open={accountMenu()} onOpenChange={setAccountMenu}>
+                <Menu.Trigger
+                  data-action="jabisu-nav-account"
+                  class={accountRow}
+                  title={language.t("jabisu.nav.account.title")}
+                  onContextMenu={(event: MouseEvent) => {
+                    event.preventDefault()
+                    setAccountMenu(true)
+                  }}
+                >
+                  <PersonMark />
+                  <span class="min-w-0 truncate">{account().email ?? language.t("jabisu.nav.account.signedIn")}</span>
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Content>
+                    <Menu.Item onSelect={() => settings.open(SYNC_PAGE)}>
+                      {language.t("jabisu.nav.account.settings")}
+                    </Menu.Item>
+                    <Show when={account().web}>
+                      {(web) => (
+                        <Menu.Item onSelect={() => platform.openExternal(web())}>
+                          {language.t("jabisu.nav.account.web")}
+                        </Menu.Item>
+                      )}
+                    </Show>
+                    <Menu.Separator />
+                    <Menu.Item onSelect={askSignOut}>{language.t("jabisu.nav.account.signOut")}</Menu.Item>
+                  </Menu.Content>
+                </Menu.Portal>
+              </Menu>
+            </Show>
           )}
         </Show>
         <NavButton icon="settings-gear" label={language.t("sidebar.settings")} onClick={() => openSettings()} />

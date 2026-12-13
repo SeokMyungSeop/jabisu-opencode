@@ -84,6 +84,8 @@ export const Who = Schema.Struct({
   connected: Schema.Boolean,
   /** Its email, when the server gave one at sign-in. */
   email: Schema.NullOr(Schema.String),
+  /** The account's web page, null while signed out. */
+  web: Schema.NullOr(Schema.String),
 })
 export type Who = typeof Who.Type
 
