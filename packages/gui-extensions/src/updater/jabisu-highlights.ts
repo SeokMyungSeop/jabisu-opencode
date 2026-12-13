@@ -5,7 +5,7 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
-    version: "1.5.11",
+    version: "1.6.0",
     items: [
       {
         title: "자비수 계정으로 로그인",
@@ -26,6 +26,11 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
         title: "연구 도우미 일머리",
         description:
           "「연구 도우미로 나눠서 조사해 줘」처럼 말하면 문헌 읽기·자료 정리·분석·반박 찾기를 일꾼 여럿에게 동시에 맡길 수 있어요. 숫자와 인용을 따로 다시 확인하고, 면담 녹취를 둘이 따로 분류해 어긋난 곳만 보여 줘요. 일꾼 수만큼 비용이 늘고, 면담 녹취는 무료 모델에서 쓰지 마세요.",
+      },
+      {
+        title: "긴 대화 정리 안내와 보관 표시",
+        description:
+          "대화가 모델 한도의 70%쯤 차면 지금 정리할지 한 번 물어요. 정리하면 답이 빨라지고 질문마다 드는 비용이 줄어요. 대화 연동을 켠 PC에서는 왼쪽 목록의 대화마다 구름(계정에 보관됨)·PC(이 PC에만) 표시가 붙고, 「전체 · 보관됨 · 이 PC만」으로 골라 볼 수 있어요.",
       },
     ],
   },

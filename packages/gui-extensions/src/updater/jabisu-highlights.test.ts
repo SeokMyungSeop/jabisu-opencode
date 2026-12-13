@@ -42,7 +42,8 @@ describe("자비수 highlights after an update", () => {
       if (index > 0) expect(highlightsSince(version, shipped[index - 1]!)).not.toEqual([])
   })
 
-  test("a test build such as 1.5.11-1 shows the pages of 1.5.11", () => {
-    expect(highlightsSince("1.5.10", "1.5.11-1")[0]?.title).toBe("자비수 계정으로 로그인")
+  test("a test build such as 1.6.0-1 shows the pages of 1.6.0, also over the earlier test build 1.5.11-1", () => {
+    expect(highlightsSince("1.5.10", "1.6.0-1")[0]?.title).toBe("자비수 계정으로 로그인")
+    expect(highlightsSince("1.5.11-1", "1.6.0-1")).toHaveLength(5)
   })
 })
