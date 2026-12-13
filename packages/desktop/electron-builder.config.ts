@@ -315,7 +315,19 @@ export function getConfig() {
             to: "LICENSE.pretendard.txt",
           },
         ],
-        nsis: { ...base.nsis, shortcutName: "자비수", uninstallDisplayName: "자비수" },
+        // A staged installer that says what 자비수 is (명상, 2026-11-23): welcome, ready, install, finish, with the
+        // picture `resources/windows/installer-sidebar.svg` draws beside the first and last pages. It still installs
+        // for the person alone, in the same folder as the one-click installer did. Its pages are in `installer.nsh`.
+        nsis: {
+          ...base.nsis,
+          shortcutName: "자비수",
+          uninstallDisplayName: "자비수",
+          oneClick: false,
+          allowToChangeInstallationDirectory: false,
+          runAfterFinish: true,
+          installerSidebar: path.join(packageDir, "resources", "windows", "installerSidebar.bmp"),
+          uninstallerSidebar: path.join(packageDir, "resources", "windows", "installerSidebar.bmp"),
+        },
       }
     }
   }

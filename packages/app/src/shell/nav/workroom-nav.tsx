@@ -315,9 +315,18 @@ export function WorkroomNav() {
   const openAccount = () => {
     if (signedIn()?.connected) return settings.open(SYNC_PAGE)
 
-    openProviderConnect(dialog, ACCOUNT, () => {
-      void who.refetch()
-      void marks.refetch()
+    const conn = server()
+
+    if (!conn) return
+
+    openProviderConnect({
+      dialog,
+      server: conn,
+      integration: ACCOUNT,
+      onClose: () => {
+        void who.refetch()
+        void marks.refetch()
+      },
     })
   }
 

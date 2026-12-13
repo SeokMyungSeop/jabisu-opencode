@@ -831,7 +831,12 @@ export function createExtensionAttachment(apis: HostApis) {
     server,
     // SAFETY: an extension names a page it contributed through `SettingsPage`, which settings lists as an extension tab.
     settings: (page) => surface.open(page as Parameters<typeof surface.open>[0]),
-    connect: (integration) => openProviderConnect(dialog, integration),
+    // On this PC's own server, where an extension's page lives; any listed server when there is none.
+    connect: (integration) => {
+      const conn = servers.list.find(ServerConnection.builtin) ?? servers.list[0]
+
+      if (conn) openProviderConnect({ dialog, server: conn, integration })
+    },
     layout: {
       ready: layout.ready,
       open,
