@@ -1,0 +1,52 @@
+import { Button } from "@opencode/ui/button"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { For } from "solid-js"
+import { useLanguage } from "@/runtime/i18n/language"
+
+/** How a person starts 자비수: with their account, with the free console and no sign-in, or with a key of their own. */
+export type FirstStart = "account" | "free" | "key"
+
+const WAYS = [
+  { way: "account", variant: "contrast", title: "jabisu.start.account", note: "jabisu.start.account.note" },
+  { way: "free", variant: "neutral", title: "jabisu.start.free", note: "jabisu.start.free.note" },
+  { way: "key", variant: "ghost", title: "jabisu.start.key", note: "jabisu.start.key.note" },
+] as const satisfies readonly { way: FirstStart; variant: string; title: string; note: string }[]
+
+/**
+ * 자비수's first screen with nothing connected (명상's decision, 2026-12-13): signing in comes first, as in other apps,
+ * and nobody has to. Each choice opens the connect dialog where that way starts.
+ */
+export function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
+  const language = useLanguage()
+
+  return (
+    <Dialog fit>
+      <DialogHeader>
+        <DialogTitleGroup
+          title={language.t("jabisu.start.title")}
+          description={language.t("jabisu.start.description")}
+        />
+      </DialogHeader>
+      <DialogBody class="flex w-[420px] max-w-full flex-col gap-3 px-6 pb-6">
+        <For each={WAYS}>
+          {(item) => (
+            <div class="flex flex-col gap-1">
+              <Button
+                type="button"
+                data-action={`jabisu-start-${item.way}`}
+                variant={item.variant}
+                size="large"
+                class="w-full justify-center"
+                autofocus={item.way === "account"}
+                onClick={() => props.onChoose(item.way)}
+              >
+                {language.t(item.title)}
+              </Button>
+              <p class="text-center text-12-regular text-text-weak">{language.t(item.note)}</p>
+            </div>
+          )}
+        </For>
+      </DialogBody>
+    </Dialog>
+  )
+}

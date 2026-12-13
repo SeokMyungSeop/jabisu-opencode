@@ -288,15 +288,23 @@ function RootSettings() {
       <DialogServer mode="add" onSave={(server) => surface.openServer(ServerConnection.key(server))} />
     ))
 
+  const extensionTabs = (first: boolean) =>
+    surface.extensions
+      .pages()
+      .filter((item) => (item.value.first === true) === first)
+      .map((item) => ({
+        value: item.value.id,
+        icon: item.value.icon ?? pageIcons.extensions,
+        label: item.value.title,
+      }))
+
   const groups = createMemo<SettingsNavGroup[]>(() => [
     {
+      // A page marked `first` leads the list; the other extension pages follow the host's own.
       items: [
+        ...extensionTabs(true),
         ...rootClientTabs.map((item) => ({ ...item, label: language.t(item.label) })),
-        ...surface.extensions.pages().map((item) => ({
-          value: item.value.id,
-          icon: item.value.icon ?? pageIcons.extensions,
-          label: item.value.title,
-        })),
+        ...extensionTabs(false),
       ],
     },
     ...(multiple()

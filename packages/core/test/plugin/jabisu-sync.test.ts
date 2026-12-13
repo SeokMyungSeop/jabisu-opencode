@@ -10,7 +10,7 @@ const decode = Schema.decodeUnknownSync(SessionMessage.Info)
 const model = { providerID: "jabisu-account", id: "jabisu-free" }
 const DIRECTORY = "C:\\Users\\test\\Documents\\자비수 작업실\\보고서"
 const SERVER = "http://gateway.test"
-const ACCOUNT = { server: SERVER, accountID: "acct_1", access: "jba_1" }
+const ACCOUNT = { server: SERVER, accountID: "acct_1", access: "jba_1", email: "me@example.test" }
 const AGREED = 1_000
 
 let next = 0
@@ -226,11 +226,13 @@ function setup(options: { readonly storage?: Record<string, unknown>; readonly c
   const drop = (sessionID = "ses_one") => byID.delete(sessionID)
   const record = (sessionID = "ses_one") => storage.values.get(JabisuSync.keys.kept("acct_1", sessionID)) as any
   const puts = () => server.state.requests.filter((each) => each.method === "PUT")
-  /** 「설정 › 연동」, as the page calls it. */
+  /** 「설정 › 계정」, as the page calls it. */
   let caught = 0
   const settings = { ...deps, catchUp: Effect.sync(() => void caught++) }
   const page = {
     status: () => Effect.runPromise(JabisuSyncSettings.status(settings)),
+    /** The 작업실 list's account row. */
+    who: () => Effect.runPromise(JabisuSyncSettings.who(settings)),
     /** The 작업실 list's marks. */
     marks: () => Effect.runPromise(JabisuSyncSettings.marks(settings)),
     /** One conversation's 「그래도 올리기」 after the page asked, or 「이 PC에만」. */
@@ -908,6 +910,13 @@ describe("JabisuSyncSettings", () => {
 
     await page.turn(false)
     expect(refusal(await page.choose("ses_one", "here"))).toContain("꺼져 있어요")
+  })
+
+  test("says who is signed in, for the account page and the 작업실 list's account row", async () => {
+    const { page } = setup({ conversations: [] })
+
+    expect(await page.who()).toEqual({ connected: true, email: "me@example.test" })
+    expect((await page.status()).email).toBe("me@example.test")
   })
 
   test("tells the 작업실 list which conversations the account keeps and which wait, only while this PC keeps or receives", async () => {

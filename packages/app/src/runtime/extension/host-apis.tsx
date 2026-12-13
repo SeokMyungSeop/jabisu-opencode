@@ -41,6 +41,7 @@ import { findSessionTab, tabKey, useTabs } from "@/shell/tabs/tabs"
 import { useCurrentRoute, useLayout } from "@/shell/state/layout"
 import { terminalFontFamily, useSettings } from "@/settings/model"
 import { useSettingsSurface } from "@/settings/surface"
+import { openProviderConnect } from "@/providers/connect/open"
 import { formatKeybindParts, useCommand } from "@/shell/commands/command"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useIsRouting, useLocation } from "@solidjs/router"
@@ -58,10 +59,11 @@ type Attached = {
   scope: (server: string) => ServerScope
   /** Records a session-scoped store so layout pruning drops it with the session. */
   scoped: (name: string) => void
-  layout: Omit<Layout, "narrow" | "settings" | "project" | "draft" | "stored"> & {
+  layout: Omit<Layout, "narrow" | "settings" | "connect" | "project" | "draft" | "stored"> & {
     stored(extension: string, session: SessionRef): readonly string[]
   }
   settings: (page?: string) => void
+  connect: (integration?: string) => void
   project: (server: string, title: string, directory?: string) => void
   draft: (server: string, directory: string, prompt?: string) => void
   open: (server: string, session: string) => void
@@ -324,6 +326,7 @@ export function createHostApis() {
         set: (session, key, value) => write((connected) => connected.layout.scroll.set(session, key, value)),
       },
       settings: (page) => write((value) => value.settings(page)),
+      connect: (integration) => write((value) => value.connect(integration)),
       project: (server, title, directory) => write((value) => value.project(server, title, directory)),
       draft: (server, directory, prompt) => write((value) => value.draft(server, directory, prompt)),
     }),
@@ -374,6 +377,7 @@ export function createExtensionAttachment(apis: HostApis) {
   const route = useCurrentRoute()
   const settings = useSettings()
   const surface = useSettingsSurface()
+  const dialog = useDialog()
   const host = useExtensionHost()
   const command = useCommand()
   const location = useLocation()
@@ -827,6 +831,7 @@ export function createExtensionAttachment(apis: HostApis) {
     server,
     // SAFETY: an extension names a page it contributed through `SettingsPage`, which settings lists as an extension tab.
     settings: (page) => surface.open(page as Parameters<typeof surface.open>[0]),
+    connect: (integration) => openProviderConnect(dialog, integration),
     layout: {
       ready: layout.ready,
       open,

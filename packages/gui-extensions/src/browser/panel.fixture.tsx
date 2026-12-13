@@ -745,6 +745,7 @@ export function mountBrowserRegion(input: RegionHost) {
       dock: { opened: () => false, placement: () => "side" },
       scroll: { get: () => undefined, set() {} },
       settings() {},
+      connect() {},
       project() {},
       draft() {},
     })

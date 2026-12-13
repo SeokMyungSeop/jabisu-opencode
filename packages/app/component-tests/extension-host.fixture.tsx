@@ -72,6 +72,7 @@ const layout: Layout = {
   dock: { opened: () => false, placement: () => "bottom" },
   scroll: { get: () => undefined, set() {} },
   settings() {},
+  connect() {},
   project() {},
   draft() {},
 }
@@ -342,6 +343,7 @@ function standIn(overrides: Partial<Interface>): Interface {
       scroll: { get: () => undefined, set() {} },
     },
     settings() {},
+    connect() {},
     project() {},
     draft() {},
     open() {},

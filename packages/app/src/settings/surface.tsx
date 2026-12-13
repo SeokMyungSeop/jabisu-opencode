@@ -138,8 +138,12 @@ export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = cr
           return true
         },
       },
-      open(tab: SettingsRootTab | SettingsExtensionTab = "general") {
-        show({ type: "root", tab })
+      // With no page asked for, Settings opens on the page an extension marked `first`, such as 자비수's 「계정」.
+      open(tab?: SettingsRootTab | SettingsExtensionTab) {
+        // SAFETY: the id of a page listed as an extension tab.
+        const first = extensions.pages().find((item) => item.value.first)?.value.id as SettingsExtensionTab | undefined
+
+        show({ type: "root", tab: tab ?? first ?? "general" })
       },
       openServer(server: string, tab: SettingsServerTab = "general") {
         show({ type: "server", server, tab })

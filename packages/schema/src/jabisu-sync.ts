@@ -4,7 +4,7 @@ import { Schema } from "effect"
 import { Rpc } from "./rpc.js"
 
 // 대화 연동's settings (stage 3, 명상's decisions of 2026-12-08): what the 자비수 account plugin tells the app's
-// 「설정 › 연동」 page, and what the person decides there. The plugin owns every record; the page only shows them and
+// 「설정 › 계정」 page, and what the person decides there. The plugin owns every record; the page only shows them and
 // passes the person's choices back.
 
 /**
@@ -36,6 +36,8 @@ export type Vault = typeof Vault.Type
 export const Status = Schema.Struct({
   /** A 자비수 account is connected. */
   connected: Schema.Boolean,
+  /** The connected account's email, when the server gave one at sign-in. */
+  email: Schema.NullOr(Schema.String),
   /** The answer to 「이 PC는 어떤 PC인가요?」, null before it was asked. */
   kind: Schema.NullOr(Schema.Literals(["home", "office"])),
   /** This PC keeps its new conversations and brings in other PCs' (내 PC after agreeing). */
@@ -76,6 +78,15 @@ export const Marks = Schema.Struct({
 })
 export type Marks = typeof Marks.Type
 
+/** Who is signed in to the 자비수 account on this PC, for the account row of the 작업실 list. */
+export const Who = Schema.Struct({
+  /** A 자비수 account is connected. */
+  connected: Schema.Boolean,
+  /** Its email, when the server gave one at sign-in. */
+  email: Schema.NullOr(Schema.String),
+})
+export type Who = typeof Who.Type
+
 /**
  * The person's answer for some conversations at once: the ones to send and the ones to keep on this PC only.
  * `confirmed` says the page asked first, which a conversation kept here for personal details needs to go up.
@@ -96,6 +107,12 @@ export const Definition = Rpc.define({
   id: "jabisu.sync",
   methods: {
     status: { input: Schema.toStandardSchemaV1(Schema.Struct({})), ...status },
+    /** Read often by the 작업실 list, so it asks the server nothing. */
+    who: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({})),
+      output: Schema.toStandardSchemaV1(Who),
+      errors,
+    },
     /** Read often by the 작업실 list, so it asks the server nothing. */
     marks: {
       input: Schema.toStandardSchemaV1(Schema.Struct({})),

@@ -18,7 +18,7 @@ import { Workroom } from "./workroom.js"
 // go up (the questions, the answer text and the title); what the tools read or ran, the paths they were given, the
 // model's reasoning and the engine's own summaries stay on this PC. The app judges every conversation here before
 // anything leaves: one that clearly holds personal or secret data stays on this PC, and one that might (names with
-// titles, many amounts, a pasted document, an attachment) waits for the person's answer in 「설정 › 연동」; until then it
+// titles, many amounts, a pasted document, an attachment) waits for the person's answer in 「설정 › 계정」; until then it
 // is not uploaded. An office PC uploads nothing.
 
 /** The notice the person agrees to before conversations are kept; the server refuses a consent to any other one. */
@@ -31,8 +31,8 @@ export const NOTICE_TEXT = [
   "· 이 PC에 이미 있던 대화도 같은 기준으로 살펴보고 올려요.",
   "· 자비수가 읽은 파일의 내용, 명령 결과, 파일 경로, AI의 생각 과정은 올리지 않아요.",
   "· 주민등록번호, 전화번호, 주소, 계좌·카드 번호, 비밀 키 같은 것이 보이는 대화는 저절로 올리지 않고 이 PC에 둬요.",
-  "· 그중 전화번호·주소·계좌 번호 같은 것은 「설정 › 연동」의 확인 창에서 직접 고르신 때만 올려요. 비밀 키·주민등록번호·카드 번호는 골라도 올리지 않아요.",
-  "· 올려도 될지 애매한 대화는 「설정 › 연동」에서 고르신 뒤에만 올려요.",
+  "· 그중 전화번호·주소·계좌 번호 같은 것은 「설정 › 계정」의 확인 창에서 직접 고르신 때만 올려요. 비밀 키·주민등록번호·카드 번호는 골라도 올리지 않아요.",
+  "· 올려도 될지 애매한 대화는 「설정 › 계정」에서 고르신 뒤에만 올려요.",
   "· 보관한 대화는 「내 계정」에서 언제든 모두 지울 수 있어요.",
   `(대화 연동 안내 ${NOTICE} 판)`,
 ].join("\n")
@@ -81,14 +81,14 @@ const KeptRecord = Schema.Struct({
   title: Schema.String,
   /** The conversation's last change that was looked at, in epoch milliseconds. */
   updated: Schema.Number,
-  /** Rule names the person let through in 「설정 › 연동」: a conversation showing only these goes up. */
+  /** Rule names the person let through in 「설정 › 계정」: a conversation showing only these goes up. */
   allowed: Schema.optional(Schema.Array(Schema.String)),
   /** The person asked to send a conversation the server no longer keeps: the next upload starts it over. */
   revive: Schema.optional(Schema.Boolean),
 })
 export type KeptRecord = typeof KeptRecord.Type
 
-/** Why a conversation stays on this PC because the person chose 「이 PC에만」 in 「설정 › 연동」. */
+/** Why a conversation stays on this PC because the person chose 「이 PC에만」 in 「설정 › 계정」. */
 export const CHOSEN = "chosen"
 /**
  * What never leaves this PC, whatever the person chooses: a secret key, a resident or card number (명상, 2026-12-08),
@@ -396,7 +396,7 @@ function luhn(digits: string) {
 
 /**
  * Whether a conversation may be kept, judged on its title and the words that would go up. What the person let through
- * in 「설정 › 연동」 (`allowed`) no longer stops it, except what never leaves this PC.
+ * in 「설정 › 계정」 (`allowed`) no longer stops it, except what never leaves this PC.
  */
 export function classify(input: {
   readonly title?: string
@@ -486,7 +486,13 @@ export const consent = Effect.fn("JabisuSync.consent")(function* (storage: Stora
   return Option.getOrUndefined(decodeConsent(yield* storage.get(keys.consent(accountID))))
 })
 
-export type Connected = { readonly server: string; readonly accountID: string; readonly access: string }
+export type Connected = {
+  readonly server: string
+  readonly accountID: string
+  readonly access: string
+  /** The account's email as the server gave it at sign-in, for showing who is signed in. */
+  readonly email?: string
+}
 
 /**
  * Records the answers once the account is connected: the PC kind, and on 내 PC the person's choice. Choosing 켜기 turns

@@ -43,7 +43,13 @@ const isReason = (value: string): value is Reason => REASONS.some((each) => each
 
 type Client = RpcClient<typeof JabisuSyncRpc.Definition>
 
-/** 「설정 › 연동」: whether this PC keeps its conversations, and the ones that wait for the person or stay here. */
+/** The 자비수 account's integration, whose sign-in the app's connect dialog opens on. */
+const ACCOUNT = "jabisu-account"
+
+// How often the page looks again while signed out: the sign-in happens in the app's own dialog, which tells it nothing.
+const LOOK_EVERY = 3_000
+
+/** 「설정 › 계정」: whether this PC keeps its conversations, and the ones that wait for the person or stay here. */
 export default function SyncPage() {
   const ctx = useExtension<typeof definition>()
 
@@ -53,6 +59,13 @@ export default function SyncPage() {
     () => builtin(ctx.servers),
     (server) => client(server).status({}, { location: locationOf(server) }),
   )
+
+  const look = setInterval(() => {
+    if (status.error || status.loading || status.latest?.connected !== false) return
+    void refetch()
+  }, LOOK_EVERY)
+
+  onCleanup(() => clearInterval(look))
 
   // The waiting conversations the person ticked to keep; the rest stay on this PC when they decide.
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set())
@@ -176,7 +189,7 @@ export default function SyncPage() {
   return (
     <div class="settings-section">
       <h3 class="settings-section-title">{ctx.t("title")}</h3>
-      <p class="text-13-regular text-text-weak">{ctx.t("intro")}</p>
+      <p class="text-13-regular text-text-weak">{ctx.t("account.intro")}</p>
 
       <Show when={status.error}>
         <div data-component="settings-list">
@@ -193,11 +206,29 @@ export default function SyncPage() {
           <Show
             when={current().connected}
             fallback={
-              <div data-component="settings-list">
-                <Row title={ctx.t("signed-out")} description="" />
+              <div data-component="settings-list" data-action="settings-account-signin">
+                <Row title={ctx.t("account.signin.title")} description={ctx.t("account.signin.description")}>
+                  <Button type="button" size="normal" variant="contrast" onClick={() => ctx.layout.connect(ACCOUNT)}>
+                    {ctx.t("account.signin.action")}
+                  </Button>
+                </Row>
               </div>
             }
           >
+            <div data-component="settings-list">
+              <Row
+                title={current().email ?? ctx.t("account.signed-in")}
+                description={ctx.t("account.signed-in.description")}
+              >
+                <Button type="button" size="small" variant="ghost" onClick={() => ctx.layout.settings("providers")}>
+                  {ctx.t("account.manage")}
+                </Button>
+              </Row>
+            </div>
+
+            <h3 class="settings-section-title">{ctx.t("sync.title")}</h3>
+            <p class="text-13-regular text-text-weak">{ctx.t("intro")}</p>
+
             <Show when={current().kind === null}>
               <div data-component="settings-list">
                 <Row title={ctx.t("kind.ask")} description={ctx.t("kind.why")}>

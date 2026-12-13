@@ -23,6 +23,14 @@ import { Persistence } from "@/runtime/persistence/schema"
 import type { NewSessionWorkspaceController } from "./workspace/controller"
 import { NewSessionWordmark } from "./wordmark"
 import { NewSessionStarters } from "./starters"
+import { FirstStartDialog, type FirstStart } from "./first-start"
+
+/** Where the connect dialog opens for each way to start; a key of the person's own starts at the list. */
+const FIRST_START_PROVIDER: Record<FirstStart, string | undefined> = {
+  account: "jabisu-account",
+  free: "jabisu-free",
+  key: undefined,
+}
 import type { ComposerStateTarget } from "@/composer/submission-state"
 
 const providerTipDismissalDuration = 30 * 24 * 60 * 60 * 1000
@@ -223,13 +231,12 @@ function NewSessionTips(props: {
     openConnect()
   }
 
-  // 자비수 opens its free console's notice first, so a new user can start with no key; the dialog's back button lists
-  // every provider, OpenRouter among the recommended.
-  const openConnect = () =>
+  // The connect dialog, on one provider's sign-in or, with none named, on the list of every provider.
+  const connect = (provider?: string) =>
     void import("@/providers/connect/dialog").then(({ DialogConnectProvider, useProviderConnectController }) => {
       const controller = useProviderConnectController()
 
-      if (JABISU) controller.select("jabisu-free")
+      controller.select(provider)
       void dialog.show(() => (
         <DialogConnectProvider
           directory={sdk().directory}
@@ -239,6 +246,14 @@ function NewSessionTips(props: {
         />
       ))
     })
+
+  // 자비수 asks how to start first: its account, its free console with no sign-in, or a key of the person's own. The
+  // connect dialog's back button still lists every provider.
+  const openConnect = () => {
+    if (!JABISU) return connect()
+
+    void dialog.show(() => <FirstStartDialog onChoose={(way) => connect(FIRST_START_PROVIDER[way])} />)
+  }
 
   // On 자비수's first start with no provider connected, the connect dialog opens by itself, once.
   const [firstConnect, setFirstConnect, , firstConnectReady] = persisted(

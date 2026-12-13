@@ -385,7 +385,7 @@ export const Plugin = define<
     // so nothing waits for it.
     const catchUp = sync.catchUp().pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
 
-    // 「설정 › 연동」 asks this PC's state and passes the person's choices; the page reaches the default folder's instance.
+    // 「설정 › 계정」 asks this PC's state and passes the person's choices; the page reaches the default folder's instance.
     const settings: JabisuSyncSettings.Dependencies = { ...shared, catchUp }
     const reason = (error: unknown) =>
       error instanceof JabisuSyncSettings.SettingsError ? error.reason : "대화 연동 설정을 바꾸지 못했어요."
@@ -395,6 +395,8 @@ export const Plugin = define<
           JabisuSyncSettings.status(settings).pipe(
             Effect.mapError((error) => call.error("refused", reason(error), {})),
           ),
+        who: (_input, call) =>
+          JabisuSyncSettings.who(settings).pipe(Effect.mapError((error) => call.error("refused", reason(error), {}))),
         marks: (_input, call) =>
           JabisuSyncSettings.marks(settings).pipe(Effect.mapError((error) => call.error("refused", reason(error), {}))),
         choose: (input, call) =>
@@ -410,7 +412,7 @@ export const Plugin = define<
             Effect.mapError((error) => call.error("refused", reason(error), {})),
           ),
       })
-      .pipe(Effect.catchCause((cause) => Effect.logWarning("the 「설정 › 연동」 page cannot reach this PC", { cause })))
+      .pipe(Effect.catchCause((cause) => Effect.logWarning("the 「설정 › 계정」 page cannot reach this PC", { cause })))
 
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),
@@ -494,7 +496,13 @@ function connected(credential: Credential.Value, fallback: string): JabisuSync.C
   if (credential.type !== "oauth") return undefined
   const accountID = credential.metadata?.accountID
   if (typeof accountID !== "string" || !accountID) return undefined
-  return { server: serverOf(credential, fallback), accountID, access: credential.access }
+  const email = credential.metadata?.email
+  return {
+    server: serverOf(credential, fallback),
+    accountID,
+    access: credential.access,
+    ...(typeof email === "string" && email ? { email } : {}),
+  }
 }
 
 /** The server a credential signed in to; one saved before the server moved keeps working with the current one. */

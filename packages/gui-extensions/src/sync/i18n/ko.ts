@@ -1,10 +1,18 @@
 export default {
-  title: "연동",
+  title: "계정",
+  "account.intro":
+    "자비수 계정으로 로그인하면 키를 넣지 않고 AI 모델을 쓰고, 대화를 다른 PC에서 이어 볼 수 있어요. 로그인하지 않아도 자비수는 그대로 쓸 수 있어요.",
+  "account.signin.title": "자비수 계정으로 로그인",
+  "account.signin.description": "구글 계정이나 이메일로 로그인해요. 브라우저가 열리고, 끝나면 이 화면으로 돌아와요.",
+  "account.signin.action": "로그인",
+  "account.signed-in": "로그인했어요",
+  "account.signed-in.description": "이 계정으로 자비수를 쓰고 있어요. 로그아웃하려면 「공급자」에서 연결을 끊어요.",
+  "account.manage": "공급자 열기",
+  "sync.title": "대화 연동",
   intro:
     "내 PC에서 나눈 대화의 글을 자비수 계정에 보관해, 다른 PC에서도 이어 볼 수 있어요. 파일 내용, 명령 결과, 파일 경로, AI의 생각 부분은 이 PC에만 남아요.",
   unavailable: "이 PC에서는 대화 연동을 쓸 수 없어요. 자비수 계정 기능이 켜져 있는지 확인해 주세요.",
   "unavailable.retry": "다시 확인",
-  "signed-out": "먼저 자비수 계정에 연결해 주세요. 대화 연동은 그 계정을 써요.",
   "kind.ask": "이 PC는 어떤 PC인가요?",
   "kind.why":
     "내 PC의 대화만 계정에 보관해요. 사무실 PC는 다른 PC의 대화를 받아 보여 주기만 하고, 그 PC에서 쓴 대화는 그 PC에만 둬요.",

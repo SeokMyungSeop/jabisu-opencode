@@ -6,7 +6,7 @@ import type { Session } from "../../session.js"
 import { JabisuReceive } from "./receive.js"
 import { JabisuSync } from "./sync.js"
 
-// 대화 연동, stage 3 (명상's decisions, 2026-12-08): the 「설정 › 연동」 page shows what this PC keeps to itself and
+// 대화 연동, stage 3 (명상's decisions, 2026-12-08): the 「설정 › 계정」 page shows what this PC keeps to itself and
 // what waits for the person, and passes their choices here. Every record stays JabisuSync's: this module reads them
 // through it and changes them only the way an upload would.
 
@@ -46,6 +46,7 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
     return {
       ...about,
       connected: false,
+      email: null,
       on: false,
       stopped: false,
       scanned: true,
@@ -61,6 +62,7 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
   return {
     ...about,
     connected: true,
+    email: account.email ?? null,
     on: ready !== undefined,
     stopped: home && off,
     scanned: ready ? yield* JabisuSync.scanned(deps.storage, ready) : true,
@@ -68,6 +70,12 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
     web: account.server,
     ...lists,
   } satisfies JabisuSyncRpc.Status
+})
+
+/** Who is signed in on this PC, from the stored credential alone. */
+export const who = Effect.fn("JabisuSyncSettings.who")(function* (deps: Pick<Dependencies, "account">) {
+  const account = yield* deps.account
+  return { connected: account !== undefined, email: account?.email ?? null } satisfies JabisuSyncRpc.Who
 })
 
 /**

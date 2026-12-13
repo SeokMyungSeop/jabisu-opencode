@@ -3,12 +3,14 @@ import { Schema } from "effect"
 import { useQuery } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
 import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { Icon, type IconProps } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
 import { displayName } from "@opencode/ui/project-avatar"
 import { homeSessionQuery, homeSessions } from "@/home/sessions/query"
 import { useNewWorkroom } from "@/new-session/workroom"
+import { openProviderConnect } from "@/providers/connect/open"
 import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
@@ -32,9 +34,12 @@ const SHOWN = 6
 
 const JIPHYEONJEON = "jiphyeonjeon.open"
 
-// SAFETY: the id of the 「설정 › 연동」 page the sync extension adds on the desktop; without that page settings open
+// SAFETY: the id of the 「설정 › 계정」 page the sync extension adds on the desktop; without that page settings open
 // on their first tab.
 const SYNC_PAGE = "sync" as SettingsExtensionTab
+
+/** The 자비수 account's integration, whose sign-in the account row opens. */
+const ACCOUNT = "jabisu-account"
 
 const SHOWINGS = ["all", "kept", "here"] as const satisfies readonly Showing[]
 
@@ -121,6 +126,25 @@ function NavButton(props: { icon: IconProps["name"]; label: string; hint?: strin
   )
 }
 
+/** The person beside the account row. */
+function PersonMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      class="size-4 shrink-0 text-v2-icon-icon-base"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.3"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <circle cx="8" cy="5.6" r="2.6" />
+      <path d="M2.9 13.4a5.1 5.1 0 0 1 10.2 0" />
+    </svg>
+  )
+}
+
 /** Where a conversation is, at the end of its row: a cloud, a question mark, or this PC. */
 function WhereMark(props: { where: Where; label?: string }) {
   return (
@@ -185,6 +209,7 @@ export function WorkroomNav() {
   const tabs = useTabs()
   const openSettings = useSettingsDialog()
   const settings = useSettingsSurface()
+  const dialog = useDialog()
   const openWorkroom = useNewWorkroom()
 
   // The tab on screen: its server lists the rooms, and its folder or conversation is the one marked.
@@ -267,12 +292,43 @@ export function WorkroomNav() {
     },
   }))
 
-  // A choice in 「설정 › 연동」 changes where conversations stand: read again once the person is back from settings.
+  // Who is signed in to the 자비수 account on this PC, for the row above 「설정」. A server without the account plugin
+  // answers nothing, and the row stays away.
+  const who = useQuery(() => ({
+    queryKey: ["jabisu-account-who", server()] as const,
+    enabled: !!ctx() && own(),
+    refetchInterval: MARKS_EVERY,
+    retry: false,
+    queryFn: async () => {
+      const context = ctx()
+
+      if (!context) return null
+
+      return context.sdk.api
+        .rpc(JabisuSyncRpc.Definition)
+        .who({}, { location: { directory: context.data.location.default().directory } })
+    },
+  }))
+
+  const signedIn = () => (who.isPending ? undefined : who.data) ?? undefined
+
+  const openAccount = () => {
+    if (signedIn()?.connected) return settings.open(SYNC_PAGE)
+
+    openProviderConnect(dialog, ACCOUNT, () => {
+      void who.refetch()
+      void marks.refetch()
+    })
+  }
+
+  // A choice in 「설정 › 계정」 changes where conversations stand: read again once the person is back from settings.
   createEffect(
     on(
       () => layout.route().type === "settings",
       (open, was) => {
-        if (was && !open) void marks.refetch()
+        if (!was || open) return
+        void marks.refetch()
+        void who.refetch()
       },
       { defer: true },
     ),
@@ -634,7 +690,27 @@ export function WorkroomNav() {
           </p>
         </Show>
       </div>
-      <div class="mt-2 shrink-0 border-t border-v2-border-border-base pt-2">
+      <div class="mt-2 flex shrink-0 flex-col gap-0.5 border-t border-v2-border-border-base pt-2">
+        {/* The person's account, where other apps show it: 「로그인」 until they sign in, then who they are. */}
+        <Show when={signedIn()}>
+          {(account) => (
+            <button
+              type="button"
+              data-action="jabisu-nav-account"
+              class="flex h-8 w-full shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
+              classList={{ "font-[600]": !account().connected }}
+              title={language.t("jabisu.nav.account.title")}
+              onClick={openAccount}
+            >
+              <PersonMark />
+              <span class="min-w-0 truncate">
+                {account().connected
+                  ? (account().email ?? language.t("jabisu.nav.account.signedIn"))
+                  : language.t("jabisu.nav.account.signIn")}
+              </span>
+            </button>
+          )}
+        </Show>
         <NavButton icon="settings-gear" label={language.t("sidebar.settings")} onClick={() => openSettings()} />
       </div>
     </nav>

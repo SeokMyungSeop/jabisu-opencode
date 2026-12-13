@@ -1,10 +1,19 @@
 export default {
-  title: "Sync",
+  title: "Account",
+  "account.intro":
+    "Sign in with a 자비수 account to use AI models without a key and continue conversations on your other PCs. 자비수 works without signing in too.",
+  "account.signin.title": "Sign in with a 자비수 account",
+  "account.signin.description":
+    "Sign in with Google or your email. Your browser opens, and you come back here when it is done.",
+  "account.signin.action": "Sign in",
+  "account.signed-in": "Signed in",
+  "account.signed-in.description": "자비수 is using this account. To sign out, disconnect it under Providers.",
+  "account.manage": "Open Providers",
+  "sync.title": "Conversation sync",
   intro:
     "Keeps the words of the conversations on your own PC in your 자비수 account, so you can go on with them on another PC. File contents, command results, file paths and the AI's thinking stay on this PC.",
   unavailable: "Conversation sync isn't available on this PC. Check that the 자비수 account is turned on in this app.",
   "unavailable.retry": "Check again",
-  "signed-out": "Connect your 자비수 account first. Sync uses that account.",
   "kind.ask": "What kind of PC is this?",
   "kind.why":
     "Only your own PC keeps its conversations in the account. An office PC shows the conversations from your other PCs and keeps its own here.",

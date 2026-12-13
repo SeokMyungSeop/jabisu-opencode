@@ -784,9 +784,16 @@ export interface Layout {
   /**
    * Opens Settings.
    *
-   * @param page - A `SettingsPage` id you contributed, or a host page tab; defaults to `general`.
+   * @param page - A `SettingsPage` id you contributed, or a host page tab; defaults to the page Settings opens on.
    */
   settings(page?: string): void
+  /**
+   * Opens the app's dialog for connecting a provider, over whatever is on screen. Nothing is returned: read the
+   * connection afterwards from the server's data, or ask your own plugin.
+   *
+   * @param integration - The integration whose sign-in the dialog opens on; omit it for the list of every provider.
+   */
+  connect(integration?: string): void
   /**
    * Opens a project on a server: a directory picker titled `title`, then a new draft. Waits until the server is listed.
    *

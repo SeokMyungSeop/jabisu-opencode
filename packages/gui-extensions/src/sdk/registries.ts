@@ -342,6 +342,12 @@ export interface SettingsPage {
   /** The page's nav icon. */
   readonly icon?: IconName
   /**
+   * Lists the page before the host's own pages, and Settings opens on it when no page was asked for. For the one
+   * page a person should meet first, such as their account. Defaults to false; among several, the first contributed
+   * opens.
+   */
+  readonly first?: boolean
+  /**
    * Where the page is offered. Omit it for everywhere.
    * - `desktop`: the desktop app only.
    * - `mobile`: narrow screens only.
