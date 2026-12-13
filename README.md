@@ -20,7 +20,7 @@
 ## 설치
 
 1. [Releases](https://github.com/SeokMyungSeop/jabisu-opencode/releases/latest)에서 `Jabisu-Setup-<버전>-x64.exe`(예: `Jabisu-Setup-1.6.0-x64.exe`)를 내려받아요.
-2. 내려받은 파일을 실행하면 바로 설치되고, 바탕화면과 시작 메뉴에 **자비수**가 생겨요.
+2. 내려받은 파일을 실행하면 자비수를 소개하는 설치 화면이 나와요. **다음 → 설치 → 마침**을 누르면 바탕화면과 시작 메뉴에 **자비수**가 생겨요(1.5.10까지는 실행하면 바로 깔렸어요).
 
 - Windows 10/11 64비트용이에요. 관리자 권한 없이 내 사용자 폴더에 설치돼요.
 - **맥·리눅스판은 아직 정식판이 아니에요.** [맥·리눅스 베타](https://github.com/SeokMyungSeop/jabisu-opencode/releases/tag/jabisu-v1.5.7-beta.3)(시험판)에서 받을 수 있어요. 만든 사람도 실제 맥·리눅스 컴퓨터에서는 아직 써 보지 못했으니, 문제가 있으면 알려 주세요.
