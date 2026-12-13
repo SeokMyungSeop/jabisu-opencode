@@ -69,6 +69,8 @@ const recommendedNote = (id: string) => {
 
   if (id === "jabisu-free") return "dialog.provider.jabisuFree.note" as const
 
+  if (id === "jabisu-account") return "dialog.provider.jabisuAccount.note" as const
+
   return undefined
 }
 

@@ -29,6 +29,7 @@ type ProviderSource = "env" | "api" | "account" | "config" | "custom"
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
 
 const PROVIDER_NOTES = [
+  { match: (id: string) => id === "jabisu-account", key: "dialog.provider.jabisuAccount.note" },
   { match: (id: string) => id === "opencode", key: "dialog.provider.opencode.note" },
   { match: (id: string) => id === "opencode-go", key: "dialog.provider.opencodeGo.tagline" },
   { match: (id: string) => id === "anthropic", key: "dialog.provider.anthropic.note" },
@@ -98,7 +99,8 @@ export const SettingsProviders: Component<{
           }}
         />
       ),
-      () => void accountActions
+      () =>
+        void accountActions
           .refresh()
           .catch(() => undefined)
           .finally(() => setState("held", undefined)),
@@ -268,7 +270,11 @@ export const SettingsProviders: Component<{
   const activate = async (provider: ProviderItem, providerName: string, account: ProviderAccount) => {
     if (activeProviderAccount(integration(provider))?.id === account.id) return
     setState({ credentialID: account.id, held: available() })
-    await accountActions.activate({ integrationID: provider.integrationID ?? provider.id, provider: providerName, account })
+    await accountActions.activate({
+      integrationID: provider.integrationID ?? provider.id,
+      provider: providerName,
+      account,
+    })
     setState({ credentialID: undefined, held: undefined })
   }
 
@@ -372,9 +378,7 @@ export const SettingsProviders: Component<{
           />
           <Menu.Portal>
             <Menu.Content onCloseAutoFocus={(event) => state.renaming && event.preventDefault()}>
-              <Menu.Item onSelect={() => setState("renaming", active()?.id)}>
-                {language.t("common.rename")}
-              </Menu.Item>
+              <Menu.Item onSelect={() => setState("renaming", active()?.id)}>{language.t("common.rename")}</Menu.Item>
               <Menu.Item
                 onSelect={() => {
                   const account = active()
@@ -423,9 +427,7 @@ export const SettingsProviders: Component<{
                             <ProviderModelIcon provider={item} class="settings-provider-icon shrink-0" />
 
                             <div class="settings-provider-main">
-                              <span class="settings-provider-name truncate">
-                                {item.name}
-                              </span>
+                              <span class="settings-provider-name truncate">{item.name}</span>
                               <Badge>{type(item)}</Badge>
                             </div>
                           </div>
@@ -550,9 +552,7 @@ export const SettingsProviders: Component<{
 
                     <div class="settings-provider-copy">
                       <div class="settings-provider-main">
-                        <span class="settings-provider-name">
-                          {item.name}
-                        </span>
+                        <span class="settings-provider-name">{item.name}</span>
                         <Show when={recommendedProviders.has(item.id)}>
                           <Badge>{language.t("dialog.provider.tag.recommended")}</Badge>
                         </Show>

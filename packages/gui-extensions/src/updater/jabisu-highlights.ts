@@ -10,7 +10,7 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
       {
         title: "자비수 계정으로 로그인",
         description:
-          "「AI 연결」에서 「자비수 계정」을 고르고 로그인하세요. 계정에서 쓸 수 있는 AI 모델을 키를 넣지 않고 바로 써요. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 물어요.",
+          "「설정 › 공급자」에서 「자비수 계정」을 고르고 로그인하세요. 계정에서 쓸 수 있는 AI 모델을 키를 넣지 않고 바로 써요. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 물어요.",
       },
       {
         title: "다른 PC에서 대화를 이어 가요",
@@ -70,7 +70,7 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
       {
         title: "국산 AI, K-EXAONE 2.5 연결",
         description:
-          "LG AI연구원의 K-EXAONE 2.5를 쓸 수 있어요. exaone.ai에서 API 키를 무료로 발급받아 「AI 연결」의 EXAONE에 붙여 넣으세요. 키는 발급일부터 30일 동안 쓸 수 있어요.",
+          "LG AI연구원의 K-EXAONE 2.5를 쓸 수 있어요. exaone.ai에서 API 키를 무료로 발급받아 「설정 › 공급자」의 EXAONE에 붙여 넣으세요. 키는 발급일부터 30일 동안 쓸 수 있어요.",
       },
       {
         title: "그려서 설명하기",

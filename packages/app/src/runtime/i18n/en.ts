@@ -108,6 +108,7 @@ export const dict = {
   "dialog.provider.google.note": "Gemini models for fast, structured responses",
   "dialog.provider.openrouter.note": "Access all supported models from one provider",
   "dialog.provider.jabisuFree.note": "No key needed · free to start",
+  "dialog.provider.jabisuAccount.note": "Sign in, no key needed · continue conversations on your other PCs",
   "dialog.provider.vercel.note": "Unified access to AI models with smart routing",
 
   "dialog.model.select.title": "Select model",

@@ -735,7 +735,7 @@ describe("JabisuPlugin.Plugin", () => {
         yield* hook.callback(event as never)
         expect(event.system).toEqual([{ type: "text", text: FreeConsole.CAUTION }])
       }
-      for (const words of ["녹취", "명단", "열지 않는다", "하위 일꾼(subagent)", "「AI 연결」"])
+      for (const words of ["녹취", "명단", "열지 않는다", "하위 일꾼(subagent)", "「설정 › 공급자」"])
         expect(FreeConsole.CAUTION).toContain(words)
     }),
   )

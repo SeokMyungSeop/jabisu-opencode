@@ -83,9 +83,7 @@ import file75 from "./skills/xlsx/SKILL.md" with { type: "text" }
 import file76 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
 
 /** Each bundled skill file by its path under the skills folder, as text or as the path of an embedded file. */
-export const files: ReadonlyArray<
-  { readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }
-> = [
+export const files: ReadonlyArray<{ readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }> = [
   { path: "admin-docs/SKILL.md", text: String(file0) },
   { path: "admin-docs/forms.md", text: String(file1) },
   { path: "admin-docs/scripts/check_style.py", text: String(file2) },
