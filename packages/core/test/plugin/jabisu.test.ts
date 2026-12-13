@@ -699,7 +699,7 @@ describe("JabisuPlugin.Plugin", () => {
           provider: FreeConsole.ID,
         })
         const model = free.models.get(`${FreeConsole.ID}/${FreeConsole.MODEL}`)
-        expect(model?.name).toBe("자비수 무료")
+        expect(model?.name).toBe("자비수 무료 모델(27년 1월까지 지원)")
         expect(model?.limit).toEqual({ context: 400_000, output: 32_000 })
         // No price, so the app shows no amount for it.
         expect(model?.cost).toEqual([])

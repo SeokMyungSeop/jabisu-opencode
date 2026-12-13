@@ -50,6 +50,9 @@ describe("자비수 Korean", () => {
     expect(shown["settings.tab.about"]).toBe("정보")
     // The ≡ menu's heading names 자비수, not OpenCode.
     expect(shown["desktop.menu.app"]).toBe("자비수")
+    // A tidied conversation reads as the notice that offered it, not 「압축」.
+    expect(shown["command.session.compact"]).toBe("대화 정리")
+    expect(shown["ui.messagePart.compaction.running"]).toBe("정리하는 중")
   })
 
   test("fills in only strings upstream has not translated yet", () => {

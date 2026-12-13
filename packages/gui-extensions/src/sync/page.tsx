@@ -186,244 +186,265 @@ export default function SyncPage() {
     })
   }
 
+  // The page's title and room above it, as the host's own pages have.
   return (
-    <div class="settings-section">
-      <h3 class="settings-section-title">{ctx.t("title")}</h3>
-      <p class="text-13-regular text-text-weak">{ctx.t("account.intro")}</p>
-
-      <Show when={status.error}>
-        <div data-component="settings-list">
-          <Row title={ctx.t("unavailable")} description="">
-            <Button type="button" size="small" variant="neutral" onClick={() => void refetch()}>
-              {ctx.t("unavailable.retry")}
-            </Button>
-          </Row>
+    <>
+      <div class="settings-tab-header">
+        <div class="settings-tab-header-row">
+          <div class="flex flex-col gap-1">
+            <h2 class="settings-tab-title">{ctx.t("title")}</h2>
+            <span class="text-11-regular text-v2-text-text-muted">{ctx.t("account.intro")}</span>
+          </div>
         </div>
-      </Show>
+      </div>
 
-      <Show when={!status.error && status.latest}>
-        {(current) => (
-          <Show
-            when={current().connected}
-            fallback={
-              <div data-component="settings-list" data-action="settings-account-signin">
-                <Row title={ctx.t("account.signin.title")} description={ctx.t("account.signin.description")}>
-                  <Button type="button" size="normal" variant="contrast" onClick={() => ctx.layout.connect(ACCOUNT)}>
-                    {ctx.t("account.signin.action")}
-                  </Button>
-                </Row>
-              </div>
-            }
-          >
+      <div class="settings-tab-body settings-tab-body--sectioned">
+        <div class="settings-section">
+          <Show when={status.error}>
             <div data-component="settings-list">
-              <Row
-                title={current().email ?? ctx.t("account.signed-in")}
-                description={ctx.t("account.signed-in.description")}
-              >
-                <Button type="button" size="small" variant="ghost" onClick={() => ctx.layout.settings("providers")}>
-                  {ctx.t("account.manage")}
+              <Row title={ctx.t("unavailable")} description="">
+                <Button type="button" size="small" variant="neutral" onClick={() => void refetch()}>
+                  {ctx.t("unavailable.retry")}
                 </Button>
               </Row>
             </div>
+          </Show>
 
-            <h3 class="settings-section-title">{ctx.t("sync.title")}</h3>
-            <p class="text-13-regular text-text-weak">{ctx.t("intro")}</p>
-
-            <Show when={current().kind === null}>
-              <div data-component="settings-list">
-                <Row title={ctx.t("kind.ask")} description={ctx.t("kind.why")}>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="neutral"
-                    disabled={act.isPending}
-                    onClick={() => kind("home")}
-                  >
-                    {ctx.t("kind.home")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="ghost"
-                    disabled={act.isPending}
-                    onClick={() => kind("office")}
-                  >
-                    {ctx.t("kind.office")}
-                  </Button>
-                </Row>
-              </div>
-            </Show>
-
-            <Show when={current().kind === "office"}>
-              <div data-component="settings-list">
-                <Row
-                  title={ctx.t("kind.current.office")}
-                  description={ctx.t("kind.office.description", { folder: current().folder })}
-                >
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="neutral"
-                    disabled={act.isPending}
-                    onClick={() => kind("home")}
-                  >
-                    {ctx.t("kind.to-home")}
-                  </Button>
-                </Row>
-              </div>
-            </Show>
-
-            <Show when={current().kind === "home"}>
-              <Show when={current().stopped}>
-                <div data-component="settings-list">
-                  <Row title={ctx.t("stopped.title")} description={ctx.t("stopped.description")}>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="neutral"
-                      disabled={act.isPending}
-                      onClick={() => void turnOn(current().notice)}
-                    >
-                      {ctx.t("stopped.action")}
-                    </Button>
-                  </Row>
-                </div>
-              </Show>
-
-              <div data-component="settings-list">
-                <Show when={!current().stopped}>
-                  <Row title={ctx.t("turn.title")} description={ctx.t("turn.description")}>
-                    <Switch
-                      checked={current().on}
-                      disabled={act.isPending}
-                      onChange={(checked) => (checked ? void turnOn(current().notice) : turnOff())}
-                    />
-                  </Row>
-                </Show>
-                <Row title={ctx.t("kind.current.home")} description={ctx.t("kind.home.description")}>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="ghost"
-                    disabled={act.isPending}
-                    onClick={() => kind("office")}
-                  >
-                    {ctx.t("kind.to-office")}
-                  </Button>
-                </Row>
-                <Row
-                  title={ctx.t("vault.title")}
-                  description={
-                    current().vault
-                      ? ctx.t("vault.description", {
-                          count: current().vault?.conversations ?? 0,
-                          used: bytes(current().vault?.used ?? 0),
-                          limit: bytes(current().vault?.limit ?? 0),
-                        })
-                      : ctx.t("vault.unknown")
-                  }
-                >
-                  <Show when={current().web}>
-                    {(web) => (
-                      <Button type="button" size="small" variant="ghost" onClick={() => ctx.system.openExternal(web())}>
-                        {ctx.t("vault.open")}
-                      </Button>
-                    )}
-                  </Show>
-                </Row>
-              </div>
-
-              <Show when={current().on && !current().scanned}>
-                <div data-component="settings-list" data-action="settings-sync-scan">
-                  <Row title={ctx.t("scan.title")} description={ctx.t("scan.description")}>
-                    <Button type="button" size="small" variant="ghost" onClick={() => void refetch()}>
-                      {ctx.t("scan.refresh")}
-                    </Button>
-                  </Row>
-                </div>
-              </Show>
-
-              <Show when={current().on && current().held.length > 0}>
-                <div data-component="settings-list" data-action="settings-sync-held">
-                  <Row
-                    title={ctx.t("held.title", { count: current().held.length })}
-                    description={ctx.t("held.description")}
-                  >
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={act.isPending}
-                      onClick={() => toggleAll(current().held)}
-                    >
-                      {all(current().held) ? ctx.t("held.none") : ctx.t("held.all")}
-                    </Button>
-                  </Row>
-                  <For each={current().held}>
-                    {(item) => (
-                      <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
-                        <Checkbox
-                          hideLabel
-                          checked={picked().has(item.id)}
-                          disabled={act.isPending}
-                          onChange={(checked) => pick(item.id, checked)}
-                        >
-                          {ctx.t("held.pick", { title: title(item) })}
-                        </Checkbox>
-                      </Row>
-                    )}
-                  </For>
-                  <Row
-                    title={ctx.t("held.decide.title", counts(current().held))}
-                    description={ctx.t("held.decide.description")}
-                  >
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="neutral"
-                      disabled={act.isPending}
-                      onClick={() => void decide(current().held)}
-                    >
-                      {ctx.t("held.decide")}
-                    </Button>
-                  </Row>
-                </div>
-              </Show>
-
-              <Show when={current().on && current().local.length > 0}>
-                <div data-component="settings-list" data-action="settings-sync-local">
-                  <Row
-                    title={ctx.t("local.title", { count: current().local.length })}
-                    description={ctx.t("local.description")}
-                  />
-                  <For each={current().local}>
-                    {(item) => (
-                      <Row
-                        nested
-                        title={title(item)}
-                        description={`${date(item)} · ${reasons(item)}${item.upload === "no" ? ` · ${ctx.t("reason.never")}` : ""}`}
+          <Show when={!status.error && status.latest}>
+            {(current) => (
+              <Show
+                when={current().connected}
+                fallback={
+                  <div data-component="settings-list" data-action="settings-account-signin">
+                    <Row title={ctx.t("account.signin.title")} description={ctx.t("account.signin.description")}>
+                      <Button
+                        type="button"
+                        size="normal"
+                        variant="contrast"
+                        onClick={() => ctx.layout.connect(ACCOUNT)}
                       >
-                        <Show when={item.upload !== "no"}>
+                        {ctx.t("account.signin.action")}
+                      </Button>
+                    </Row>
+                  </div>
+                }
+              >
+                <div data-component="settings-list">
+                  <Row
+                    title={current().email ?? ctx.t("account.signed-in")}
+                    description={ctx.t("account.signed-in.description")}
+                  >
+                    <Button type="button" size="small" variant="ghost" onClick={() => ctx.layout.settings("providers")}>
+                      {ctx.t("account.manage")}
+                    </Button>
+                  </Row>
+                </div>
+
+                <h3 class="settings-section-title">{ctx.t("sync.title")}</h3>
+                <p class="text-13-regular text-text-weak">{ctx.t("intro")}</p>
+
+                <Show when={current().kind === null}>
+                  <div data-component="settings-list">
+                    <Row title={ctx.t("kind.ask")} description={ctx.t("kind.why")}>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="neutral"
+                        disabled={act.isPending}
+                        onClick={() => kind("home")}
+                      >
+                        {ctx.t("kind.home")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        disabled={act.isPending}
+                        onClick={() => kind("office")}
+                      >
+                        {ctx.t("kind.office")}
+                      </Button>
+                    </Row>
+                  </div>
+                </Show>
+
+                <Show when={current().kind === "office"}>
+                  <div data-component="settings-list">
+                    <Row
+                      title={ctx.t("kind.current.office")}
+                      description={ctx.t("kind.office.description", { folder: current().folder })}
+                    >
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="neutral"
+                        disabled={act.isPending}
+                        onClick={() => kind("home")}
+                      >
+                        {ctx.t("kind.to-home")}
+                      </Button>
+                    </Row>
+                  </div>
+                </Show>
+
+                <Show when={current().kind === "home"}>
+                  <Show when={current().stopped}>
+                    <div data-component="settings-list">
+                      <Row title={ctx.t("stopped.title")} description={ctx.t("stopped.description")}>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="neutral"
+                          disabled={act.isPending}
+                          onClick={() => void turnOn(current().notice)}
+                        >
+                          {ctx.t("stopped.action")}
+                        </Button>
+                      </Row>
+                    </div>
+                  </Show>
+
+                  <div data-component="settings-list">
+                    <Show when={!current().stopped}>
+                      <Row title={ctx.t("turn.title")} description={ctx.t("turn.description")}>
+                        <Switch
+                          checked={current().on}
+                          disabled={act.isPending}
+                          onChange={(checked) => (checked ? void turnOn(current().notice) : turnOff())}
+                        />
+                      </Row>
+                    </Show>
+                    <Row title={ctx.t("kind.current.home")} description={ctx.t("kind.home.description")}>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        disabled={act.isPending}
+                        onClick={() => kind("office")}
+                      >
+                        {ctx.t("kind.to-office")}
+                      </Button>
+                    </Row>
+                    <Row
+                      title={ctx.t("vault.title")}
+                      description={
+                        current().vault
+                          ? ctx.t("vault.description", {
+                              count: current().vault?.conversations ?? 0,
+                              used: bytes(current().vault?.used ?? 0),
+                              limit: bytes(current().vault?.limit ?? 0),
+                            })
+                          : ctx.t("vault.unknown")
+                      }
+                    >
+                      <Show when={current().web}>
+                        {(web) => (
                           <Button
                             type="button"
                             size="small"
                             variant="ghost"
-                            disabled={act.isPending}
-                            onClick={() => void upload(item)}
+                            onClick={() => ctx.system.openExternal(web())}
                           >
-                            {ctx.t("local.upload")}
+                            {ctx.t("vault.open")}
                           </Button>
-                        </Show>
+                        )}
+                      </Show>
+                    </Row>
+                  </div>
+
+                  <Show when={current().on && !current().scanned}>
+                    <div data-component="settings-list" data-action="settings-sync-scan">
+                      <Row title={ctx.t("scan.title")} description={ctx.t("scan.description")}>
+                        <Button type="button" size="small" variant="ghost" onClick={() => void refetch()}>
+                          {ctx.t("scan.refresh")}
+                        </Button>
                       </Row>
-                    )}
-                  </For>
-                </div>
+                    </div>
+                  </Show>
+
+                  <Show when={current().on && current().held.length > 0}>
+                    <div data-component="settings-list" data-action="settings-sync-held">
+                      <Row
+                        title={ctx.t("held.title", { count: current().held.length })}
+                        description={ctx.t("held.description")}
+                      >
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={act.isPending}
+                          onClick={() => toggleAll(current().held)}
+                        >
+                          {all(current().held) ? ctx.t("held.none") : ctx.t("held.all")}
+                        </Button>
+                      </Row>
+                      <For each={current().held}>
+                        {(item) => (
+                          <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
+                            <Checkbox
+                              hideLabel
+                              checked={picked().has(item.id)}
+                              disabled={act.isPending}
+                              onChange={(checked) => pick(item.id, checked)}
+                            >
+                              {ctx.t("held.pick", { title: title(item) })}
+                            </Checkbox>
+                          </Row>
+                        )}
+                      </For>
+                      <Row
+                        title={ctx.t("held.decide.title", counts(current().held))}
+                        description={ctx.t("held.decide.description")}
+                      >
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="neutral"
+                          disabled={act.isPending}
+                          onClick={() => void decide(current().held)}
+                        >
+                          {ctx.t("held.decide")}
+                        </Button>
+                      </Row>
+                    </div>
+                  </Show>
+
+                  <Show when={current().on && current().local.length > 0}>
+                    <div data-component="settings-list" data-action="settings-sync-local">
+                      <Row
+                        title={ctx.t("local.title", { count: current().local.length })}
+                        description={ctx.t("local.description")}
+                      />
+                      <For each={current().local}>
+                        {(item) => (
+                          <Row
+                            nested
+                            title={title(item)}
+                            description={`${date(item)} · ${reasons(item)}${item.upload === "no" ? ` · ${ctx.t("reason.never")}` : ""}`}
+                          >
+                            <Show when={item.upload !== "no"}>
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="ghost"
+                                disabled={act.isPending}
+                                onClick={() => void upload(item)}
+                              >
+                                {ctx.t("local.upload")}
+                              </Button>
+                            </Show>
+                          </Row>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </Show>
               </Show>
-            </Show>
+            )}
           </Show>
-        )}
-      </Show>
-    </div>
+        </div>
+      </div>
+    </>
   )
 }
 

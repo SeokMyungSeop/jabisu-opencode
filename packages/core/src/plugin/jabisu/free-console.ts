@@ -11,7 +11,8 @@ import { randomUUID } from "node:crypto"
 export const ID = "jabisu-free"
 export const NAME = "자비수 무료 LLM 콘솔"
 export const MODEL = "jabisu-free"
-export const MODEL_NAME = "자비수 무료"
+// 명상 (2026-12-13): the name says how long the free model is supported, as the account server names its own.
+export const MODEL_NAME = "자비수 무료 모델(27년 1월까지 지원)"
 export const CONTEXT = 400_000
 export const OUTPUT = 32_000
 /** The notice version below; the console asks people to agree again when it needs a newer one. */

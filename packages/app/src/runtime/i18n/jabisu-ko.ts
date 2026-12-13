@@ -249,6 +249,14 @@ const OVERRIDES: Record<string, string> = {
   // The same words as the notice a long conversation shows (「지금 정리」).
   "command.session.compact": "대화 정리",
   "command.session.compact.description": "앞부분을 요약해서 긴 대화를 가볍게 해요",
+  // What the conversation shows while and after it is tidied, in the notice's words too.
+  "ui.messagePart.compaction": "대화 정리됨",
+  "ui.messagePart.compaction.started": "대화 정리 시작됨",
+  "ui.messagePart.compaction.running": "정리하는 중",
+  "ui.messagePart.compaction.failed": "대화 정리 실패",
+  "ui.messagePart.compaction.cancelled": "대화 정리 취소됨",
+  "ui.messagePart.compaction.interrupted": "대화 정리 중단됨",
+  "ui.messagePart.providerCompaction": "공급자가 대화를 정리함",
   "project.settings.extensions.empty.mcps.description": "자비수에서 쓸 수 있는 일손빌림이 여기에 표시됩니다",
   "project.settings.extensions.empty.plugins.description": "자비수에서 쓸 수 있는 일머리묶음이 여기에 표시됩니다",
   "project.settings.extensions.empty.skills.description": "자비수에서 쓸 수 있는 일머리가 여기에 표시됩니다",
