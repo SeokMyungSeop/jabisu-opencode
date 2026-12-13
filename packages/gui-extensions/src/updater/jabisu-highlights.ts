@@ -10,7 +10,7 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
       {
         title: "자비수 계정으로 로그인",
         description:
-          "「설정 › 공급자」에서 「자비수 계정」을 고르고 로그인하세요. 계정에서 쓸 수 있는 AI 모델을 키를 넣지 않고 바로 써요. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 물어요.",
+          "왼쪽 목록 아래의 「로그인」이나 「설정 › 계정」에서 로그인하세요. 계정에서 쓸 수 있는 AI 모델을 키를 넣지 않고 바로 써요. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 물어요. 로그인한 뒤 내 이메일을 누르면 「로그아웃」이 나와요. 로그인하지 않아도 전처럼 쓸 수 있어요.",
       },
       {
         title: "다른 PC에서 대화를 이어 가요",
