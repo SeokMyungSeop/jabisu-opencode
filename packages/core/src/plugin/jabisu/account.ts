@@ -141,12 +141,16 @@ export type Questions = {
   readonly connected: (answer: Form.Answer, account: JabisuSync.Connected) => Effect.Effect<void>
 }
 
+// Each refresh token works once: the server cuts a connection whose used token comes back. Refreshes therefore run
+// one at a time, and a caller still holding the token that was just exchanged gets the result of that exchange. Every
+// 작업실 open in the engine runs its own copy of this plugin over the same saved sign-in, so the lock and the last
+// exchange belong to the engine, not to a copy: on 2026-12-14 two copies waking together sent the same token twice and
+// the server signed the PC out.
+const once = Semaphore.makeUnsafe(1)
+const exchanged = new Map<string, Credential.OAuth>()
+
 /** The connect method: a device sign-in on the server, and the refresh that keeps the connection alive. */
 export function oauth(http: HttpClient.HttpClient, base: string, questions?: Questions) {
-  // Each refresh token works once: the server cuts a connection whose used token comes back. Refreshes therefore run
-  // one at a time, and a caller still holding the token that was just exchanged gets the result of that exchange.
-  const once = Semaphore.makeUnsafe(1)
-  const exchanged = new Map<string, Credential.OAuth>()
   return {
     integrationID: Integration.ID.make(ID),
     method: {

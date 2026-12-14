@@ -170,7 +170,9 @@ const listed = () =>
     return result
   })
 
-const connected = (expires = Number.MAX_SAFE_INTEGER) =>
+// The engine remembers the last token exchange across every copy of the plugin, so a test that refreshes uses a
+// refresh token no other test exchanged.
+const connected = (expires = Number.MAX_SAFE_INTEGER, refresh = "jbr_0") =>
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     return yield* credentials.create({
@@ -179,7 +181,7 @@ const connected = (expires = Number.MAX_SAFE_INTEGER) =>
         type: "oauth",
         methodID,
         access: "jba_0",
-        refresh: "jbr_0",
+        refresh,
         expires,
         metadata: { server: "http://gateway.test", accountID: "acct_1", email: "test@jabisu.kr" },
       }),
@@ -360,11 +362,36 @@ describe("JabisuAccount", () => {
     )
   })
 
+  it.effect("exchanges a token once when several 작업실 refresh the same sign-in together", () => {
+    const server = gateway()
+    server.state.live.add("jbr_together")
+    const credential = Credential.OAuth.make({
+      type: "oauth",
+      methodID,
+      access: "jba_0",
+      refresh: "jbr_together",
+      expires: 0,
+      metadata: { server: "http://gateway.test", accountID: "acct_1", email: "test@jabisu.kr" },
+    })
+    return Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      // One copy of the plugin per open 작업실, each with its own method object.
+      const copies = Array.from({ length: 3 }, () => JabisuAccount.oauth(http, "http://gateway.test"))
+      const refreshed = yield* Effect.all(
+        copies.map((copy) => copy.refresh(credential)),
+        { concurrency: "unbounded" },
+      )
+      expect(server.state.refreshes).toBe(1)
+      expect(server.state.revoked).toBe(false)
+      expect(new Set(refreshed.map((value) => value.refresh))).toEqual(new Set(["jbr_1"]))
+    }).pipe(inProcess(server))
+  })
+
   it.effect("asks to connect again when the refresh token is refused, keeping the credential", () => {
     const server = gateway()
     return withEnv(URL_ENV, () =>
       Effect.gen(function* () {
-        const credential = yield* connected(0)
+        const credential = yield* connected(0, "jbr_refused")
         yield* addPlugin().pipe(inProcess(server))
         yield* drain
         const integrations = yield* Integration.Service
@@ -372,7 +399,7 @@ describe("JabisuAccount", () => {
           status: "needs_auth",
           message: JabisuAccount.SIGNED_OUT,
         })
-        expect((yield* (yield* Credential.Service).get(credential.id))?.value).toMatchObject({ refresh: "jbr_0" })
+        expect((yield* (yield* Credential.Service).get(credential.id))?.value).toMatchObject({ refresh: "jbr_refused" })
         expect(yield* listed()).toEqual([])
       }),
     )
