@@ -309,6 +309,11 @@ export function getConfig() {
             from: path.join(rootDir, "packages/core/src/plugin/jabisu/LICENSE.document-libraries"),
             to: "LICENSE.document-libraries.txt",
           },
+          // resvg, which draws the SVG pictures of 「행정 그림 그리기」 as PNG files in the CLI (MPL-2.0).
+          {
+            from: path.join(rootDir, "packages/core/src/plugin/jabisu/LICENSE.drawing-libraries"),
+            to: "LICENSE.drawing-libraries.txt",
+          },
           // Pretendard, the typeface of 자비수's text (SIL Open Font License).
           {
             from: path.join(rootDir, "packages/app/src/assets/fonts/jabisu/LICENSE.pretendard.txt"),

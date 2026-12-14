@@ -16,7 +16,7 @@ export default {
   "unavailable.retry": "Check again",
   "kind.ask": "What kind of PC is this?",
   "kind.why":
-    "Only your own PC keeps its conversations in the account. An office PC shows the conversations from your other PCs and keeps its own here.",
+    "Only your own PC keeps its conversations in the account. An office PC shows the conversations from your other PCs and sends only the workrooms moved with ⋯ › Move to My cloud.",
   "kind.home": "My PC",
   "kind.office": "Office PC",
   "kind.current.home": "This PC: my PC",
@@ -24,8 +24,8 @@ export default {
   "kind.to-office": "Change to office PC",
   "kind.to-home": "Change to my PC",
   "kind.office.description":
-    "An office PC keeps nothing in the account. It shows other PCs' conversations in 「{{folder}}」.",
-  "kind.home.description": "An office PC only receives and keeps its own conversations here.",
+    "An office PC sends nothing by itself: only a workroom moved with ⋯ › Move to My cloud in the list goes up, after a confirmation. It shows other PCs' conversations in 「{{folder}}」.",
+  "kind.home.description": "An office PC receives, and sends only the workrooms moved to My cloud.",
   "turn.title": "Sync on this PC",
   "turn.description": "Keeps this PC's conversations in the account and shows the ones from your other PCs.",
   "turn.confirm.title": "Turn on conversation sync?",

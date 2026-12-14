@@ -15,7 +15,7 @@ export default {
   "unavailable.retry": "다시 확인",
   "kind.ask": "이 PC는 어떤 PC인가요?",
   "kind.why":
-    "내 PC의 대화만 계정에 보관해요. 사무실 PC는 다른 PC의 대화를 받아 보여 주기만 하고, 그 PC에서 쓴 대화는 그 PC에만 둬요.",
+    "내 PC의 대화만 계정에 보관해요. 사무실 PC는 다른 PC의 대화를 받아 보여 주고, 그 PC의 작업실은 「⋯ › 내 클라우드로 이동」으로 고른 것만 올려요.",
   "kind.home": "내 PC",
   "kind.office": "사무실 PC",
   "kind.current.home": "이 PC 종류: 내 PC",
@@ -23,8 +23,8 @@ export default {
   "kind.to-office": "사무실 PC로 바꾸기",
   "kind.to-home": "내 PC로 바꾸기",
   "kind.office.description":
-    "사무실 PC는 이 PC의 대화를 올리지 않아요. 다른 PC의 대화는 받아서 「{{folder}}」에 보여 줘요.",
-  "kind.home.description": "사무실 PC는 받기만 하고, 그 PC에서 쓴 대화는 그 PC에만 둬요.",
+    "사무실 PC는 이 PC의 대화를 저절로 올리지 않아요. 왼쪽 목록에서 작업실의 「⋯ › 내 클라우드로 이동」을 고른 작업실만 확인을 거쳐 올려요. 다른 PC의 대화는 받아서 「{{folder}}」에 보여 줘요.",
+  "kind.home.description": "사무실 PC는 받아 보여 주고, 「내 클라우드로 이동」으로 고른 작업실만 올려요.",
   "turn.title": "이 PC에서 대화 연동",
   "turn.description": "켜면 이 PC의 대화를 계정에 보관하고, 다른 PC의 대화를 받아 보여 줘요.",
   "turn.confirm.title": "대화 연동을 켤까요?",

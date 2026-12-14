@@ -5,6 +5,31 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    version: "1.6.1",
+    items: [
+      {
+        title: "보고서에 넣을 그림을 정확하게",
+        description:
+          "「민원 처리 절차를 보고서에 넣을 그림으로 만들어 줘」처럼 말하면 절차도·조직도·연표·비교 그림을 그려요. 한글 글자가 쓴 그대로 나오고, 한글·파워포인트에 넣을 PNG가 작업실의 「그림」 폴더에 함께 남아요. 인터넷으로 아무것도 보내지 않아요.",
+      },
+      {
+        title: "「보관됨」은 이제 「내 클라우드」",
+        description:
+          "계정에 올라간 대화를 「내 클라우드」라고 불러요. 왼쪽 목록의 단추도 「전체 · 내 클라우드 · 이 PC만」으로 바뀌었어요.",
+      },
+      {
+        title: "사무실 PC는 고른 작업실만 올려요",
+        description:
+          "사무실 PC의 작업실은 저절로 올라가지 않아요. 올리고 싶은 작업실의 ⋯ 메뉴에서 「내 클라우드로 이동」을 누르면, 대화마다 먼저 살펴본 결과를 보여 주고 확인을 받은 뒤 고른 대화만 올려요. 그 뒤 그 작업실에서 쓰는 대화는 같은 기준으로 살펴보고 따라 올라가요.",
+      },
+      {
+        title: "PC 이름이 보이고, 질문에 맞춰 생각해요",
+        description:
+          "웹 「내 계정」의 연결된 자비수 목록에 「사무실 PC · 컴퓨터 이름」처럼 보여요. 「자비수 로그인 모델(베타)」과 「자비수 기본」은 질문이 쉬운지 어려운지에 맞춰 생각 깊이를 알아서 정해요.",
+      },
+    ],
+  },
+  {
     version: "1.6.0",
     items: [
       {
