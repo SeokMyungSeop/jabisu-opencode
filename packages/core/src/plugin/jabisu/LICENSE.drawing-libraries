@@ -1,0 +1,12 @@
+자비수 draws the SVG pictures of 「행정 그림 그리기」 as PNG files with these libraries, which its command-line program
+bundles unmodified:
+
+- @resvg/resvg-wasm 2.6.2 (resvg-js), Copyright (c) yisibl and the resvg-js contributors, Mozilla Public License 2.0
+  Source: https://github.com/yisibl/resvg-js — package: https://www.npmjs.com/package/@resvg/resvg-wasm
+  This Executable Form is governed by the Mozilla Public License, v. 2.0, whose text is at
+  https://mozilla.org/MPL/2.0/. The Source Code Form of these files is available at the source address above.
+- resvg, usvg and their Rust crates compiled into it, Copyright (c) the resvg Authors (linebender),
+  Apache License 2.0 or MIT License, at your option — https://github.com/linebender/resvg
+
+The drawings use the fonts already installed on the PC (such as 맑은 고딕). 자비수 reads them and does not copy or
+ship them.

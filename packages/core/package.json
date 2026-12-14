@@ -54,6 +54,11 @@
       "node": "./src/filesystem/fff.node.ts",
       "default": "./src/filesystem/fff.bun.ts"
     },
+    "#resvg-wasm": {
+      "bun": "./src/plugin/jabisu/svg/resvg-wasm.bun.ts",
+      "node": "./src/plugin/jabisu/svg/resvg-wasm.node.ts",
+      "default": "./src/plugin/jabisu/svg/resvg-wasm.bun.ts"
+    },
     "#photon-wasm": {
       "workerd": "./src/image/photon-wasm.workerd.ts",
       "bun": "./src/image/photon-wasm.bun.ts",
@@ -122,6 +127,7 @@
     "@opencode/schema": "workspace:*",
     "@opencode/util": "workspace:*",
     "@parcel/watcher": "2.5.1",
+    "@resvg/resvg-wasm": "2.6.2",
     "@silvia-odwyer/photon-node": "0.3.4",
     "@standard-schema/spec": "catalog:",
     "bun-pty": "0.4.11",

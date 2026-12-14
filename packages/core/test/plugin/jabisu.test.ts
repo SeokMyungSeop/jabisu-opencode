@@ -320,6 +320,7 @@ describe("JabisuPlugin.Plugin", () => {
 
         expect([...byId.keys()].toSorted()).toEqual([
           "admin-docs",
+          "admin-graphics",
           "codebase-design",
           "craft-apps",
           "diagnosing-bugs",

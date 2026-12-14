@@ -125,6 +125,13 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     on: true,
     mcp: "myungkyung",
   },
+  // 자비수's own (명상, 2026-12-14): the model writes SVG and the svg_png tool draws it as a PNG with the PC's fonts.
+  "admin-graphics": {
+    title: "행정 그림 그리기",
+    summary: "보고서·발표 자료에 넣을 절차도·조직도·연표·비교 그림을 한글이 정확한 그림(SVG·PNG)으로 그려요",
+    keywords: ["도식", "그림으로 만들어", "조직도", "절차도", "흐름도", "연표", "인포그래픽", "체계도", "보고서 그림"],
+    on: true,
+  },
   // Draws through the Sketchy MCP server, which its own tool downloads once and turns on; so no 「MCP:」 here.
   "sketchy-explain": {
     title: "그려서 설명하기",

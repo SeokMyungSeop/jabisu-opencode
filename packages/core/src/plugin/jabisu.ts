@@ -25,6 +25,7 @@ import { Exaone } from "./jabisu/exaone.js"
 import { FreeConsole } from "./jabisu/free-console.js"
 import { Jiphyeonjeon } from "./jabisu/jiphyeonjeon.js"
 import { LawTools } from "./jabisu/law/tools.js"
+import { SvgTool } from "./jabisu/svg/tool.js"
 import { JabisuMcp } from "./jabisu/mcp-switches.js"
 import { McpTurnOn } from "./jabisu/mcp-turn-on.js"
 import { JabisuSafety } from "./jabisu/safety.js"
@@ -346,6 +347,15 @@ export const Plugin = define({
       editor.add(law.amend)
       editor.add(law.verify)
     })
+
+    // 「행정 그림 그리기」: an SVG the model wrote in the 작업실 is drawn as a PNG for 한글 and slides, read and saved with
+    // the same approvals as the read and edit tools.
+    const read: SvgTool.Dependencies["read"] = (file, context) =>
+      access.authorizeRead(file, context).pipe(
+        Effect.flatMap((target) => fs.readFileString(target.absolute)),
+        Effect.mapError((error) => new ToolFailure({ message: `Unable to read ${file}`, error })),
+      )
+    yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ read, save })))
 
     // The work folder is there from the start, so the user can open it and keep the duty assignment table in it.
     yield* fs
