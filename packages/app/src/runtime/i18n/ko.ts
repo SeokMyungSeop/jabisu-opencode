@@ -1001,6 +1001,8 @@ export const dict = {
   "jabisu.nav.where.kept": "내 클라우드에 있음 (다른 PC에서도 보여요)",
   "jabisu.nav.where.here": "이 PC에만 있음",
   "jabisu.nav.where.held": "올릴지 정하기 전이라 이 PC에만 있음",
+  "jabisu.nav.room.kept": "이 작업실의 대화는 모두 내 클라우드에 있어요",
+  "jabisu.nav.room.some": "내 클라우드에 {{kept}}개, 이 PC에만 {{here}}개",
   "jabisu.nav.where.waiting": "올릴지 물어볼 대화 {{count}}개",
   "jabisu.nav.where.choose": "올릴지 고르기",
   "jabisu.autoAccept.notice": "자동 수락 켜짐",

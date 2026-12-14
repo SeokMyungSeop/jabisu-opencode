@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionInfo } from "@opencode/client/promise"
-import { showWorkrooms, whereBy } from "./workroom-marks"
+import { roomWhere, showWorkrooms, whereBy } from "./workroom-marks"
 import type { Workroom } from "./workrooms"
 
 // SAFETY: the filter reads a conversation's id only.
@@ -59,5 +59,17 @@ describe("the 작업실 list's marks", () => {
       "보도자료",
       ["kept_1", "plain"],
     ])
+  })
+
+  test("marks a room's folder by how many of its conversations 「내 클라우드」 has", () => {
+    const of = (ids: string[], moved?: boolean) => roomWhere(ids.map(session), where, moved)
+
+    expect(of(["kept_1", "kept_2"])).toEqual({ where: "kept", kept: 2, here: 0 })
+    expect(of(["kept_1", "held_1", "plain"])).toEqual({ where: "some", kept: 1, here: 2 })
+    expect(of(["held_1", "plain"])).toEqual({ where: "here", kept: 0, here: 2 })
+    expect(of([])).toBeUndefined()
+    // An office PC's room moved to 「내 클라우드」: kept while empty, partly kept while a conversation stays here.
+    expect(of([], true)).toEqual({ where: "kept", kept: 0, here: 0 })
+    expect(of(["plain"], true)).toEqual({ where: "some", kept: 0, here: 1 })
   })
 })

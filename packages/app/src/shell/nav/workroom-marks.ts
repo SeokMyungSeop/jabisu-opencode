@@ -46,3 +46,29 @@ export function showWorkrooms<P>(
     return sessions.length > 0 || screen.room(room) ? [{ ...room, sessions }] : []
   })
 }
+
+/** Where a 작업실's conversations are, for the mark on its folder: all in 「내 클라우드」, some of them, or none. */
+export type RoomWhere = "kept" | "some" | "here"
+
+/**
+ * The mark on a 작업실's folder under 「전체」 (명상, 2026-12-14): a cloud folder when 「내 클라우드」 has every one of its
+ * conversations, a cloud inside a plain folder when it has some, a plain folder when it has none. An office PC's room
+ * moved to 「내 클라우드」 reads as kept while it is still empty, and as partly kept while a conversation stays here.
+ * A room with no conversation on a PC that moved nothing has no mark.
+ */
+export function roomWhere(
+  sessions: readonly { readonly id: string }[],
+  where: (sessionID: string) => Where,
+  moved = false,
+): { readonly where: RoomWhere; readonly kept: number; readonly here: number } | undefined {
+  const kept = sessions.filter((session) => where(session.id) === "kept").length
+  const here = sessions.length - kept
+
+  if (sessions.length === 0) return moved ? { where: "kept", kept, here } : undefined
+
+  if (here === 0) return { where: "kept", kept, here }
+
+  if (kept > 0 || moved) return { where: "some", kept, here }
+
+  return { where: "here", kept, here }
+}

@@ -30,7 +30,7 @@ import { useLayout } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { pathKey } from "@/workspaces/path-key"
 import { useWorkroomActions } from "./workroom-actions"
-import { showWorkrooms, whereBy, type Showing, type Where } from "./workroom-marks"
+import { roomWhere, showWorkrooms, whereBy, type RoomWhere, type Showing, type Where } from "./workroom-marks"
 import { MoveToCloudDialog, type MoveChoice } from "./workroom-move"
 import { groupWorkrooms, type Workroom } from "./workrooms"
 
@@ -215,6 +215,46 @@ function WhereMark(props: { where: Where; label?: string }) {
         <path d="M6.6 6.4a1.5 1.5 0 1 1 2.2 1.3c-.5.3-.8.6-.8 1.1M8 10.9v.1" />
       </Show>
     </svg>
+  )
+}
+
+/**
+ * A 작업실's folder: the plain folder, or with a cloud inside when 「내 클라우드」 has its conversations, all of them
+ * (the folder in the cloud's color) or some. Drawn on the folder icon's own 20-unit grid so the two line up.
+ */
+function RoomFolder(props: { where?: RoomWhere; label?: string }) {
+  return (
+    <Show
+      when={props.where === "kept" || props.where === "some"}
+      fallback={<Icon name="folder" size="small" class="shrink-0 text-v2-icon-icon-base" />}
+    >
+      <svg
+        role="img"
+        aria-label={props.label}
+        viewBox="0 0 20 20"
+        class="size-3.5 shrink-0"
+        classList={{
+          "text-v2-text-text-accent": props.where === "kept",
+          "text-v2-icon-icon-base": props.where === "some",
+        }}
+        fill="none"
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <title>{props.label}</title>
+        <path d="M2.08301 2.91675V16.2501H17.9163V5.41675H9.99967L8.33301 2.91675H2.08301Z" />
+        <g
+          transform="translate(5.1 6.2) scale(0.62)"
+          stroke-width="1.6"
+          class="text-v2-text-text-accent"
+          fill={props.where === "kept" ? "currentColor" : "none"}
+          fill-opacity="0.3"
+        >
+          <path d="M4.6 12.5h6.9a2.6 2.6 0 0 0 .5-5.15A4 4 0 0 0 4.3 6.6 3 3 0 0 0 4.6 12.5Z" />
+        </g>
+      </svg>
+    </Show>
   )
 }
 
@@ -538,6 +578,19 @@ export function WorkroomNav() {
     const all = () => expanded()[key()] === true
     const shown = () => (all() ? props.room.sessions : props.room.sessions.slice(0, SHOWN))
 
+    // Only where this PC keeps conversations: the folder tells at a glance what 「내 클라우드」 has of the room.
+    const mark = () => (told() ? roomWhere(props.room.sessions, where(), movedRooms().has(key())) : undefined)
+
+    const markLabel = () => {
+      const now = mark()
+
+      if (now?.where === "kept") return language.t("jabisu.nav.room.kept")
+
+      if (now?.where === "some") return language.t("jabisu.nav.room.some", { kept: now.kept, here: now.here })
+
+      return undefined
+    }
+
     return (
       <div class="flex flex-col gap-0.5">
         <div
@@ -556,7 +609,7 @@ export function WorkroomNav() {
             title={props.room.project.worktree}
             onClick={() => toggle(props.room)}
           >
-            <Icon name="folder" size="small" class="shrink-0 text-v2-icon-icon-base" />
+            <RoomFolder where={mark()?.where} label={markLabel()} />
             <span class="min-w-0 truncate">{displayName(props.room.project)}</span>
             <Show when={props.room.pinned}>
               <PinMark label={language.t("jabisu.room.pinned")} />

@@ -1156,6 +1156,8 @@ export const dict = {
   "jabisu.nav.where.kept": "In your cloud; your other PCs show it too",
   "jabisu.nav.where.here": "On this PC only",
   "jabisu.nav.where.held": "On this PC only until you choose whether to keep it",
+  "jabisu.nav.room.kept": "Every conversation of this workroom is in My cloud",
+  "jabisu.nav.room.some": "{{kept}} in My cloud, {{here}} on this PC only",
   "jabisu.nav.where.waiting": "{{count}} to choose whether to keep",
   "jabisu.nav.where.choose": "Choose whether to keep it",
   "jabisu.autoAccept.notice": "Auto-approve on",
