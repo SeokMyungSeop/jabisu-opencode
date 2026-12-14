@@ -1,5 +1,6 @@
 export * as JabisuAccount from "./account.js"
 
+import { createHash } from "node:crypto"
 import { Clock, Duration, Effect, FiberHandle, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { Form } from "@opencode/schema/form"
@@ -36,6 +37,8 @@ export const ENV = "JABISU_ACCOUNT_URL"
 export const SIGNED_OUT = "자비수 계정을 다시 연결해 주세요"
 /** The plan the server reports on every signed-in answer; a change means the model list changed. */
 export const PLAN_HEADER = "x-jabisu-plan"
+/** Which conversation a request belongs to, as {@link conversationTag} gives it. */
+export const SESSION_HEADER = "X-Jabisu-Session"
 const methodID = Integration.MethodID.make("device")
 // A plan changed on the web reaches an idle app within this long.
 const RECHECK = Duration.minutes(3)
@@ -88,6 +91,11 @@ const ENDED: Record<string, string> = {
   access_denied: "브라우저에서 연결을 취소했어요. 다시 연결해 주세요.",
   expired_token: "연결 시간이 지났어요. 다시 연결해 주세요.",
   invalid_grant: "연결 코드가 더는 쓸 수 없어요. 다시 연결해 주세요.",
+}
+
+/** A stand-in for a conversation's id: the same for every request of the conversation, and not the id itself. */
+export function conversationTag(sessionID: string) {
+  return createHash("sha256").update(`jabisu-session:${sessionID}`).digest("hex").slice(0, 16)
 }
 
 /**
@@ -325,12 +333,15 @@ export const Plugin = define<
         })
     })
 
-    // The server counts only the person's own questions, which it tells from the engine's request kind.
+    // The server counts only the person's own questions, which it tells from the engine's request kind. It also chooses
+    // how hard the model thinks once per question and keeps that for the question's tool steps, which it tells apart by
+    // a stand-in for the conversation: a digest, so the server never learns the conversation's own id.
     yield* ctx.session.hook(
       "model.request",
       (event) =>
         Effect.sync(() => {
           event.headers["X-Jabisu-Kind"] = event.kind
+          event.headers[SESSION_HEADER] = conversationTag(event.sessionID)
         }),
       { providerID: ID },
     )

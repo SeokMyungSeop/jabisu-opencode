@@ -515,8 +515,19 @@ describe("JabisuAccount", () => {
             kind,
             headers: {},
           })
-        expect((yield* request(providerID, "title")).headers).toEqual({ "X-Jabisu-Kind": "title" })
-        expect((yield* request(providerID, "primary")).headers).toEqual({ "X-Jabisu-Kind": "primary" })
+        // The conversation is named by a stand-in: the same for its every request, never its own id.
+        const tag = JabisuAccount.conversationTag("ses_account")
+        expect(tag).toMatch(/^[0-9a-f]{16}$/)
+        expect(tag).not.toContain("ses_account")
+        expect(JabisuAccount.conversationTag("ses_other")).not.toBe(tag)
+        expect((yield* request(providerID, "title")).headers).toEqual({
+          "X-Jabisu-Kind": "title",
+          [JabisuAccount.SESSION_HEADER]: tag,
+        })
+        expect((yield* request(providerID, "primary")).headers).toEqual({
+          "X-Jabisu-Kind": "primary",
+          [JabisuAccount.SESSION_HEADER]: tag,
+        })
         expect((yield* request(Provider.ID.openai, "primary")).headers).toEqual({})
       }),
     ),
