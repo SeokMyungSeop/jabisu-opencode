@@ -17,6 +17,7 @@ import { Global } from "@opencode/util/global"
 import { Session } from "../../session.js"
 import { SessionCompaction } from "../../session/compaction.js"
 import { SessionTransfer } from "../../session/transfer.js"
+import { JabisuDeviceName } from "./device-name.js"
 import { JabisuReceive } from "./receive.js"
 import { JabisuSync } from "./sync.js"
 import { JabisuSyncSettings } from "./sync-settings.js"
@@ -90,16 +91,6 @@ const ENDED: Record<string, string> = {
 }
 
 /**
- * What the server shows for this connection on its approval page and in 「내 계정」: only the kind of computer, never
- * the PC's own name, which can carry a person's name (명상's decision, 2026-12-08).
- */
-export function deviceName(platform: NodeJS.Platform = process.platform) {
-  if (platform === "win32") return "Windows PC"
-  if (platform === "darwin") return "Mac"
-  return "Linux PC"
-}
-
-/**
  * The input limit that makes the engine summarize a conversation once it reaches `compactAt` tokens, found with the
  * engine's own rule (so a change to that rule carries over), or undefined when the window alone already summarizes no
  * later than that. The largest such limit is used, so the summary never comes later than the server asked.
@@ -137,6 +128,8 @@ export function server(env: NodeJS.ProcessEnv = process.env) {
 /** What the connect method asks first, and what it does with the answers once the account is connected. */
 export type Questions = {
   readonly form: ReturnType<typeof JabisuSync.form>
+  /** What the server shows for this PC on its approval page and in 「내 계정」, from the answers and what is known. */
+  readonly name: (answer: Form.Answer | undefined) => Effect.Effect<string>
   readonly connected: (answer: Form.Answer, account: JabisuSync.Connected) => Effect.Effect<void>
 }
 
@@ -156,7 +149,10 @@ export function oauth(http: HttpClient.HttpClient, base: string, questions?: Que
     },
     authorize: (answer) =>
       Effect.gen(function* () {
-        const device = yield* post(http, `${base}/auth/device/code`, { device_name: deviceName() }, Device)
+        const name = questions
+          ? yield* questions.name(answer)
+          : JabisuDeviceName.make({ host: JabisuDeviceName.host() })
+        const device = yield* post(http, `${base}/auth/device/code`, { device_name: name }, Device)
         const url = yield* Effect.try({
           try: () => {
             const url = new URL(device.verification_uri_complete, `${base}/`)
@@ -251,9 +247,24 @@ export const Plugin = define<
     const known = yield* JabisuSync.pc(ctx.storage)
     const questions: Questions = {
       form: JabisuSync.form(known?.kind),
+      name: (answer) =>
+        JabisuSync.pc(ctx.storage).pipe(
+          Effect.map((pc) => pc?.kind),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((kind) =>
+            JabisuDeviceName.make({ kind: JabisuDeviceName.chosen(answer) ?? kind, host: JabisuDeviceName.host() }),
+          ),
+        ),
       connected: (answer, account) =>
         JabisuSync.remember({ http, storage: ctx.storage }, answer, account).pipe(
           Effect.catchCause((cause) => Effect.logWarning("failed to record the 자비수 account's answers", { cause })),
+          Effect.andThen(
+            JabisuDeviceName.keep({ http, storage: ctx.storage }, account).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to name this PC on the 자비수 account", { cause }),
+              ),
+            ),
+          ),
         ),
     }
     yield* ctx.integration.transform((editor) => {
@@ -373,6 +384,16 @@ export const Plugin = define<
       Effect.map((credential) => (credential?.type === "oauth" ? connected(credential, base) : undefined)),
       Effect.orElseSucceed(() => undefined),
     )
+    // This PC's name on the account: checked when the app starts (a renamed computer, a connection from before 1.6.1),
+    // when the connection changes, and when the PC kind changes. Nothing waits for it.
+    const rename = account.pipe(
+      Effect.flatMap((connected) =>
+        connected ? JabisuDeviceName.keep({ http, storage: ctx.storage }, connected) : Effect.void,
+      ),
+      Effect.catchCause((cause) => Effect.logWarning("failed to name this PC on the 자비수 account", { cause })),
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
+    )
     const shared = { http, storage: ctx.storage, sessions, account, home }
     const sync = yield* JabisuSync.start({
       ...shared,
@@ -409,6 +430,7 @@ export const Plugin = define<
           ),
         kind: (input, call) =>
           JabisuSyncSettings.kind(settings, input.kind).pipe(
+            Effect.tap(() => rename),
             Effect.mapError((error) => call.error("refused", reason(error), {})),
           ),
       })
@@ -416,11 +438,12 @@ export const Plugin = define<
 
     yield* bus.subscribe(Credential.Event.Switched).pipe(
       Stream.filter((event) => event.data.integrationID === Integration.ID.make(ID)),
-      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()), Effect.andThen(catchUp))),
+      Stream.runForEach(() => refresh().pipe(Effect.andThen(poll()), Effect.andThen(catchUp), Effect.andThen(rename))),
       Effect.forkScoped({ startImmediately: true }),
     )
     yield* poll()
     yield* catchUp
+    yield* rename
   }),
 })
 

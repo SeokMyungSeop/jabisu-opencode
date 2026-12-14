@@ -10,6 +10,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { JabisuAccount } from "@opencode/core/plugin/jabisu/account"
+import { JabisuDeviceName } from "@opencode/core/plugin/jabisu/device-name"
 import { JabisuSync } from "@opencode/core/plugin/jabisu/sync"
 import { Provider } from "@opencode/core/provider"
 import { Session } from "@opencode/core/session"
@@ -71,6 +72,8 @@ function gateway(options: { waits?: string[]; refused?: string; beta?: boolean }
     authorization: [] as (string | null)[],
     // Notices the app agreed to when turning keeping conversations on.
     agreed: [] as unknown[],
+    // The name the connection carries, as the sign-in gave it or the app or the web changed it.
+    device: "",
   }
   const tokens = () => {
     state.issued++
@@ -82,7 +85,9 @@ function gateway(options: { waits?: string[]; refused?: string; beta?: boolean }
     const url = new URL(request.url)
     state.requests.push(`${request.method} ${url.pathname}`)
     if (url.pathname === "/auth/device/code") {
-      state.started.push(await request.json())
+      const body = (await request.json()) as { device_name?: string }
+      state.started.push(body)
+      state.device = body.device_name ?? ""
       return Response.json({
         device_code: "jbd_device",
         user_code: "BCDF-GHJK",
@@ -124,6 +129,10 @@ function gateway(options: { waits?: string[]; refused?: string; beta?: boolean }
           { status: 409 },
         )
       return Response.json({ enabled: true, notice: JabisuSync.NOTICE }, { headers })
+    }
+    if (url.pathname === "/v1/device") {
+      if (request.method === "PUT") state.device = ((await request.json()) as { name: string }).name
+      return Response.json({ id: "grant_1", name: state.device }, { headers })
     }
     if (url.pathname === "/api/user")
       return Response.json({ id: "acct_1", email: "test@jabisu.kr", name: "시험", plan: state.plan }, { headers })
@@ -237,7 +246,12 @@ describe("JabisuAccount", () => {
         })
         const start = times[0] ?? 0
         expect(times.map((time) => time - start)).toEqual([0, 5000, 10000, 20000])
-        expect(server.state.started).toEqual([{ device_name: JabisuAccount.deviceName() }])
+        // The PC kind chosen before the sign-in names the PC, with the computer's own name (명상, 2026-12-14).
+        const name = JabisuDeviceName.make({ kind: "office", host: JabisuDeviceName.host() })
+        expect(server.state.started).toEqual([{ device_name: name }])
+        // The name the sign-in gave is only noted afterwards, not sent again.
+        expect(server.state.requests.filter((item) => item.endsWith("/v1/device"))).toEqual(["GET /v1/device"])
+        expect(server.state.device).toBe(name)
 
         const credentials = yield* Credential.Service
         expect((yield* credentials.list(integrationID))[0]?.value).toMatchObject({
@@ -485,14 +499,6 @@ describe("JabisuAccount", () => {
           )
         }
       }),
-  )
-
-  it.effect("names only the kind of computer, never the PC's own name", () =>
-    Effect.sync(() => {
-      expect(JabisuAccount.deviceName("win32")).toBe("Windows PC")
-      expect(JabisuAccount.deviceName("darwin")).toBe("Mac")
-      expect(JabisuAccount.deviceName("linux")).toBe("Linux PC")
-    }),
   )
 
   it.effect("tells the server which kind of request each one is, only for its own provider", () =>
