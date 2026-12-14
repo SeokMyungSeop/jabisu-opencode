@@ -2,6 +2,7 @@ export * as SvgPng from "./png.js"
 
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { initWasm, Resvg } from "@resvg/resvg-wasm"
 import resvgWasm from "#resvg-wasm"
 
@@ -71,7 +72,9 @@ let fonts: Promise<{ readonly buffers: Uint8Array[]; readonly names: string[] }>
 
 /** Loads the renderer once per process. */
 function start() {
-  ready ??= readFile(resvgWasm).then((bytes) => initWasm(bytes))
+  // The compiled CLI embeds the wasm at an absolute path; a source run gets it relative to this module.
+  const file = path.isAbsolute(resvgWasm) ? resvgWasm : fileURLToPath(new URL(resvgWasm, import.meta.url))
+  ready ??= readFile(file).then((bytes) => initWasm(bytes))
   return ready
 }
 
