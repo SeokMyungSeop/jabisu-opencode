@@ -44,7 +44,7 @@ describe("the 작업실 list's marks", () => {
   test("keeps what is on screen in the list, whatever its kind", () => {
     const rooms = [room("보도자료", ["kept_1", "plain"]), room("새 방", ["fresh"]), room("빈 방", [])]
 
-    // A conversation just started is not kept yet; it and its room stay under 「보관됨」.
+    // A conversation just started is not kept yet; it and its room stay under 「내 클라우드」.
     expect(ids(showWorkrooms(rooms, "kept", where, { session: "fresh", room: (each) => each === rooms[1] }))).toEqual([
       ["보도자료", ["kept_1"]],
       ["새 방", ["fresh"]],

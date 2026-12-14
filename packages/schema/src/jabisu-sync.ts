@@ -65,7 +65,7 @@ export const Status = Schema.Struct({
 export type Status = typeof Status.Type
 
 /**
- * Where this PC's conversations stand, for the marks and the 「전체 · 보관됨 · 이 PC만」 filter of the 작업실 list
+ * Where this PC's conversations stand, for the marks and the 「전체 · 내 클라우드 · 이 PC만」 filter of the 작업실 list
  * (명상's decision, 2026-12-10). A conversation in neither list is on this PC only.
  */
 export const Marks = Schema.Struct({

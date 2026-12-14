@@ -21,7 +21,7 @@ export function whereBy(marks: Pick<JabisuSyncRpc.Marks, "kept" | "held">) {
 
 /**
  * The rooms as one kind of conversation shows them. A conversation waiting for the person's answer is still on this
- * PC only. Under 「보관됨」 or 「이 PC만」 a room with no such conversation is left out, so nothing reads as empty.
+ * PC only. Under 「내 클라우드」 or 「이 PC만」 a room with no such conversation is left out, so nothing reads as empty.
  * What is on screen always shows, whatever its kind: a conversation just started is not kept yet, and it must not
  * drop out of the list the person is looking at.
  */
