@@ -8,7 +8,7 @@ const item = (id: string, verdict: JabisuSyncRpc.Looked["verdict"], upload: Jabi
 const items = [
   item("plain", "ok"),
   item("mail", "ask"),
-  item("phone", "local", "confirm"),
+  { ...item("phone", "local", "confirm"), reasons: ["phone"] },
   item("rrn", "local", "no"),
   item("empty", "empty"),
   item("kept", "kept"),
@@ -25,7 +25,10 @@ describe("the 「내 클라우드로 이동」 dialog's choice", () => {
 
   test("sends the picked ones and keeps the other pickable ones on this PC only", () => {
     expect(choiceOf(items, new Set(["plain", "phone", "rrn", "empty"]))).toEqual({
-      upload: ["plain", "phone"],
+      upload: [
+        { id: "plain", reasons: [] },
+        { id: "phone", reasons: ["phone"] },
+      ],
       here: ["mail"],
     })
   })

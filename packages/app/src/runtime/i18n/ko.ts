@@ -1056,6 +1056,8 @@ export const dict = {
   "jabisu.move.reason.secret": "비밀 키",
   "jabisu.move.reason.documentNumber": "문서 번호",
   "jabisu.move.reason.largeAttachment": "아주 큰 첨부 파일",
+  "jabisu.move.reason.chosen": "이 PC에만 두기로 고른 대화",
+  "jabisu.move.reason.wiped": "웹에서 지운 대화",
   "jabisu.room.pin": "상단 고정",
   "jabisu.room.unpin": "고정 해제",
   "jabisu.room.pinned": "상단에 고정됨",

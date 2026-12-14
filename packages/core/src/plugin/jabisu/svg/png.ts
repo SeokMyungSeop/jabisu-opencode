@@ -17,6 +17,8 @@ export const DPI = 300
 export const WIDTH = 2000
 /** The widest drawing made, which keeps one PNG within what a document needs and memory allows. */
 export const MAX_WIDTH = 6000
+/** The most pixels one drawing may have (6000 × 6000): a very tall viewBox would otherwise take gigabytes. */
+export const MAX_PIXELS = 36_000_000
 
 /** Korean (and fallback) font files looked for on each system, in the order families are preferred. */
 const FONTS: Record<string, readonly string[]> = {
@@ -74,7 +76,13 @@ let fonts: Promise<{ readonly buffers: Uint8Array[]; readonly names: string[] }>
 function start() {
   // The compiled CLI embeds the wasm at an absolute path; a source run gets it relative to this module.
   const file = path.isAbsolute(resvgWasm) ? resvgWasm : fileURLToPath(new URL(resvgWasm, import.meta.url))
-  ready ??= readFile(file).then((bytes) => initWasm(bytes))
+  // A failed start is not kept, so the next drawing tries again.
+  ready ??= readFile(file)
+    .then((bytes) => initWasm(bytes))
+    .catch((error: unknown) => {
+      ready = undefined
+      throw error
+    })
   return ready
 }
 
@@ -141,8 +149,9 @@ export async function draw(svg: string, width: number = WIDTH, platform: string 
   const family = FAMILY[platform] ?? FAMILY.linux ?? { sans: "sans-serif", serif: "serif" }
   const warnings = cautions(svg)
   if (buffers.length === 0) warnings.push("No Korean font was found on this PC, so Hangul may not show.")
+  const wide = Math.max(1, Math.min(Math.round(width), MAX_WIDTH))
   const resvg = new Resvg(svg, {
-    fitTo: { mode: "width", value: Math.max(1, Math.min(Math.round(width), MAX_WIDTH)) },
+    fitTo: { mode: "width", value: wide },
     background: "white",
     font: {
       fontBuffers: buffers,
@@ -152,7 +161,13 @@ export async function draw(svg: string, width: number = WIDTH, platform: string 
     },
   })
   try {
+    // The drawing's own size, in the units its boxes are measured in; the PNG is that scaled to `wide`.
     const canvas = { width: resvg.width, height: resvg.height }
+    const tall = Math.ceil((canvas.height * wide) / Math.max(canvas.width, 1))
+    if (wide * tall > MAX_PIXELS)
+      throw new Error(
+        `The drawing would be ${wide}×${tall} pixels, more than ${MAX_PIXELS} in all: lower the viewBox height or split the drawing.`,
+      )
     // The whole drawing's extent; the inner box stops at the edges and would hide what runs past them.
     const inner = resvg.getBBox()
     if (inner) {

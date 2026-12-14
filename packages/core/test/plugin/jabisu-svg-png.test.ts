@@ -37,6 +37,11 @@ describe("drawing an SVG as a PNG for 한글 documents", () => {
     expect(SvgPng.cautions(BOX("가"))).toEqual([])
   })
 
+  test("refuses a drawing so tall it would take gigabytes", async () => {
+    const tall = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 1000" ${FONT}><rect width="10" height="1000"/></svg>`
+    await expect(SvgPng.draw(tall, 2000)).rejects.toThrow("lower the viewBox height")
+  })
+
   test("leaves bytes that are not a PNG alone", () => {
     const bytes = new Uint8Array([1, 2, 3])
     expect(SvgPng.withDpi(bytes, 300)).toBe(bytes)

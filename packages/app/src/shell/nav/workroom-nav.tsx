@@ -467,8 +467,13 @@ export function WorkroomNav() {
   // follows by itself from then on, so the menu offers the move only for the others.
   const movedRooms = createMemo(() => new Set((known().rooms ?? []).map((room) => pathKey(room))))
 
+  // A moved room is offered again while a conversation of it is still on this PC only (one the person left out, or
+  // one that showed something new since), so the person can still choose for it.
   const movable = (room: Workroom<LocalProject>) =>
-    known().on && known().office === true && !movedRooms().has(pathKey(room.project.worktree))
+    known().on &&
+    known().office === true &&
+    (!movedRooms().has(pathKey(room.project.worktree)) ||
+      room.sessions.some((session) => where()(session.id) !== "kept"))
 
   const askMove = (room: Workroom<LocalProject>) => {
     const context = ctx()

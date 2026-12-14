@@ -585,5 +585,10 @@ function send(http: HttpClient.HttpClient, url: string, body: Record<string, str
     HttpClientRequest.acceptJson,
     HttpClientRequest.schemaBodyJson(Schema.Record(Schema.String, Schema.String))(body),
     Effect.flatMap((request) => http.execute(request)),
+    // A refresh holds the engine-wide lock, so a server that never answers must not hold every 작업실 with it.
+    Effect.timeoutOrElse({
+      duration: FETCH_TIMEOUT,
+      orElse: () => Effect.fail(new Error("자비수 계정 서버가 답하지 않아요")),
+    }),
   )
 }

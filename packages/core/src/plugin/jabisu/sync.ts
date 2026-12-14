@@ -538,10 +538,13 @@ export const answerKind = Effect.fn("JabisuSync.answerKind")(function* (
       origin: previous?.origin ?? crypto.randomUUID(),
       at: yield* Clock.currentTimeMillis,
     })
-  // Turning 내 PC into an office PC stops what it kept on its own; answering 「사무실 PC」 again keeps the 작업실 moved
-  // to 「내 클라우드」 there going.
-  if (kind === "office" && previous?.kind !== "office" && accountID !== undefined)
+  // A change between 내 PC and an office PC asks again: turning 내 PC into an office PC stops what it kept on its own,
+  // and turning an office PC into 내 PC must not start keeping the whole PC on the strength of one 작업실 moved there.
+  // What was moved is forgotten either way. Answering the same kind again keeps everything going.
+  if (accountID !== undefined && kind !== previous?.kind && (kind === "office" || previous?.kind === "office")) {
     yield* storage.remove(keys.consent(accountID))
+    yield* storage.remove(keys.rooms(accountID))
+  }
   return kind
 })
 
@@ -699,12 +702,12 @@ export function roomKey(directory: string) {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved
 }
 
-/** Whether a folder is kept: always on 내 PC; on an office PC when it is a moved 작업실 or inside one. */
+/**
+ * Whether a folder is kept: always on 내 PC; on an office PC only when it is itself a moved 작업실. A folder inside a
+ * moved one is a 작업실 of its own whose conversations the dialog did not show, so it waits for its own move.
+ */
 export function within(ready: Pick<Ready, "rooms">, directory: string) {
-  if (!ready.rooms) return true
-  const key = roomKey(directory)
-  for (const room of ready.rooms) if (key === room || key.startsWith(`${room}${path.sep}`)) return true
-  return false
+  return !ready.rooms || ready.rooms.has(roomKey(directory))
 }
 
 const decodeRooms = Schema.decodeUnknownOption(Schema.Array(Schema.String))

@@ -252,11 +252,17 @@ function setup(options: { readonly storage?: Record<string, unknown>; readonly c
     /** The 「내 클라우드로 이동」 dialog's look at a 작업실's conversations. */
     look: (sessions: string[]) => Effect.runPromise(JabisuSyncSettings.look(settings, sessions)),
     /** 「승인」 in the 「내 클라우드로 이동」 dialog. */
-    move: (input: { upload: string[]; here: string[]; confirmed?: boolean; directory?: string }) =>
+    move: (input: {
+      /** A conversation alone was shown with nothing to check; one with reasons was shown with those. */
+      upload: (string | { id: string; reasons: string[] })[]
+      here: string[]
+      confirmed?: boolean
+      directory?: string
+    }) =>
       Effect.runPromise(
         JabisuSyncSettings.move(settings, {
           directory: input.directory ?? DIRECTORY,
-          upload: input.upload,
+          upload: input.upload.map((each) => (typeof each === "string" ? { id: each, reasons: [] } : each)),
           here: input.here,
           confirmed: input.confirmed ?? true,
         }).pipe(Effect.exit),
@@ -971,7 +977,10 @@ describe("JabisuSyncSettings", () => {
 
     // 「승인」: keeping turns on, the 작업실 is moved, the chosen conversations go up, the left-out one stays here, and a
     // resident number never leaves, chosen or not.
-    const moved = await page.move({ upload: ["ses_plain", "ses_phone", "ses_rrn"], here: ["ses_left"] })
+    const moved = await page.move({
+      upload: ["ses_plain", { id: "ses_phone", reasons: ["phone"] }, "ses_rrn"],
+      here: ["ses_left"],
+    })
     expect(refusal(moved)).toContain("주민등록번호")
     expect(storage.values.get(JabisuSync.keys.consent("acct_1"))).toMatchObject({ notice: JabisuSync.NOTICE })
     expect(puts().map((each) => each.path)).toEqual([
@@ -1007,6 +1016,54 @@ describe("JabisuSyncSettings", () => {
     expect(JabisuSync.within({ rooms: new Set([JabisuSync.roomKey(DIRECTORY)]) }, DIRECTORY.toUpperCase())).toBe(
       process.platform === "win32",
     )
+  })
+
+  test("moves only what the dialog showed, and asks again when the PC kind changes", async () => {
+    const OFFICE = { [JabisuSync.keys.pc]: { kind: "office", origin: "pc_office", at: 0 } }
+    const plain = conversation({ id: "ses_plain", messages: [user("보고서 목차"), answer([said("1. 개요")])] })
+    const grows = conversation({ id: "ses_grows", messages: [user("회의 메모 정리"), answer([said("정리했어요")])] })
+    const left = conversation({ id: "ses_left", messages: [user("일정 정리"), answer([said("정리했어요")])] })
+    // A 작업실 of its own inside the moved one: the dialog never showed its conversations.
+    const nested = conversation({
+      id: "ses_nested",
+      directory: `${DIRECTORY}\\하위 작업실`,
+      messages: [user("하위 작업실의 글"), answer([said("네")])],
+    })
+    const { keep, record, puts, page, storage } = setup({
+      storage: OFFICE,
+      conversations: [plain, grows, left, nested],
+    })
+
+    // The dialog showed 「회의 메모」 with nothing to check; a phone number turns up before 「승인」.
+    expect((await page.look(["ses_grows"])).items[0]).toMatchObject({ verdict: "ok", reasons: [] })
+    grows.add(user("010-1234-5678로 연락"), answer([said("알겠어요")]))
+    const moved = await page.move({ upload: ["ses_plain", "ses_grows"], here: ["ses_left"] })
+    expect(refusal(moved)).toContain("개인정보가 새로 보여서")
+    expect(puts().map((each) => each.path)).toEqual(["/v1/sync/conversations/ses_plain"])
+    expect(record("ses_grows")?.status).toBe("local")
+
+    // The nested 작업실 is not moved with its parent.
+    await keep("ses_nested")
+    expect(puts()).toHaveLength(1)
+    expect(JabisuSync.within({ rooms: new Set([JabisuSync.roomKey(DIRECTORY)]) }, `${DIRECTORY}\\하위 작업실`)).toBe(
+      false,
+    )
+
+    // The dialog shows what the person left out as it stands, never picked at first.
+    expect((await page.look(["ses_left"])).items[0]).toMatchObject({
+      verdict: "local",
+      reasons: [JabisuSync.CHOSEN],
+      upload: "confirm",
+    })
+
+    // Turning the office PC into 내 PC does not keep the whole PC on the strength of the move: it asks again.
+    await page.kind("home")
+    expect(storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(false)
+    expect(storage.values.has(JabisuSync.keys.rooms("acct_1"))).toBe(false)
+    plain.add(user("2장"), answer([said("2. 현황")]))
+    await keep("ses_plain")
+    await keep("ses_nested")
+    expect(puts()).toHaveLength(1)
   })
 
   test("moves 작업실 only on an office PC", async () => {

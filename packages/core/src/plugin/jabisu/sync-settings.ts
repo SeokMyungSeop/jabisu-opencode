@@ -314,6 +314,19 @@ export const look = Effect.fn("JabisuSyncSettings.look")(function* (deps: Depend
       items.push({ id: sessionID, title, verdict: "kept", reasons: [], upload: "yes" })
       continue
     }
+    // Already kept on this PC (the person chose 「이 PC에만」, it was removed on the web or on the server, or it is too
+    // big): shown as it stands and never picked at first, so a move does not quietly send it again.
+    if (stored && (stored.status === "local" || stored.status === "gone" || stored.status === "too_big")) {
+      const never = stored.status === "too_big" || stored.reasons.some((reason) => JabisuSync.NEVER.has(reason))
+      items.push({
+        id: sessionID,
+        title,
+        verdict: "local",
+        reasons: [...stored.reasons],
+        upload: never ? "no" : "confirm",
+      })
+      continue
+    }
     const examined = yield* JabisuSync.examine(deps, info)
     if (!examined) {
       items.push({ id: sessionID, title, verdict: "empty", reasons: [], upload: "yes" })
@@ -352,13 +365,18 @@ export const move = Effect.fn("JabisuSyncSettings.move")(function* (deps: Depend
       reason: "대화 연동 안내가 바뀌었어요. 자비수를 새 버전으로 업데이트한 뒤 다시 해 주세요.",
     })
   if (refused) return yield* new SettingsError({ reason: `서버가 받아 주지 않았어요 (${refused.status}).` })
-  yield* JabisuSync.lock.withPermit(JabisuSync.moveRoom(deps.storage, account.accountID, input.directory))
+  // What the person left out is set aside before the folder counts as moved, under one permit, so a turn that ends
+  // meanwhile cannot send one of them.
+  yield* JabisuSync.lock.withPermit(
+    Effect.gen(function* () {
+      for (const sessionID of input.here) yield* stay(deps, account.accountID, sessionID).pipe(Effect.ignore)
+      yield* JabisuSync.moveRoom(deps.storage, account.accountID, input.directory)
+    }),
+  )
 
   const failed: string[] = []
-  for (const sessionID of input.here)
-    yield* JabisuSync.lock.withPermit(stay(deps, account.accountID, sessionID)).pipe(Effect.ignore)
-  for (const sessionID of input.upload) {
-    const done = yield* send(deps, account.accountID, sessionID).pipe(Effect.flip, Effect.option)
+  for (const chosen of input.upload) {
+    const done = yield* send(deps, account.accountID, chosen).pipe(Effect.flip, Effect.option)
     if (Option.isSome(done))
       failed.push(
         done.value instanceof SettingsError ? done.value.reason : "대화를 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
@@ -390,10 +408,16 @@ const stay = Effect.fn("JabisuSyncSettings.stay")(function* (deps: Dependencies,
 })
 
 /**
- * A conversation the person chose in a move goes up now: what the dialog showed no longer stops it, except what never
- * leaves this PC. One judged differently now (a new question since the dialog) waits, as on 내 PC.
+ * A conversation the person chose in a move goes up now: what the dialog showed for it no longer stops it, except what
+ * never leaves this PC. A reason that appeared since the dialog (the answer went on) waits for the person.
  */
-const send = Effect.fn("JabisuSyncSettings.send")(function* (deps: Dependencies, accountID: string, sessionID: string) {
+const send = Effect.fn("JabisuSyncSettings.send")(function* (
+  deps: Dependencies,
+  accountID: string,
+  chosen: { readonly id: string; readonly reasons: readonly string[] },
+) {
+  const sessionID = chosen.id
+  const shown = new Set(chosen.reasons)
   yield* JabisuSync.lock.withPermit(
     Effect.gen(function* () {
       const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
@@ -413,7 +437,9 @@ const send = Effect.fn("JabisuSyncSettings.send")(function* (deps: Dependencies,
         ...base,
         status: "held",
         reasons: [],
-        allowed: [...new Set([...(base.allowed ?? []), ...examined.judged.reasons])],
+        allowed: [
+          ...new Set([...(base.allowed ?? []), ...examined.judged.reasons.filter((reason) => shown.has(reason))]),
+        ],
         ...(fresh ? { revive: true, rev: 0, seq: 0, ids: [] } : {}),
       } satisfies JabisuSync.KeptRecord)
       yield* JabisuSync.keep(deps, sessionID).pipe(
@@ -422,10 +448,14 @@ const send = Effect.fn("JabisuSyncSettings.send")(function* (deps: Dependencies,
       const after = (yield* JabisuSync.record(deps.storage, accountID, sessionID))?.status
       if (after === "held")
         return yield* new SettingsError({
-          reason: "새로 여쭤볼 내용이 보여서 아직 올리지 않았어요. 「설정 › 계정」에서 골라 주세요.",
+          reason:
+            "새로 여쭤볼 내용이 보여서 아직 올리지 않았어요. 작업실 ⋯ 메뉴의 「내 클라우드로 이동」에서 다시 골라 주세요.",
         })
       if (after === "local")
-        return yield* new SettingsError({ reason: "올릴 수 없는 내용이 새로 보여서 이 PC에 두었어요." })
+        return yield* new SettingsError({
+          reason:
+            "개인정보가 새로 보여서 이 PC에 두었어요. 작업실 ⋯ 메뉴의 「내 클라우드로 이동」에서 확인하고 골라 주세요.",
+        })
       if (after === "too_big") return yield* new SettingsError({ reason: "대화가 너무 커서 올릴 수 없어요." })
     }),
   )

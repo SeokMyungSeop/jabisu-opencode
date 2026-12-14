@@ -1211,6 +1211,8 @@ export const dict = {
   "jabisu.move.reason.secret": "secret key",
   "jabisu.move.reason.documentNumber": "document number",
   "jabisu.move.reason.largeAttachment": "a very large attachment",
+  "jabisu.move.reason.chosen": "you chose to keep it on this PC only",
+  "jabisu.move.reason.wiped": "removed on the web",
   "jabisu.room.pin": "Pin to top",
   "jabisu.room.unpin": "Unpin",
   "jabisu.room.pinned": "Pinned to top",

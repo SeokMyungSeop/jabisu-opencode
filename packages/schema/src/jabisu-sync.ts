@@ -107,7 +107,8 @@ export type Looked = typeof Looked.Type
  */
 export const Move = Schema.Struct({
   directory: Schema.String,
-  upload: Schema.Array(Schema.String),
+  /** The conversations to send now, each with the reasons the dialog showed for it: only those are let through. */
+  upload: Schema.Array(Schema.Struct({ id: Schema.String, reasons: Schema.Array(Schema.String) })),
   here: Schema.Array(Schema.String),
   confirmed: Schema.Boolean,
 })

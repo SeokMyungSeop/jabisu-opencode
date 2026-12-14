@@ -35,6 +35,8 @@ const REASON = {
   marker: "jabisu.move.reason.marker",
   "document-number": "jabisu.move.reason.documentNumber",
   "large-attachment": "jabisu.move.reason.largeAttachment",
+  chosen: "jabisu.move.reason.chosen",
+  wiped: "jabisu.move.reason.wiped",
 } as const satisfies Record<string, string>
 
 /** The words for a rule name, or the name itself for a rule this app does not know yet. */
