@@ -58,13 +58,16 @@ export const status = Effect.fn("JabisuSyncSettings.status")(function* (deps: De
   const home = kind === "home"
   const ready = yield* JabisuSync.readiness(deps)
   const off = (yield* deps.storage.get(JabisuSync.keys.off(account.accountID))) !== undefined
-  const lists = home ? yield* listed(deps, account.accountID) : { held: [], local: [] }
+  // An office PC lists what concerns the 작업실 moved to 「내 클라우드」 there, and nothing while none is.
+  const moved = home ? undefined : yield* JabisuSync.rooms(deps.storage, account.accountID)
+  const keeping = home || (moved?.length ?? 0) > 0
+  const lists = keeping ? yield* listed(deps, account.accountID, moved) : { held: [], local: [] }
   return {
     ...about,
     connected: true,
     email: account.email ?? null,
     on: ready !== undefined,
-    stopped: home && off,
+    stopped: keeping && off,
     scanned: ready ? yield* JabisuSync.scanned(deps.storage, ready) : true,
     vault: yield* vault(deps, account),
     web: account.server,
@@ -85,17 +88,39 @@ export const who = Effect.fn("JabisuSyncSettings.who")(function* (deps: Pick<Dep
 /**
  * Where this PC's conversations stand, for the 작업실 list. The account keeps a conversation whose record says so,
  * one that also changed here included (`conflict`); every other conversation, with a record or without, is on this
- * PC only. A PC that neither keeps nor receives tells nothing apart. Only 내 PC has conversations waiting for an
- * answer, as in {@link status}: an office PC sends nothing, whatever records it holds from when it was 내 PC.
+ * PC only. A PC that neither keeps nor receives tells nothing apart. Conversations wait for an answer on 내 PC, and on
+ * an office PC in the 작업실 moved to 「내 클라우드」 there, as in {@link status}: an office PC sends nothing else,
+ * whatever records it holds from when it was 내 PC.
  */
-export const marks = Effect.fn("JabisuSyncSettings.marks")(function* (deps: Pick<Dependencies, "storage" | "account">) {
+export const marks = Effect.fn("JabisuSyncSettings.marks")(function* (
+  deps: Pick<Dependencies, "storage" | "account" | "sessions">,
+) {
   const listening = yield* JabisuReceive.listening(deps)
   if (!listening) return { on: false, kept: [], held: [] } satisfies JabisuSyncRpc.Marks
-  const home = (yield* JabisuSync.pc(deps.storage))?.kind === "home"
-  const records = yield* JabisuSync.records(deps.storage, listening.account.accountID)
+  const accountID = listening.account.accountID
+  const office = (yield* JabisuSync.pc(deps.storage))?.kind === "office"
+  const moved = office ? yield* JabisuSync.rooms(deps.storage, accountID) : undefined
+  const rooms = moved ? new Set(moved.map(JabisuSync.roomKey)) : undefined
+  const records = yield* JabisuSync.records(deps.storage, accountID)
   const having = (...statuses: JabisuSync.KeptRecord["status"][]) =>
     records.flatMap((each) => (each.record && statuses.includes(each.record.status) ? [each.sessionID] : []))
-  return { on: true, kept: having("kept", "conflict"), held: home ? having("held") : [] } satisfies JabisuSyncRpc.Marks
+  const held: string[] = []
+  for (const sessionID of having("held")) {
+    if (!rooms) {
+      held.push(sessionID)
+      continue
+    }
+    if (rooms.size === 0) break
+    const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
+    if (Option.isSome(session) && JabisuSync.within({ rooms }, session.value.location.directory)) held.push(sessionID)
+  }
+  return {
+    on: true,
+    kept: having("kept", "conflict"),
+    held,
+    office,
+    rooms: moved ?? [],
+  } satisfies JabisuSyncRpc.Marks
 })
 
 /** What the account keeps now; null when the server does not answer, which the page only leaves out. */
@@ -113,11 +138,16 @@ const vault = Effect.fn("JabisuSyncSettings.vault")(function* (
   })
 })
 
-/** The conversations waiting for the person and the ones kept on this PC only, with their titles on this PC. */
+/**
+ * The conversations waiting for the person and the ones kept on this PC only, with their titles on this PC; on an
+ * office PC (`moved` given), only those in the 작업실 moved to 「내 클라우드」 there.
+ */
 const listed = Effect.fn("JabisuSyncSettings.listed")(function* (
   deps: Pick<Dependencies, "storage" | "sessions">,
   accountID: string,
+  moved?: readonly string[],
 ) {
+  const rooms = moved ? new Set(moved.map(JabisuSync.roomKey)) : undefined
   const held: JabisuSyncRpc.Item[] = []
   const local: JabisuSyncRpc.Item[] = []
   for (const { sessionID, record } of yield* JabisuSync.records(deps.storage, accountID)) {
@@ -128,6 +158,7 @@ const listed = Effect.fn("JabisuSyncSettings.listed")(function* (
     // A conversation deleted on this PC has nothing left to choose about.
     const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
     if (Option.isNone(session)) continue
+    if (rooms && !JabisuSync.within({ rooms }, session.value.location.directory)) continue
     into.push({
       id: sessionID,
       title: session.value.title ?? "",
@@ -264,6 +295,140 @@ export const turn = Effect.fn("JabisuSyncSettings.turn")(function* (deps: Depend
   if (refused) return yield* new SettingsError({ reason: `서버가 켜기를 받아 주지 않았어요 (${refused.status}).` })
   yield* deps.catchUp
   return yield* status(deps)
+})
+
+/**
+ * How each given conversation of a 작업실 would go up, judged on this PC only and on exactly what would go up, for the
+ * 「내 클라우드로 이동」 dialog. Nothing leaves this PC.
+ */
+export const look = Effect.fn("JabisuSyncSettings.look")(function* (deps: Dependencies, sessions: readonly string[]) {
+  const account = yield* deps.account
+  const items: JabisuSyncRpc.Looked[] = []
+  for (const sessionID of sessions) {
+    const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
+    if (Option.isNone(session) || session.value.parentID) continue
+    const info = session.value
+    const title = info.title ?? ""
+    const stored = account ? yield* JabisuSync.record(deps.storage, account.accountID, sessionID) : undefined
+    if (stored?.status === "kept" || stored?.status === "conflict") {
+      items.push({ id: sessionID, title, verdict: "kept", reasons: [], upload: "yes" })
+      continue
+    }
+    const examined = yield* JabisuSync.examine(deps, info)
+    if (!examined) {
+      items.push({ id: sessionID, title, verdict: "empty", reasons: [], upload: "yes" })
+      continue
+    }
+    const { verdict, reasons } = examined.judged
+    items.push({ id: sessionID, title, verdict, reasons: [...reasons], upload: uploadOf(examined.judged) })
+  }
+  return { items, notice: JabisuSync.NOTICE_TEXT }
+})
+
+/** Whether a conversation judged so may go up: at once, after the person confirms, or never. */
+export function uploadOf(judged: JabisuSync.Verdict): JabisuSyncRpc.Upload {
+  if (judged.reasons.some((reason) => JabisuSync.NEVER.has(reason))) return "no"
+  return judged.verdict === "local" ? "confirm" : "yes"
+}
+
+const MOVE_OFFICE = "사무실 PC에서만 쓰는 기능이에요. 내 PC는 대화가 저절로 내 클라우드에 올라가요."
+
+/**
+ * 「내 클라우드로 이동」 on an office PC: after the person confirmed the dialog, keeping is turned on for the account
+ * (agreeing to the notice), the 작업실 is recorded as moved, the conversations the person left out stay on this PC
+ * only, and the chosen ones go up now. What is written in the 작업실 afterwards follows by itself (명상, 2026-12-14).
+ * Each conversation is done on its own; what could not be done is told after the rest was.
+ */
+export const move = Effect.fn("JabisuSyncSettings.move")(function* (deps: Dependencies, input: JabisuSyncRpc.Move) {
+  const account = yield* deps.account
+  if (!account) return yield* new SettingsError({ reason: "자비수 계정에 먼저 연결해 주세요." })
+  if ((yield* JabisuSync.pc(deps.storage))?.kind !== "office") return yield* new SettingsError({ reason: MOVE_OFFICE })
+  if (!input.confirmed) return yield* new SettingsError({ reason: "안내를 확인했다고 체크해 주세요." })
+  const refused = yield* JabisuSync.lock
+    .withPermit(JabisuSync.agree(deps, account))
+    .pipe(Effect.mapError(() => new SettingsError({ reason: "서버에 닿지 않아요. 잠시 뒤 다시 해 주세요." })))
+  if (refused?.type === "jabisu_sync_notice")
+    return yield* new SettingsError({
+      reason: "대화 연동 안내가 바뀌었어요. 자비수를 새 버전으로 업데이트한 뒤 다시 해 주세요.",
+    })
+  if (refused) return yield* new SettingsError({ reason: `서버가 받아 주지 않았어요 (${refused.status}).` })
+  yield* JabisuSync.lock.withPermit(JabisuSync.moveRoom(deps.storage, account.accountID, input.directory))
+
+  const failed: string[] = []
+  for (const sessionID of input.here)
+    yield* JabisuSync.lock.withPermit(stay(deps, account.accountID, sessionID)).pipe(Effect.ignore)
+  for (const sessionID of input.upload) {
+    const done = yield* send(deps, account.accountID, sessionID).pipe(Effect.flip, Effect.option)
+    if (Option.isSome(done))
+      failed.push(
+        done.value instanceof SettingsError ? done.value.reason : "대화를 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
+      )
+  }
+  if (failed.length === 1) return yield* new SettingsError({ reason: failed[0] ?? "" })
+  if (failed.length > 1)
+    return yield* new SettingsError({ reason: `대화 ${failed.length}개는 옮기지 못했어요. ${failed[0]}` })
+  return yield* marks(deps)
+})
+
+/** A conversation the person left out of a move stays on this PC only, as if they had chosen 「이 PC에만」. */
+const stay = Effect.fn("JabisuSyncSettings.stay")(function* (deps: Dependencies, accountID: string, sessionID: string) {
+  const record = yield* JabisuSync.record(deps.storage, accountID, sessionID)
+  if (record?.status === "kept" || record?.status === "conflict") return
+  const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
+  if (Option.isNone(session)) return
+  const base = record ?? { ...JabisuSync.EMPTY, title: session.value.title ?? "" }
+  const reasons = base.reasons.filter((reason) => reason !== JabisuSync.CHOSEN)
+  yield* deps.storage.set(JabisuSync.keys.kept(accountID, sessionID), {
+    ...base,
+    updated: DateTime.toEpochMillis(session.value.time.updated),
+    status: "local",
+    reasons: [JabisuSync.CHOSEN, ...reasons],
+    rev: 0,
+    seq: 0,
+    ids: [],
+  } satisfies JabisuSync.KeptRecord)
+})
+
+/**
+ * A conversation the person chose in a move goes up now: what the dialog showed no longer stops it, except what never
+ * leaves this PC. One judged differently now (a new question since the dialog) waits, as on 내 PC.
+ */
+const send = Effect.fn("JabisuSyncSettings.send")(function* (deps: Dependencies, accountID: string, sessionID: string) {
+  yield* JabisuSync.lock.withPermit(
+    Effect.gen(function* () {
+      const session = yield* deps.sessions.get(sessionID as Session.ID).pipe(Effect.option)
+      if (Option.isNone(session)) return
+      const record = yield* JabisuSync.record(deps.storage, accountID, sessionID)
+      if (record?.status === "kept" || record?.status === "conflict") return
+      const examined = yield* JabisuSync.examine(deps, session.value)
+      // Nothing answered yet: it goes by itself once it has.
+      if (!examined) return
+      if (uploadOf(examined.judged) === "no")
+        return yield* new SettingsError({
+          reason: "올릴 수 없는 내용(주민등록번호·카드 번호·비밀 키 등)이 있는 대화는 이 PC에 두었어요.",
+        })
+      const base = record ?? JabisuSync.EMPTY
+      const fresh = record !== undefined && record.status !== "held"
+      yield* deps.storage.set(JabisuSync.keys.kept(accountID, sessionID), {
+        ...base,
+        status: "held",
+        reasons: [],
+        allowed: [...new Set([...(base.allowed ?? []), ...examined.judged.reasons])],
+        ...(fresh ? { revive: true, rev: 0, seq: 0, ids: [] } : {}),
+      } satisfies JabisuSync.KeptRecord)
+      yield* JabisuSync.keep(deps, sessionID).pipe(
+        Effect.mapError(() => new SettingsError({ reason: "서버에 올리지 못했어요. 잠시 뒤 다시 해 주세요." })),
+      )
+      const after = (yield* JabisuSync.record(deps.storage, accountID, sessionID))?.status
+      if (after === "held")
+        return yield* new SettingsError({
+          reason: "새로 여쭤볼 내용이 보여서 아직 올리지 않았어요. 「설정 › 계정」에서 골라 주세요.",
+        })
+      if (after === "local")
+        return yield* new SettingsError({ reason: "올릴 수 없는 내용이 새로 보여서 이 PC에 두었어요." })
+      if (after === "too_big") return yield* new SettingsError({ reason: "대화가 너무 커서 올릴 수 없어요." })
+    }),
+  )
 })
 
 /** Answers 「이 PC는 어떤 PC인가요?」 again; an office PC starts receiving at once and keeps nothing. */

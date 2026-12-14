@@ -75,8 +75,43 @@ export const Marks = Schema.Struct({
   kept: Schema.Array(Schema.String),
   /** Conversations waiting for the person's answer before they go up; on this PC only until then. */
   held: Schema.Array(Schema.String),
+  /**
+   * This is an office PC signed in to the account: its 작업실 stay on this PC until the person moves one to
+   * 「내 클라우드」 (명상, 2026-12-14). Missing from plugins before 1.6.1.
+   */
+  office: Schema.optional(Schema.Boolean),
+  /** The 작업실 folders moved to 「내 클라우드」 on this office PC, kept from then on. */
+  rooms: Schema.optional(Schema.Array(Schema.String)),
 })
 export type Marks = typeof Marks.Type
+
+/**
+ * How one conversation of a 작업실 would go up, judged on this PC only, for the 「내 클라우드로 이동」 dialog:
+ * `ok` may go, `ask` might hold something to check, `local` holds personal details (`upload` says whether it may
+ * still go after the person confirms), `empty` has no answered question yet and goes once it has one, `kept` is in
+ * 「내 클라우드」 already. `reasons` are rule names, never the words that matched.
+ */
+export const Looked = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  verdict: Schema.Literals(["ok", "ask", "local", "empty", "kept"]),
+  reasons: Schema.Array(Schema.String),
+  upload: Upload,
+})
+export type Looked = typeof Looked.Type
+
+/**
+ * Moving a 작업실 to 「내 클라우드」 on an office PC: the folder, the conversations to send now, the ones to keep on
+ * this PC only, and that the person confirmed the dialog. Conversations written in the 작업실 afterwards follow by
+ * themselves, judged as 내 PC judges its own.
+ */
+export const Move = Schema.Struct({
+  directory: Schema.String,
+  upload: Schema.Array(Schema.String),
+  here: Schema.Array(Schema.String),
+  confirmed: Schema.Boolean,
+})
+export type Move = typeof Move.Type
 
 /** Who is signed in to the 자비수 account on this PC, for the account row of the 작업실 list. */
 export const Who = Schema.Struct({
@@ -125,6 +160,15 @@ export const Definition = Rpc.define({
     choose: { input: Schema.toStandardSchemaV1(Choice), ...status },
     /** Turns keeping on (agreeing to `Status.notice`) or off on this PC. */
     turn: { input: Schema.toStandardSchemaV1(Schema.Struct({ on: Schema.Boolean })), ...status },
+    /** How the given conversations of a 작업실 would go up, for the 「내 클라우드로 이동」 dialog; uploads nothing. */
+    look: {
+      input: Schema.toStandardSchemaV1(Schema.Struct({ sessions: Schema.Array(Schema.String) })),
+      // `notice` is what moving agrees to, as 「설정 › 계정」 shows it before keeping is turned on.
+      output: Schema.toStandardSchemaV1(Schema.Struct({ items: Schema.Array(Looked), notice: Schema.String })),
+      errors,
+    },
+    /** Moves a 작업실 to 「내 클라우드」 on an office PC, agreeing to `Status.notice`; answers the new marks. */
+    move: { input: Schema.toStandardSchemaV1(Move), output: Schema.toStandardSchemaV1(Marks), errors },
     /** Answers 「이 PC는 어떤 PC인가요?」 again. */
     kind: { input: Schema.toStandardSchemaV1(Schema.Struct({ kind: Schema.Literals(["home", "office"]) })), ...status },
   },

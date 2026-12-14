@@ -19,7 +19,8 @@ import { Workroom } from "./workroom.js"
 // model's reasoning and the engine's own summaries stay on this PC. The app judges every conversation here before
 // anything leaves: one that clearly holds personal or secret data stays on this PC, and one that might (names with
 // titles, many amounts, a pasted document, an attachment) waits for the person's answer in 「설정 › 계정」; until then it
-// is not uploaded. An office PC uploads nothing.
+// is not uploaded. An office PC uploads nothing of its own accord: only a 작업실 the person moved to 「내 클라우드」 there,
+// after a confirm dialog, is kept from then on, the same way 내 PC keeps its conversations (명상, 2026-12-14).
 
 /** The notice the person agrees to before conversations are kept; the server refuses a consent to any other one. */
 // Version .3 (명상's decision, 2026-12-08): what this PC keeps for personal details may go up when the person picks it
@@ -124,6 +125,8 @@ export const keys = {
   since: (accountID: string) => `since:${accountID}`,
   /** The agreement (its time) for which every conversation already on this PC was looked at. */
   scanned: (accountID: string) => `scanned:${accountID}`,
+  /** 작업실 folders the person moved to 「내 클라우드」 on an office PC, as the 작업실 list named them. */
+  rooms: (accountID: string) => `rooms:${accountID}`,
 }
 
 /**
@@ -507,8 +510,9 @@ export const remember = Effect.fn("JabisuSync.remember")(function* (
   const chosen = answer?.[PC_FIELD] === "home" || answer?.[PC_FIELD] === "office" ? answer[PC_FIELD] : undefined
   const kind = chosen ? yield* answerKind(deps.storage, chosen, account.accountID) : (yield* pc(deps.storage))?.kind
   if (!kind) return
-  if (kind === "office" || answer?.[SYNC_FIELD] === "off")
-    return yield* deps.storage.remove(keys.consent(account.accountID))
+  // An office PC is asked nothing more: what the person moved to 「내 클라우드」 there stays moved.
+  if (kind === "office") return
+  if (answer?.[SYNC_FIELD] === "off") return yield* deps.storage.remove(keys.consent(account.accountID))
   if (answer?.[SYNC_FIELD] !== "on") return
   const refused = yield* agree(deps, account)
   if (refused)
@@ -518,7 +522,7 @@ export const remember = Effect.fn("JabisuSync.remember")(function* (
     })
 })
 
-/** Records the kind of this PC; an office PC keeps nothing, so its agreement goes. */
+/** Records the kind of this PC; a PC that becomes an office PC keeps nothing on its own, so its agreement goes. */
 export const answerKind = Effect.fn("JabisuSync.answerKind")(function* (
   storage: Storage,
   kind: PcKind,
@@ -531,7 +535,10 @@ export const answerKind = Effect.fn("JabisuSync.answerKind")(function* (
       origin: previous?.origin ?? crypto.randomUUID(),
       at: yield* Clock.currentTimeMillis,
     })
-  if (kind === "office" && accountID !== undefined) yield* storage.remove(keys.consent(accountID))
+  // Turning 내 PC into an office PC stops what it kept on its own; answering 「사무실 PC」 again keeps the 작업실 moved
+  // to 「내 클라우드」 there going.
+  if (kind === "office" && previous?.kind !== "office" && accountID !== undefined)
+    yield* storage.remove(keys.consent(accountID))
   return kind
 })
 
@@ -615,9 +622,13 @@ export const start = Effect.fn("JabisuSync.start")(function* (deps: Dependencies
     yield* received
     const ready = yield* readiness(deps)
     if (!ready) return
-    // Once after agreeing, every conversation already on this PC, whichever folder it is in; one look at a time in
+    // An office PC looks only in the 작업실 moved to 「내 클라우드」, whose conversations the move itself sent.
+    if (ready.rooms) {
+      if (!within(ready, deps.location.directory)) return
+    }
+    // Once after agreeing, every conversation already on 내 PC, whichever folder it is in; one look at a time in
     // this process, which the other folders' instances leave to it.
-    if (!(yield* scanned(deps.storage, ready)))
+    else if (!(yield* scanned(deps.storage, ready)))
       return yield* scanning.withPermitsIfAvailable(1)(scan(deps)).pipe(Effect.asVoid)
     const listed = yield* deps.sessions
       .list({ directory: deps.location.directory, parentID: null, order: "desc", limit: CATCH_UP })
@@ -653,19 +664,63 @@ export type Ready = {
   readonly origin: string
   /** See {@link keys.since}; 0 when everything kept was never removed. */
   readonly since: number
+  /**
+   * On an office PC, the 작업실 moved to 「내 클라우드」 there ({@link roomKey}s): only their conversations are kept.
+   * Undefined on 내 PC, which keeps every folder's.
+   */
+  readonly rooms?: ReadonlySet<string>
 }
 
-/** Keeping runs only on 내 PC, for an account this PC agreed for and the server has not turned off since. */
+/**
+ * Keeping runs on 내 PC, and on an office PC for the 작업실 moved to 「내 클라우드」 there, for an account this PC agreed
+ * for and the server has not turned off since.
+ */
 export const readiness = Effect.fn("JabisuSync.readiness")(function* (deps: Pick<Dependencies, "storage" | "account">) {
   const kind = yield* pc(deps.storage)
-  if (kind?.kind !== "home") return undefined
+  if (kind?.kind !== "home" && kind?.kind !== "office") return undefined
   const account = yield* deps.account
   if (!account) return undefined
   const agreed = yield* consent(deps.storage, account.accountID)
   if (!agreed) return undefined
   if ((yield* deps.storage.get(keys.off(account.accountID))) !== undefined) return undefined
+  const moved =
+    kind.kind === "office" ? new Set((yield* rooms(deps.storage, account.accountID)).map(roomKey)) : undefined
+  if (moved && moved.size === 0) return undefined
   const since = Option.getOrUndefined(decodeStamp(yield* deps.storage.get(keys.since(account.accountID))))?.at ?? 0
-  return { account, consent: agreed, origin: kind.origin, since } satisfies Ready
+  return { account, consent: agreed, origin: kind.origin, since, ...(moved ? { rooms: moved } : {}) } satisfies Ready
+})
+
+/** A folder as the moved 작업실 are compared: resolved, and on Windows in any letter case. */
+export function roomKey(directory: string) {
+  const resolved = path.resolve(directory)
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved
+}
+
+/** Whether a folder is kept: always on 내 PC; on an office PC when it is a moved 작업실 or inside one. */
+export function within(ready: Pick<Ready, "rooms">, directory: string) {
+  if (!ready.rooms) return true
+  const key = roomKey(directory)
+  for (const room of ready.rooms) if (key === room || key.startsWith(`${room}${path.sep}`)) return true
+  return false
+}
+
+const decodeRooms = Schema.decodeUnknownOption(Schema.Array(Schema.String))
+
+/** The 작업실 folders moved to 「내 클라우드」 on this PC for the account, as the list named them. */
+export const rooms = Effect.fn("JabisuSync.rooms")(function* (storage: Storage, accountID: string) {
+  return Option.getOrElse(decodeRooms(yield* storage.get(keys.rooms(accountID))), (): readonly string[] => [])
+})
+
+/** Records a 작업실 moved to 「내 클라우드」 on this PC; one already moved stays as it is. */
+export const moveRoom = Effect.fn("JabisuSync.moveRoom")(function* (
+  storage: Storage,
+  accountID: string,
+  directory: string,
+) {
+  const moved = yield* rooms(storage, accountID)
+  const key = roomKey(directory)
+  if (moved.some((each) => roomKey(each) === key)) return
+  yield* storage.set(keys.rooms(accountID), [...moved, directory])
 })
 
 /**
@@ -706,7 +761,8 @@ export const scan = Effect.fn("JabisuSync.scan")(function* (
 ) {
   while (true) {
     const ready = yield* readiness(deps)
-    if (!ready || (yield* scanned(deps.storage, ready))) return
+    // An office PC never looks through all its conversations: the move to 「내 클라우드」 sends a 작업실's own.
+    if (!ready || ready.rooms || (yield* scanned(deps.storage, ready))) return
     let cursor: Session.ListCursor | undefined
     let failed = 0
     let finished = true
@@ -795,7 +851,36 @@ export const records = Effect.fn("JabisuSync.records")(function* (storage: Stora
   return found
 })
 
-const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: [], title: "", updated: 0 }
+export const EMPTY: KeptRecord = { status: "held", reasons: [], rev: 0, seq: 0, ids: [], title: "", updated: 0 }
+
+/**
+ * What would go up of a conversation and how it is judged, on this PC only; undefined until a question has its
+ * answer, when there is nothing to keep yet, not even the title, which a conversation can be given before its first
+ * question. What the person let through (`allowed`) no longer stops it, except what never leaves this PC.
+ */
+export const examine = Effect.fn("JabisuSync.examine")(function* (
+  deps: Pick<Dependencies, "sessions" | "home">,
+  info: Session.Info,
+  allowed: ReadonlySet<string> = new Set(),
+) {
+  const messages = yield* deps.sessions.messages({ sessionID: info.id, order: "asc" })
+  const text = textOnly(messages)
+  if (text.questions.length === 0 || text.answers.length === 0) return undefined
+  const title = withoutPaths(info.title ?? "")
+  // A 작업실's name lets another PC put the conversation in its 작업실 of the same name; it is judged with the title.
+  const room = Workroom.owned({ home: deps.home }, info.location.directory)
+    ? path.basename(info.location.directory)
+    : undefined
+  const judged = classify({
+    title: room
+      ? `${title}
+${room}`
+      : title,
+    text,
+    allowed,
+  })
+  return { text, title, room, judged }
+})
 
 /** Looks at one conversation and brings the server in line with what may be kept of it. */
 export const keep = Effect.fn("JabisuSync.keep")(function* (
@@ -810,6 +895,8 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
   // Sub-agent runs belong to their parent's conversation. Which folder's instance looks is the bus's to decide: it
   // delivers a conversation's events only to the instance of the folder that owns it.
   if (info.parentID) return
+  // An office PC keeps only what is in a 작업실 moved to 「내 클라우드」.
+  if (!within(ready, info.location.directory)) return
   // A conversation looked at before goes on being looked at; another one only when it may be.
   const stored = yield* record(deps.storage, ready.account.accountID, sessionID)
   if (!stored && !open(info, ready)) return
@@ -821,24 +908,9 @@ export const keep = Effect.fn("JabisuSync.keep")(function* (
   // Once something clearly sensitive showed, or the person removed it on the server, it stays here.
   if (previous.status === "local" || previous.status === "gone" || previous.status === "too_big") return yield* save({})
 
-  const messages = yield* deps.sessions.messages({ sessionID: info.id, order: "asc" })
-  const text = textOnly(messages)
-  // A conversation is judged on what was said: until a question has its answer there is nothing to keep, not even
-  // the title, which a conversation can be given before its first question.
-  if (text.questions.length === 0 || text.answers.length === 0) return
-  const title = withoutPaths(info.title ?? "")
-  // A 작업실's name lets another PC put the conversation in its 작업실 of the same name; it is judged with the title.
-  const room = Workroom.owned({ home: deps.home }, info.location.directory)
-    ? path.basename(info.location.directory)
-    : undefined
-  const judged = classify({
-    title: room
-      ? `${title}
-${room}`
-      : title,
-    text,
-    allowed: new Set(previous.allowed ?? []),
-  })
+  const examined = yield* examine(deps, info, new Set(previous.allowed ?? []))
+  if (!examined) return
+  const { text, title, room, judged } = examined
   const url = `${ready.account.server}/v1/sync/conversations/${encodeURIComponent(sessionID)}`
 
   if (judged.verdict === "local") {

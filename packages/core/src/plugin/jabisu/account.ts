@@ -439,6 +439,14 @@ export const Plugin = define<
           JabisuSyncSettings.turn(settings, input.on).pipe(
             Effect.mapError((error) => call.error("refused", reason(error), {})),
           ),
+        look: (input, call) =>
+          JabisuSyncSettings.look(settings, input.sessions).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
+        move: (input, call) =>
+          JabisuSyncSettings.move(settings, input).pipe(
+            Effect.mapError((error) => call.error("refused", reason(error), {})),
+          ),
         kind: (input, call) =>
           JabisuSyncSettings.kind(settings, input.kind).pipe(
             Effect.tap(() => rename),

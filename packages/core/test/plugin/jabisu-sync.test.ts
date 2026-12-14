@@ -249,6 +249,18 @@ function setup(options: { readonly storage?: Record<string, unknown>; readonly c
       Effect.runPromise(JabisuSyncSettings.choose(settings, { upload, here, confirmed: false }).pipe(Effect.exit)),
     turn: (on: boolean) => Effect.runPromise(JabisuSyncSettings.turn(settings, on).pipe(Effect.exit)),
     kind: (kind: "home" | "office") => Effect.runPromise(JabisuSyncSettings.kind(settings, kind)),
+    /** The 「내 클라우드로 이동」 dialog's look at a 작업실's conversations. */
+    look: (sessions: string[]) => Effect.runPromise(JabisuSyncSettings.look(settings, sessions)),
+    /** 「승인」 in the 「내 클라우드로 이동」 dialog. */
+    move: (input: { upload: string[]; here: string[]; confirmed?: boolean; directory?: string }) =>
+      Effect.runPromise(
+        JabisuSyncSettings.move(settings, {
+          directory: input.directory ?? DIRECTORY,
+          upload: input.upload,
+          here: input.here,
+          confirmed: input.confirmed ?? true,
+        }).pipe(Effect.exit),
+      ),
     caught: () => caught,
   }
   return { server, storage, keep, scan, forget, drop, record, puts, page }
@@ -912,6 +924,97 @@ describe("JabisuSyncSettings", () => {
     expect(refusal(await page.choose("ses_one", "here"))).toContain("꺼져 있어요")
   })
 
+  test("moves a 작업실 of an office PC to 「내 클라우드」 only after the dialog, then keeps what is written there", async () => {
+    const OFFICE = { [JabisuSync.keys.pc]: { kind: "office", origin: "pc_office", at: 0 } }
+    const OTHER = "C:\\Users\\test\\Documents\\자비수 작업실\\예산"
+    const plain = conversation({
+      id: "ses_plain",
+      messages: [user("보고서 목차를 짜 줘"), answer([said("네, 1. 개요")])],
+    })
+    const phone = conversation({
+      id: "ses_phone",
+      messages: [user("010-1234-5678로 연락"), answer([said("알겠어요")])],
+    })
+    const rrn = conversation({ id: "ses_rrn", messages: [user("900101-1234567 확인"), answer([said("네")])] })
+    const empty = conversation({ id: "ses_empty", messages: [] })
+    const left = conversation({ id: "ses_left", messages: [user("회의 메모 정리"), answer([said("정리했어요")])] })
+    const elsewhere = conversation({
+      id: "ses_elsewhere",
+      directory: OTHER,
+      messages: [user("예산 표 만들어 줘"), answer([said("만들었어요")])],
+    })
+    const { keep, record, puts, page, storage, server } = setup({
+      storage: OFFICE,
+      conversations: [plain, phone, rrn, empty, left, elsewhere],
+    })
+
+    // Before the move an office PC sends nothing, and the list offers the move.
+    await keep("ses_plain")
+    expect(puts()).toEqual([])
+    expect(await page.marks()).toMatchObject({ on: true, office: true, rooms: [] })
+
+    // The dialog judges on this PC only and asks the server nothing.
+    const before = server.state.requests.length
+    const looked = await page.look(["ses_plain", "ses_phone", "ses_rrn", "ses_empty", "ses_missing"])
+    expect(server.state.requests).toHaveLength(before)
+    expect(looked.items.map((item) => [item.id, item.verdict, item.upload])).toEqual([
+      ["ses_plain", "ok", "yes"],
+      ["ses_phone", "local", "confirm"],
+      ["ses_rrn", "local", "no"],
+      ["ses_empty", "empty", "yes"],
+    ])
+    expect(looked.items[1]?.reasons).toEqual(["phone"])
+
+    // Without the confirmation nothing moves.
+    expect(refusal(await page.move({ upload: ["ses_plain"], here: [], confirmed: false }))).toContain("체크")
+    expect(storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(false)
+
+    // 「승인」: keeping turns on, the 작업실 is moved, the chosen conversations go up, the left-out one stays here, and a
+    // resident number never leaves, chosen or not.
+    const moved = await page.move({ upload: ["ses_plain", "ses_phone", "ses_rrn"], here: ["ses_left"] })
+    expect(refusal(moved)).toContain("주민등록번호")
+    expect(storage.values.get(JabisuSync.keys.consent("acct_1"))).toMatchObject({ notice: JabisuSync.NOTICE })
+    expect(puts().map((each) => each.path)).toEqual([
+      "/v1/sync/conversations/ses_plain",
+      "/v1/sync/conversations/ses_phone",
+    ])
+    expect(record("ses_left")).toMatchObject({ status: "local", reasons: [JabisuSync.CHOSEN] })
+    expect(record("ses_rrn")).toBeUndefined()
+    expect(await page.marks()).toMatchObject({
+      office: true,
+      rooms: [DIRECTORY],
+      kept: ["ses_phone", "ses_plain"],
+    })
+
+    // What is written in the moved 작업실 afterwards follows by itself, judged as 내 PC judges; another folder's does not.
+    plain.add(user("2장도 써 줘"), answer([said("2. 현황")]))
+    await keep("ses_plain")
+    expect(puts()).toHaveLength(3)
+    await keep("ses_elsewhere")
+    expect(puts()).toHaveLength(3)
+    expect(record("ses_elsewhere")).toBeUndefined()
+    // The left-out conversation stays here even as it grows.
+    left.add(user("하나 더"), answer([said("네")]))
+    await keep("ses_left")
+    expect(puts()).toHaveLength(3)
+
+    // Answering 「사무실 PC」 again keeps the move; a folder named in another letter case is the same 작업실.
+    await page.kind("office")
+    expect(storage.values.has(JabisuSync.keys.consent("acct_1"))).toBe(true)
+    plain.add(user("3장"), answer([said("3. 계획")]))
+    await keep("ses_plain")
+    expect(puts()).toHaveLength(4)
+    expect(JabisuSync.within({ rooms: new Set([JabisuSync.roomKey(DIRECTORY)]) }, DIRECTORY.toUpperCase())).toBe(
+      process.platform === "win32",
+    )
+  })
+
+  test("moves 작업실 only on an office PC", async () => {
+    const { page, puts } = setup({ conversations: [conversation({ messages: [user("안녕"), answer([said("네")])] })] })
+    expect(refusal(await page.move({ upload: ["ses_one"], here: [] }))).toContain("사무실 PC에서만")
+    expect(puts()).toEqual([])
+  })
+
   test("says who is signed in, for the account page and the 작업실 list's account row", async () => {
     const { page } = setup({ conversations: [] })
 
@@ -931,11 +1034,18 @@ describe("JabisuSyncSettings", () => {
     set("ses_broken", { status: "nonsense" })
 
     // Everything in neither list is on this PC only, a conversation without a record included.
-    expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: ["ses_mail"] })
+    expect(await page.marks()).toEqual({
+      on: true,
+      kept: ["ses_both", "ses_kept"],
+      held: ["ses_mail"],
+      office: false,
+      rooms: [],
+    })
 
-    // An office PC receives what other PCs kept, so it still tells those apart; it sends nothing, so nothing waits.
+    // An office PC receives what other PCs kept, so it still tells those apart; it sends nothing until a 작업실 is
+    // moved to 「내 클라우드」, so nothing waits.
     await page.kind("office")
-    expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: [] })
+    expect(await page.marks()).toEqual({ on: true, kept: ["ses_both", "ses_kept"], held: [], office: true, rooms: [] })
 
     // 내 PC with keeping off neither keeps nor receives.
     await page.kind("home")

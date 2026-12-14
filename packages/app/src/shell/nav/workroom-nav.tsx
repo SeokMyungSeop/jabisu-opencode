@@ -31,6 +31,7 @@ import { useTabs } from "@/shell/tabs/tabs"
 import { pathKey } from "@/workspaces/path-key"
 import { useWorkroomActions } from "./workroom-actions"
 import { showWorkrooms, whereBy, type Showing, type Where } from "./workroom-marks"
+import { MoveToCloudDialog, type MoveChoice } from "./workroom-move"
 import { groupWorkrooms, type Workroom } from "./workrooms"
 
 // Conversations an open room lists before 「더 보기」.
@@ -421,6 +422,51 @@ export function WorkroomNav() {
 
   // Reading `data` suspends while the first read is on its way.
   const known = () => (marks.isPending ? undefined : marks.data) ?? NO_MARKS
+
+  // An office PC's 작업실 stay on this PC until the person moves one to 「내 클라우드」 (명상, 2026-12-14); one moved
+  // follows by itself from then on, so the menu offers the move only for the others.
+  const movedRooms = createMemo(() => new Set((known().rooms ?? []).map((room) => pathKey(room))))
+
+  const movable = (room: Workroom<LocalProject>) =>
+    known().on && known().office === true && !movedRooms().has(pathKey(room.project.worktree))
+
+  const askMove = (room: Workroom<LocalProject>) => {
+    const context = ctx()
+
+    if (!context) return
+
+    const location = { directory: context.data.location.default().directory }
+    const name = displayName(room.project)
+    const rpc = () => context.sdk.api.rpc(JabisuSyncRpc.Definition)
+
+    const move = async (choice: MoveChoice) => {
+      try {
+        await rpc().move(
+          { directory: room.project.worktree, upload: [...choice.upload], here: [...choice.here], confirmed: true },
+          { location },
+        )
+        showToast({ variant: "success", icon: "circle-check", title: language.t("jabisu.move.done", { room: name }) })
+      } catch (cause) {
+        // A refused conversation leaves the rest moved: the list is read again either way.
+        showToast({
+          variant: "error",
+          title: language.t("jabisu.move.failed"),
+          description: cause instanceof Error ? cause.message : undefined,
+        })
+      } finally {
+        void marks.refetch()
+      }
+    }
+
+    void dialog.show(() => (
+      <MoveToCloudDialog
+        room={name}
+        look={() => rpc().look({ sessions: room.sessions.map((session) => session.id) }, { location })}
+        move={move}
+      />
+    ))
+  }
+
   const told = () => known().on
   const where = createMemo(() => whereBy(known()))
   // 「전체」 on every start, so no conversation is out of sight unless the person just chose so.
@@ -542,6 +588,10 @@ export function WorkroomNav() {
               />
               <Menu.Portal>
                 <Menu.Content>
+                  <Show when={movable(props.room)}>
+                    <Menu.Item onSelect={() => askMove(props.room)}>{language.t("jabisu.room.move")}</Menu.Item>
+                    <Menu.Separator />
+                  </Show>
                   <Menu.Item onSelect={() => setPins("rooms", key(), !props.room.pinned)}>
                     {language.t(props.room.pinned ? "jabisu.room.unpin" : "jabisu.room.pin")}
                   </Menu.Item>
