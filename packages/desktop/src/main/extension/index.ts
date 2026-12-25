@@ -10,7 +10,7 @@ const LEVELS = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" } as
 
 import { DesktopCli } from "../service/desktop-cli"
 import { DesktopStorage } from "../storage"
-import { setAppQuitting } from "../windows"
+import { relaunchArguments, setAppQuitting } from "../windows"
 import { setExtensionAssets } from "../windows/protocol"
 import { extensionAsset } from "./assets"
 import type { ExtensionHost } from "./host"
@@ -55,7 +55,7 @@ export const layer = Layer.effect(
       await runPromise(lifecycle.prepareToRestart)
 
       if (!handoff) {
-        app.relaunch()
+        app.relaunch({ args: relaunchArguments() })
         app.quit()
 
         return

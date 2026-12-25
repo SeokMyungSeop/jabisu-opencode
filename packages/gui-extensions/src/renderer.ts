@@ -43,6 +43,8 @@ import law from "./law"
 import lawRenderer from "./law/renderer"
 import sync from "./sync"
 import syncRenderer from "./sync/renderer"
+import quickCall from "./quick-call"
+import quickCallRenderer from "./quick-call/renderer"
 
 // The window renders once every built-in is active, so the small renderer entries load with the app, like the
 // features they replaced. Heavy UI stays behind `lazy()` inside them.
@@ -76,5 +78,6 @@ export const builtins = Extension.compose(
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },
   { ...bring, renderer: eager(bringRenderer) },
+  { ...quickCall, renderer: eager(quickCallRenderer) },
   { ...sync, renderer: eager(syncRenderer) },
 )

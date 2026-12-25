@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { app, BrowserWindow, screen, shell } from "electron"
+import { BACKGROUND_ARGUMENT } from "@opencode/gui-extensions/quick-call"
 import { resolveExternalURL } from "../files/external-url"
 import { windowArguments } from "./bootstrap"
 import { WINDOW_IDS_KEY } from "../storage/keys"
@@ -42,12 +43,15 @@ export function createEarlyWindow() {
   const state = resolveWindowState(readWindowState(file), { width: 1280, height: 800 }, displays)
   const icons = app.isPackaged ? path.join(process.resourcesPath, "icons") : path.join(root, "../../resources/icons")
 
+  // Started with Windows: 자비수 waits behind its icon by the clock until the person calls it.
+  const background = process.argv.includes(BACKGROUND_ARGUMENT)
+
   const win = new BrowserWindow({
     x: state.x,
     y: state.y,
     width: state.width,
     height: state.height,
-    show: true,
+    show: !background,
     autoHideMenuBar: true,
     title: REDISTRIBUTION ? APP_NAME : "OpenCode",
     icon: path.join(icons, `icon.${process.platform === "win32" ? "ico" : "png"}`),
@@ -63,7 +67,9 @@ export function createEarlyWindow() {
     },
   })
 
-  manageWindowState(win, file, state, displays)
+  // Restoring a maximized window shows it, so a hidden one gets its state when it first appears.
+  if (background) win.once("show", () => manageWindowState(win, file, state, displays))
+  else manageWindowState(win, file, state, displays)
   // Closing the only window before the rest of the app has adopted it is a quit.
   win.once("closed", () => {
     if (pending?.win !== win) return

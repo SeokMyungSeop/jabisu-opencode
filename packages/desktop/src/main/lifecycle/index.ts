@@ -8,7 +8,14 @@ import { emitIpcEvent } from "../ipc-events"
 import { DesktopLogging, scoped } from "../native/logging"
 import { DesktopStorage } from "../storage"
 import { safeWebContentsURL } from "../windows/state"
-import { getLastFocusedWindow, getWindowByID, makeMainWindows, setAppQuitting, setRelaunchHandler } from "../windows"
+import {
+  getLastFocusedWindow,
+  getWindowByID,
+  makeMainWindows,
+  relaunchArguments,
+  setAppQuitting,
+  setRelaunchHandler,
+} from "../windows"
 import { marks } from "./marks"
 import { initializeFirstLaunchOnboarding } from "./onboarding"
 import { Shutdown } from "./shutdown"
@@ -69,7 +76,7 @@ const runtime = Layer.effect(
         prepareToRestart.pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              app.relaunch()
+              app.relaunch({ args: relaunchArguments() })
               app.quit()
             }),
           ),

@@ -5,6 +5,15 @@
   Pop $0
 !macroend
 
+; 「윈도우를 켤 때 자비수도 준비하기」 leaves an entry Windows runs at sign-in. An update removes the old version the same
+; way, and keeps the entry.
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
+  ${endIf}
+!macroend
+
 ; ---------------------------------------------------------------------------------------------------------------------
 ; 자비수's staged installer (명상's request of 2026-11-23, into 1.6.0 on 2026-12-13): 환영 → 설치 준비 → 설치 → 마침, with
 ; the forest-colored picture beside the first and last pages. Only a build with `oneClick: false` uses these macros.

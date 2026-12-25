@@ -13,7 +13,8 @@
     "./sdk/bridge": "./src/sdk/bridge.ts",
     "./updater": "./src/updater/contract.ts",
     "./support": "./src/support/form.ts",
-    "./support/capture": "./src/support/contract.ts"
+    "./support/capture": "./src/support/contract.ts",
+    "./quick-call": "./src/quick-call/call.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

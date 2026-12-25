@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { app, BrowserWindow, screen } from "electron"
 import { Effect, FileSystem, Path } from "effect"
+import { BACKGROUND_ARGUMENT } from "@opencode/gui-extensions/quick-call"
 import { openExternalURL } from "../files"
 import { scoped } from "../native/logging"
 import { DesktopPaths } from "../paths"
@@ -47,7 +48,7 @@ const opened = new Set<(win: BrowserWindow) => void>()
 
 let relaunchHandler = () => {
   setAppQuitting()
-  app.relaunch()
+  app.relaunch({ args: relaunchArguments() })
   app.exit(0)
 }
 
@@ -73,6 +74,11 @@ export function setRelaunchHandler(handler: () => void) {
   }
 }
 
+/** A restart the person asked for shows the window, even when Windows had started the app without one. */
+export function relaunchArguments() {
+  return process.argv.slice(1).filter((argument) => argument !== BACKGROUND_ARGUMENT)
+}
+
 export function setAppQuitting(quitting = true) {
   registry.setQuitting(quitting)
 }
@@ -81,7 +87,8 @@ export function getLastFocusedWindow() {
   const focused = BrowserWindow.getFocusedWindow()
 
   if (focused) return focused
-  const win = registry.lastFocused()
+  // A window opened in the background has never had focus.
+  const win = registry.lastFocused() ?? registry.list()[0]
 
   if (!win || win.isDestroyed()) return null
 
@@ -235,5 +242,3 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
 
   return { create, restore }
 })
-
-

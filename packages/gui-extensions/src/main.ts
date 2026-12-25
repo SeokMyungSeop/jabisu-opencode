@@ -21,6 +21,7 @@ import work from "./work"
 import bring from "./bring"
 import law from "./law"
 import sync from "./sync"
+import quickCall from "./quick-call"
 
 /**
  * Built-in extensions with their main entries. Lists every built-in so their ids stay reserved. `builtins.typecheck.ts`
@@ -48,5 +49,6 @@ export const builtins = Extension.compose(
   work,
   law,
   bring,
+  { ...quickCall, main: () => import("./quick-call/main") },
   sync,
 )
