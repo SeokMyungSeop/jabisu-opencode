@@ -72,6 +72,8 @@ test("the 자비수 redistribution installs beside OpenCode", () => {
     provider: "generic",
     url: "https://github.com/SeokMyungSeop/jabisu-opencode/releases/latest/download",
     channel: "latest",
+    // GitHub refuses a request for several ranges, so blocks are asked for one at a time.
+    useMultipleRangeRequest: false,
   })
   expect(config.protocols).toEqual([])
   expect(config.nsis).toMatchObject({ shortcutName: "자비수", uninstallDisplayName: "자비수" })
