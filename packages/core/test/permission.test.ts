@@ -332,6 +332,42 @@ describe("Permission", () => {
     }),
   )
 
+  it.effect("asks an attended question every time, whatever was approved for good", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "shell", resource: "*del *", effect: "ask", attended: true },
+      ])
+
+      // Approving a plain command for good remembers its first word, which a deleting command can share.
+      const plain = yield* waitForRequest({ action: "shell", resources: ["cmd /c ver"], save: ["cmd *"] })
+      expect(plain.request.save).toEqual(["cmd *"])
+      yield* plain.service.reply({ requestID: plain.request.id, reply: "always" })
+      yield* Fiber.join(plain.fiber)
+
+      const deleting = (id: string) =>
+        waitForRequest({
+          id: Permission.ID.create(id),
+          action: "shell",
+          resources: ['cmd /c "del a.txt"'],
+          save: ["cmd *"],
+        })
+      const first = yield* deleting("per_first")
+      expect(first.request).toMatchObject({ attended: true })
+      expect(first.request.save).toBeUndefined()
+      // A client that answers 「always」 anyway approves this one alone.
+      yield* first.service.reply({ requestID: first.request.id, reply: "always" })
+      yield* Fiber.join(first.fiber)
+
+      const second = yield* deleting("per_second")
+      yield* second.service.reply({ requestID: second.request.id, reply: "once" })
+      yield* Fiber.join(second.fiber)
+
+      // What was approved for good still runs without a question.
+      yield* second.service.assert(assertion({ action: "shell", resources: ["cmd /c ver"] }))
+    }),
+  )
+
   it.effect("drops undefined metadata values so pending requests encode as JSON", () =>
     Effect.gen(function* () {
       yield* setup()

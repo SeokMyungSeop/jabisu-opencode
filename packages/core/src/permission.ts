@@ -176,7 +176,13 @@ const layer = Layer.effect(
       const rules = yield* configured(input.sessionID, input.agent)
       if (denied(input, rules)) return { effect: "deny" as const, rules }
       const all = [...rules, ...(yield* savedRules())]
-      const decided = input.resources.map((resource) => evaluate(input.action, resource, all))
+      const decided = input.resources.map((resource) => {
+        const rule = evaluate(input.action, resource, rules)
+
+        // An attended question is for a person each time, so no saved approval answers it: one remembers far more than
+        // the person saw, such as every `cmd` command, or an edit of any file.
+        return rule.effect === "ask" && rule.attended ? rule : evaluate(input.action, resource, all)
+      })
       const effect: Permission.Effect = decided.some((rule) => rule.effect === "ask") ? "ask" : "allow"
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
@@ -198,7 +204,7 @@ const layer = Layer.effect(
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
-        save: input.save,
+        save: attended ? undefined : input.save,
         // Tools copy optional inputs straight into metadata; undefined values are not JSON and would
         // fail the HttpApi response encoder when clients list pending requests.
         metadata:
