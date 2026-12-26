@@ -31,6 +31,41 @@ describe("what a command prints on a Korean Windows PC", () => {
     expect(read([Buffer.concat([utf8("본문 ?"), bytes(0x9c), utf8("티\r\n")])])).toBe("본문 ?\uFFFD티\r\n")
   })
 
+  // Read as UTF-8 these are whole characters of other alphabets, as "Ȩ.txt" is for "홈.txt".
+  test("reads names whose bytes happen to be UTF-8 too", () => {
+    const home = bytes(0xc8, 0xa8, 0x2e, 0x74, 0x78, 0x74, 0x0d, 0x0a)
+    const number = bytes(0xc1, 0xd6, 0xb9, 0xce, 0xb5, 0xee, 0xb7, 0xcf, 0xb9, 0xf8, 0xc8, 0xa3, 0x0d, 0x0a)
+    expect(read([home])).toBe("홈.txt\r\n")
+    expect(read([number])).toBe("주민등록번호\r\n")
+    expect(read([home, REPORT])).toBe("홈.txt\r\n보고서 1.txt\r\n")
+  })
+
+  test("reads a line that could be either as the lines around it", () => {
+    // "째" in the code page is "°" in UTF-8.
+    const either = Buffer.concat([utf8("3"), bytes(0xc2, 0xb0), utf8("\n")])
+    expect(read([either])).toBe("3°\n")
+    expect(read([REPORT, either])).toBe("보고서 1.txt\r\n3째\n")
+    expect(read([Buffer.concat([either, REPORT])])).toBe("3째\n보고서 1.txt\r\n")
+    expect(read([utf8("온도\n"), either])).toBe("온도\n3°\n")
+    expect(read([utf8("3 · 4, café, 25° ± 1\n")])).toBe("3 · 4, café, 25° ± 1\n")
+  })
+
+  test("reads a file's name and its text by themselves when they differ in one line", () => {
+    const name = REPORT.subarray(0, 6)
+    expect(read([Buffer.concat([name, utf8(".txt:가\n")])])).toBe("보고서.txt:가\n")
+    expect(read([Buffer.concat([name, utf8(".txt:회의록 초안을 정리합니다\n")])])).toBe(
+      "보고서.txt:회의록 초안을 정리합니다\n",
+    )
+  })
+
+  test("does not part a character of a long text without a space, or slow down on one", () => {
+    const long = Buffer.concat(Array.from({ length: 20_000 }, () => REPORT.subarray(0, 6)))
+    expect(read([long])).toBe("보고서".repeat(20_000))
+    const started = performance.now()
+    expect(read(Array.from({ length: 7_000 }, (_, index) => long.subarray(index, index + 1)))).not.toContain("\uFFFD")
+    expect(performance.now() - started).toBeLessThan(5_000)
+  })
+
   test("hands plain text on at once, without waiting for a newline", () => {
     const reader = ShellText.reader(true)
     expect(Buffer.from(reader.push(utf8("Downloading"))).toString()).toBe("Downloading")

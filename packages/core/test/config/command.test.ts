@@ -90,6 +90,10 @@ describe("ConfigCommandPlugin.Plugin", () => {
       expected: "First alpha beta. Rest gamma delta.",
     },
     { template: "$ARGUMENTS / $ARGUMENTS", input: "$& $$", expected: "$& $$ / $& $$" },
+    // What a command in the text prints is read in the PC's own code page: these are the bytes of "보고서" there.
+    ...(process.platform === "win32" && Intl.DateTimeFormat().resolvedOptions().locale.startsWith("ko")
+      ? [{ template: "Read !`printf '\\272\\270\\260\\355\\274\\255'`.", input: "", expected: "Read 보고서." }]
+      : []),
   ]) {
     it.live(`interpolates ${JSON.stringify(item.template)} with literal input ${JSON.stringify(item.input)}`, () =>
       Effect.gen(function* () {

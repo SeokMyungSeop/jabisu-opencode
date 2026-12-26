@@ -4,7 +4,7 @@ import { isUtf8 } from "node:buffer"
 
 // Below this no byte can be the second half of a Korean character or part of a UTF-8 one, so text can be cut after it.
 const SAFE = 0x41
-const HELD_LIMIT = 64 * 1024
+const HELD_LIMIT = 8 * 1024
 
 const utf8 = new TextDecoder()
 const korean = new TextDecoder("euc-kr", { fatal: true })
@@ -28,10 +28,25 @@ export function reader(enabled = isKoreanWindows()): Reader {
   const nothing = new Uint8Array(0)
   if (!enabled) return { push: (chunk) => chunk, end: () => nothing }
   let held: Uint8Array = nothing
+  // What the last line that could only be one of them was, for the next that could be either.
+  let last: Encoding | undefined
+  const convert = (bytes: Uint8Array) => {
+    if (!bytes.some((byte) => byte >= 0x80)) return bytes
+    const lines = split(bytes).map((line) => ({ line, encoding: encodingOf(line) }))
+    // A line that could be either is read as the ones around it, before it if there are any.
+    last ??= lines.find((item) => item.encoding)?.encoding
+    return Buffer.concat(
+      lines.map((item) => {
+        if (item.encoding) last = item.encoding
+        return decode(item.line, item.encoding ?? last ?? guess(item.line))
+      }),
+    )
+  }
   return {
     push: (chunk) => {
       const bytes = held.length ? Buffer.concat([held, chunk]) : chunk
-      const cut = bytes.length > HELD_LIMIT ? bytes.length : boundary(bytes)
+      const start = boundary(bytes)
+      const cut = bytes.length - start > HELD_LIMIT ? whole(bytes, start) : start
       held = bytes.slice(cut)
       return convert(bytes.subarray(0, cut))
     },
@@ -64,29 +79,83 @@ function boundary(bytes: Uint8Array) {
   return open ? index : bytes.length
 }
 
-function convert(bytes: Uint8Array) {
-  if (isUtf8(bytes)) return bytes
-  // Programs in one command may differ, so each line is read by itself.
+/** Where text too long to hold back can be cut without parting a character. */
+function whole(bytes: Uint8Array, start: number) {
+  const cuts = [0, 1, 2, 3].map((back) => bytes.length - back)
+  return (
+    cuts.find((cut) => isUtf8(bytes.subarray(start, cut))) ??
+    cuts.find((cut) => readKorean(bytes.subarray(start, cut)) !== undefined) ??
+    bytes.length
+  )
+}
+
+type Encoding = "utf8" | "korean" | "lossy" | "mixed"
+
+function split(bytes: Uint8Array) {
   const lines: Uint8Array[] = []
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(10, start)
     const end = newline === -1 ? bytes.length : newline + 1
-    lines.push(line(bytes.subarray(start, end)))
+    lines.push(bytes.subarray(start, end))
     start = end
   }
-  return Buffer.concat(lines)
+  return lines
 }
 
-function line(bytes: Uint8Array) {
-  if (isUtf8(bytes)) return bytes
-  // UTF-8 with a few bytes lost, as when PowerShell passes a UTF-8 file through, is still better read as UTF-8.
-  const text = utf8.decode(bytes)
-  const lost = text.match(/\uFFFD/g)?.length ?? 0
-  const read = text.match(/[^\x00-\x7F\uFFFD]/g)?.length ?? 0
-  if (read > lost) return bytes
+function readKorean(bytes: Uint8Array) {
   try {
-    return encoder.encode(korean.decode(bytes))
+    return korean.decode(bytes)
   } catch {
-    return bytes
+    return undefined
   }
+}
+
+/** What a line is written in, or nothing when it is plain or could be either. */
+function encodingOf(line: Uint8Array): Encoding | undefined {
+  if (!line.some((byte) => byte >= 0x80)) return undefined
+  if (isUtf8(line)) {
+    // Hangul is three bytes in UTF-8 and two in the code page. Names such as "홈", "표" and "치환" are two-byte
+    // characters of other alphabets when read as UTF-8, so only longer characters settle it.
+    return /[\u0800-\uFFFF]/.test(utf8.decode(line)) || readKorean(line) === undefined ? "utf8" : undefined
+  }
+  // UTF-8 with a few bytes lost, as when PowerShell passes a UTF-8 file through, is still better read as UTF-8.
+  const text = utf8.decode(line)
+  if ((text.match(/[가-힣]/g)?.length ?? 0) > (text.match(/\uFFFD/g)?.length ?? 0)) return "lossy"
+  return readKorean(line) === undefined ? "mixed" : "korean"
+}
+
+/** For a line that could be either, with nothing around it to tell. */
+function guess(line: Uint8Array): Encoding {
+  // Signs and accented letters as they stand in a sentence: "3 · 4", "25°", "café".
+  return /^(?:[\x00-\x7F]|(?<![^\x00-\x7F])[·°±×§©®](?![^\x00-\x7F])|(?<=[a-z])[à-öø-ÿ](?![^\x00-\x7F]))*$/.test(
+    utf8.decode(line),
+  )
+    ? "utf8"
+    : "korean"
+}
+
+function decode(line: Uint8Array, encoding: Encoding): Uint8Array {
+  if (encoding === "utf8") return line
+  const text = encoding === "lossy" ? undefined : readKorean(line)
+  if (text !== undefined) return encoder.encode(text)
+  if (encoding === "korean") return line
+  // A tool's own words and a file's may differ in one line, as in `findstr`'s "보고서.txt:내용", so each part between
+  // plain letters is read by itself.
+  const parts: Uint8Array[] = []
+  for (let start = 0; start < line.length; ) {
+    const plain = line[start]! < 0x80
+    let end = start + 1
+    while (end < line.length && line[end]! < 0x80 === plain) end++
+    const part = line.subarray(start, end)
+    const read = plain || isUtf8(part) ? undefined : readKorean(part)
+    // In a line that is mostly UTF-8, a part is a word of the other kind only when all of it reads as one.
+    if (encoding === "lossy" && (!/^[가-힣]{2,}$/.test(read ?? "") || /[가-힣]/.test(utf8.decode(part)))) {
+      parts.push(part)
+      start = end
+      continue
+    }
+    parts.push(read === undefined ? part : encoder.encode(read))
+    start = end
+  }
+  return Buffer.concat(parts)
 }
