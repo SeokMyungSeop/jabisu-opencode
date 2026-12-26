@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import type { CustomMacSignOptions } from "app-builder-lib"
-import { Arch, type Configuration } from "electron-builder"
+import { Arch, type Configuration, type CustomWindowsSign } from "electron-builder"
 import { NativeArch } from "../../script/native-arch"
 import { CLI_BINARIES, getCurrentCli, nodePtyPackage } from "./scripts/utils"
 
@@ -37,6 +37,27 @@ async function signWindows(configuration: { path: string }) {
     ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", signScript, configuration.path],
     { cwd: rootDir, windowsHide: true },
   )
+}
+
+/**
+ * Writes 자비수 as the program's own name. Electron names the Start menu entry it needs for notifications after it, and
+ * Windows shows that entry's name on the taskbar: named after the file, it stood beside the installer's 「자비수」 as a
+ * second entry. This runs where the program is signed, since a change after signing would break the signature.
+ */
+export const signJabisu: CustomWindowsSign = async (configuration, packager) => {
+  if (packager && path.basename(configuration.path) === `${packager.appInfo.productFilename}.exe`) {
+    const { editWindowsResources } = await import("app-builder-lib/out/util/resEdit")
+    const { appInfo } = packager
+
+    await editWindowsResources({
+      file: configuration.path,
+      versionStrings: { ProductName: "자비수", FileDescription: "자비수" },
+      fileVersion: appInfo.shortVersion || appInfo.buildVersion,
+      productVersion: appInfo.shortVersionWindows || appInfo.getVersionInWeirdWindowsForm(),
+    })
+  }
+
+  await signWindows(configuration)
 }
 
 function macSignOptions(options: CustomMacSignOptions): CustomMacSignOptions {
@@ -277,6 +298,7 @@ export function getConfig() {
         artifactName: "Jabisu-Setup-${version}-${arch}.${ext}",
         copyright: "© 2026 명상(明想). Based on OpenCode, MIT License.",
         protocols: [],
+        win: { ...base.win, signtoolOptions: { sign: signJabisu } },
         // The latest release's assets, so each release must carry latest.yml and the blockmap with the installer.
         publish: {
           provider: "generic",

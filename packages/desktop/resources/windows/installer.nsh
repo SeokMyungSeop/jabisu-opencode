@@ -3,6 +3,16 @@
   ; https://github.com/electron/electron/issues/49143#issuecomment-3618354787
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant "*S-1-15-2-2:(OI)(CI)(RX)"'
   Pop $0
+  !insertmacro removeSecondShortcut
+!macroend
+
+; Up to 1.6.1 the first notification left a second Start menu entry named after the program file, beside 「자비수」.
+!macro removeSecondShortcut
+  !ifdef APP_ID
+    !if "${APP_ID}" == "io.github.seokmyungseop.jabisu"
+      Delete "$SMPROGRAMS\Jabisu.lnk"
+    !endif
+  !endif
 !macroend
 
 ; 「윈도우를 켤 때 자비수도 준비하기」 leaves an entry Windows runs at sign-in. An update removes the old version the same
@@ -11,6 +21,7 @@
   ${ifNot} ${isUpdated}
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
+    !insertmacro removeSecondShortcut
   ${endIf}
 !macroend
 
