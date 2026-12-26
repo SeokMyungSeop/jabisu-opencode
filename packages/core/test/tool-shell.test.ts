@@ -1189,6 +1189,12 @@ describe("ShellTool", () => {
                 expect(assertions[0]).toMatchObject({
                   resources: [path.join(realpathSync(outside.path), "*").replaceAll("\\", "/")],
                 })
+                // A hook that judges the command needs all of it and where it starts, not only its parts.
+                expect(assertions[1]?.metadata).toMatchObject({
+                  command: cwdCommand,
+                  workdir: realpathSync(outside.path),
+                  shell: expect.any(String),
+                })
               }),
             ),
           )
