@@ -131,11 +131,16 @@ export const authorizer = Effect.fn("ShellTool.authorizer")(function* (channel: 
       }),
     )
     yield* access.authorizeExternal([target, ...directories], context)
-    if (parsed.commands.length > 0)
+    const unlisted = ShellParse.unlisted(invocation.command, parsed)
+    if (unlisted || parsed.commands.length > 0)
       yield* permission.assert({
         action: name,
-        resources: parsed.commands.map((command) => command.resource),
-        save: parsed.commands.map((command) => command.save),
+        resources: [
+          ...parsed.commands.map((command) => command.resource),
+          ...(unlisted ? [invocation.command.trim()] : []),
+        ],
+        // A whole text is no pattern to remember an approval by.
+        save: unlisted ? undefined : parsed.commands.map((command) => command.save),
         sessionID: context.sessionID,
         agent: context.agent,
         source,

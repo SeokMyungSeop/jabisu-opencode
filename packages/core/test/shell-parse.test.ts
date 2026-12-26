@@ -168,13 +168,44 @@ describe("ShellParse", () => {
     expect(bash.directories).toEqual([path.join(os.homedir(), "src")])
 
     const backslash = await Effect.runPromise(ShellParse.scan("cd '~\\src'", "/bin/bash", "/workspace"))
-    expect(backslash.directories).toEqual(
-      process.platform === "win32" ? [path.join(os.homedir(), "src")] : ["~\\src"],
-    )
+    expect(backslash.directories).toEqual(process.platform === "win32" ? [path.join(os.homedir(), "src")] : ["~\\src"])
 
     const powershell = await Effect.runPromise(
       ShellParse.scan('Set-Location "$PWD/src"; Set-Location $PSHOME', "/usr/local/bin/pwsh", "/workspace"),
     )
     expect(powershell.directories).toEqual(["/workspace/src", "/usr/local/bin"])
+  })
+})
+
+describe("ShellParse.unlisted", () => {
+  const unlisted = async (command: string, shell: string, portable: boolean) =>
+    ShellParse.unlisted(command, await Effect.runPromise(ShellParse.scan(command, shell, "/workspace", { portable })))
+
+  test.each([
+    ["powershell", "[System.IO.File]::Delete('C:/work/a.txt')"],
+    ["powershell", "(Get-Item C:/work/a.txt).Delete()"],
+    ["powershell", "Get-Date; [IO.File]::WriteAllText('C:/b', 'x')"],
+    ["powershell", "'x' > C:/work/a.txt"],
+    ["powershell", "$x = 5"],
+    ["bash", "> /work/a.txt"],
+    ["bash", "{ date; date; } > /work/a.txt"],
+    // The scan gives this redirect to neither command.
+    ["bash", "date && date > /work/a.txt"],
+  ])("%s: `%s` has a part no command stands for", async (shell, command) => {
+    expect(await unlisted(command, shell, false)).toBe(true)
+    expect(await unlisted(command, shell, true)).toBe(true)
+  })
+
+  test.each([
+    ["powershell", "Get-ChildItem C:/work | Where-Object { $_.Length -gt 5 }"],
+    ["powershell", "Write-Output 'a.b(1) > c'"],
+    ["powershell", "cd C:/work"],
+    ["powershell", "foreach ($f in Get-ChildItem) { Write-Output $f }"],
+    ["bash", "git log > log.txt"],
+    ["bash", 'export A=$(date); printf %s "$A"'],
+    ["bash", "ls -la 2>&1"],
+  ])("%s: the commands of `%s` say all of it", async (shell, command) => {
+    expect(await unlisted(command, shell, false)).toBe(false)
+    expect(await unlisted(command, shell, true)).toBe(false)
   })
 })

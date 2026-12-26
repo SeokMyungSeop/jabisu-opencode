@@ -62,6 +62,7 @@ const mutation = FileMutation.Service.of({
 const permission = Permission.Service.of({
   ask: unused,
   assert: unused,
+  assertNotDenied: unused,
   reply: unused,
   get: unused,
   forSession: unused,
@@ -892,6 +893,12 @@ describe("JabisuPlugin work assistant", () => {
       ).toBe("ask")
       expect(effect(agents, "build", "shell", `printf '밖\\n' > "C:/jabisu-t145/outside/바깥.txt"`)).toBe("ask")
       expect(effect(agents, "build", "shell", `python -c "import os; os.remove('a.txt')"`)).toBe("ask")
+      // PowerShell can change files without a command of its own.
+      expect(effect(agents, "build", "shell", "[System.IO.File]::Delete('C:/work/a.txt')")).toBe("ask")
+      expect(effect(agents, "build", "shell", "(Get-Item C:/work/a.txt).Delete()")).toBe("ask")
+      expect(effect(agents, "build", "shell", "[IO.File]::WriteAllText('C:/b.txt', $x)")).toBe("ask")
+      expect(effect(agents, "build", "shell", "'x' > C:/work/a.txt")).toBe("ask")
+      expect(effect(agents, "build", "shell", "[Math]::Round(3.7); [Console]::WriteLine('끝')")).toBe("allow")
       // Common commands that only read or report stay free.
       expect(effect(agents, "build", "shell", "ls -la C:/Users/me 2>&1")).toBe("allow")
       expect(effect(agents, "build", "shell", `git commit -m "fix typo"`)).toBe("allow")

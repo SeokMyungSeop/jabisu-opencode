@@ -206,6 +206,21 @@ const scanLegacy = Effect.fnUntraced(function* (command: string, shell: string, 
   )
 })
 
+// A method call, as in `[IO.File]::Delete(…)` or `(Get-Item …).Delete()`.
+const METHOD_RE = /(?:::|\.)\s*['"]?[a-z_]\w*['"]?\s*\(/i
+// A redirect into a file, not into another stream or nowhere.
+const REDIRECT_RE = /(?<![-=])>(?!\s*(?:&|\$null\b|\/dev\/null\b))/i
+
+/**
+ * Whether a command does something that no command in its scan stands for. Such a part would run unasked, so the whole
+ * text has to meet the rules too.
+ */
+export function unlisted(command: string, scanned: Result) {
+  const rest = scanned.commands.reduce((text, item) => text.replace(item.resource, () => " "), command)
+  if (scanned.commands.length === 0 && scanned.directories.length === 0) return rest.trim() !== ""
+  return METHOD_RE.test(rest) || REDIRECT_RE.test(rest)
+}
+
 export const scanPortable = Effect.fnUntraced(function* (command: string, shell: string, cwd: string) {
   const { ShellScan } = yield* Effect.tryPromise({
     try: () => import("./scan.js"),

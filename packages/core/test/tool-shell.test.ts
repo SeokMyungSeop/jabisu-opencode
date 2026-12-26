@@ -289,6 +289,38 @@ const runPermissionCommand = (
     return { exit, requests }
   }).pipe(Effect.scoped, Effect.timeout(Duration.seconds(5)))
 
+describe("ShellTool unlisted parts", () => {
+  for (const portable of [false, true])
+    permissionIt.live(`${portable ? "native" : "legacy"}: asks about what the scan lists no command for`, () =>
+      withScanner(
+        portable,
+        (registry, fixture) =>
+          Effect.gen(function* () {
+            const marker = path.join(fixture.active, "marker")
+            const command = isWindows ? `[IO.File]::WriteAllText('${marker}', 'x')` : `> '${marker}'`
+            const refused = yield* runPermissionCommand(registry, command, marker, ["reject"])
+            expect(refused.requests).toMatchObject([{ action: "shell", resources: [command] }])
+            expect(refused.requests[0]?.save).toBeUndefined()
+            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+
+            const agents = yield* Agent.Service
+            yield* agents.transform((editor) =>
+              editor.update(toolIdentity.agent, (agent) => {
+                agent.permissions = [
+                  { action: "shell", resource: "*", effect: "allow" },
+                  { action: "shell", resource: isWindows ? "*::WriteAll*" : "> *", effect: "deny" },
+                ]
+              }),
+            )
+            const denied = yield* runPermissionCommand(registry, command, marker, [])
+            expect(denied.exit).toMatchObject({ value: { status: "error" } })
+            expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+          }),
+        isWindows ? "powershell" : "sh",
+      ),
+    )
+})
+
 // Directory cases still document inherited limitations; fixed scanner cases require matching behavior.
 describe("ShellTool scanner permissions", () => {
   const test = isWindows || !Bun.which("sh") ? permissionIt.live.skip : permissionIt.live
@@ -912,12 +944,13 @@ describe("ShellTool", () => {
                 {
                   sessionID,
                   action: "shell",
-                  resources: [isWindows ? "Start-Sleep -Milliseconds 100" : helloCommand],
+                  // Writing through [Console] is no command of its own, so the whole text is asked about too.
+                  resources: isWindows ? ["Start-Sleep -Milliseconds 100", helloCommand] : [helloCommand],
                   agent: toolIdentity.agent,
                   source: { type: "tool", messageID: toolIdentity.messageID, id: "call-shell" },
                 },
               ])
-              expect(assertions[0]?.save).toEqual([isWindows ? "Start-Sleep *" : "printf *"])
+              expect(assertions[0]?.save).toEqual(isWindows ? undefined : ["printf *"])
             }),
           )
         },
