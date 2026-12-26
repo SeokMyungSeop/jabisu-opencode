@@ -140,3 +140,211 @@ sh	cd sub && ls > list.txt
 sh	git commit -m "fix: don't rm a"
 ps	python a.py
 ps	powershell -File a.ps1
+ps	git stash
+ps	Set-ItemProperty -Path HKCU:\Software\x -Name a -Value 1
+ps	reg add HKCU\Software\x /v a /d 1 /f
+ps	Get-ChildItem | Out-GridView
+sh	> a.txt
+sh	: > a.txt
+sh	cp /dev/null a.txt
+ps	git clean -n
+ps	git clean -fdx --dry-run
+ps	git rm -r --cached .
+ps	Get-ChildItem -Path C:\Users\me\Downloads -Filter *.hwpx | Sort-Object LastWriteTime -Descending | Select-Object -First 5
+ps	Push-Location C:\Users\me\Downloads; Get-ChildItem; Pop-Location; Get-ChildItem | Export-Csv 목록.csv
+ps	pushd C:\Users\me\Downloads; dir; popd; echo x > a.txt
+ps	Set-Location C:\work; python 정리.py
+ps	python 정리.py --input "C:\Users\me\Downloads\a.xlsx" --output 결과.xlsx
+ps	python -c "from pathlib import Path; print([p.name for p in (Path.home()/'Desktop').iterdir()])"
+ps	python -c "from pathlib import Path; print(Path('C:/Users/me/Desktop/a.txt').read_text(encoding='utf-8'))"
+ps	python -c "f=open('C:/Users/me/Desktop/a.txt','r',encoding='utf-8'); print(f.read())"
+ps	python -c "f=open('C:/Users/me/Desktop/a.bin','rb'); print(len(f.read()))"
+ps	python -c "import openpyxl; wb=openpyxl.load_workbook('C:/Users/me/Downloads/a.xlsx'); ws=wb.active; print(ws.max_row)"
+ps	python -c "import openpyxl; wb=openpyxl.load_workbook('C:/Users/me/Downloads/a.xlsx'); wb.save('결과.xlsx')"
+ps	python -c "src='C:/Users/me/Downloads/a.xlsx'; import pandas as pd; pd.read_excel(src).to_excel('결과.xlsx')"
+ps	python -c "import shutil; shutil.copy('C:/Users/me/Downloads/a.hwpx','a.hwpx')"
+ps	python -c "s='a.b'; print(s.replace('.','')); import os; print(os.getcwd())"
+ps	python -c "import pandas as pd; df=pd.read_csv('a.csv'); df.rename(columns={'a':'b'}).to_csv('b.csv')"
+ps	python -m pip install openpyxl
+ps	pip install --upgrade openpyxl
+ps	npm run build
+ps	npm run clean
+ps	npm rm lodash
+ps	docker run --rm hello-world
+ps	docker rm abc
+ps	git rm --cached a.txt
+ps	git status
+ps	git log --oneline -- a.txt
+ps	git checkout main
+ps	git add -A; git commit -m "move 메뉴 정리"
+ps	Write-Output "rm -rf 는 위험해요"
+ps	$body = @{a=1} | ConvertTo-Json; Invoke-RestMethod -Uri https://a.kr -Method Delete -Body $body
+ps	Get-Content a.txt | Select-String "del "
+ps	New-Item -ItemType File -Name a.txt
+ps	Get-ChildItem -Recurse -Filter *.py | ForEach-Object { python $_.FullName }
+ps	$wb = $excel.Workbooks.Open("C:\Users\me\a.xlsx"); $wb.Close($false); $excel.Quit()
+ps	$word = New-Object -ComObject Word.Application; $doc = $word.Documents.Open("C:\Users\me\Downloads\a.docx"); $doc.Content.Text
+ps	$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-ChildItem
+ps	Get-ChildItem Env:
+ps	$env:PYTHONIOENCODING='utf-8'; python a.py
+ps	$h = Get-FileHash C:\Users\me\Downloads\a.exe; $h.Hash
+ps	Test-Path "$env:USERPROFILE\Desktop\a.txt"
+ps	Get-Content "$env:USERPROFILE\Desktop\a.txt" -Encoding UTF8 | Select-Object -First 20
+ps	(Get-ChildItem | Measure-Object -Property Length -Sum).Sum
+ps	Start-Process -FilePath "C:\work\a.hwpx"
+ps	tasklist | findstr node
+ps	taskkill /PID 1 /F
+ps	node -e "const fs=require('fs'); console.log(fs.readFileSync('C:/Users/me/a.txt','utf8'))"
+ps	node -e "const a=[1]; a.move=1; console.log(a)"
+ps	ffmpeg -i C:\Users\me\Downloads\a.mp4 a.mp3
+ps	7z x C:\Users\me\Downloads\a.zip
+ps	7z l C:\Users\me\Downloads\a.zip
+ps	tar -tf C:\Users\me\Downloads\a.tar
+ps	unzip -l C:\Users\me\Downloads\a.zip
+ps	Expand-Archive -Path C:\Users\me\Downloads\a.zip -DestinationPath 자료 -Force
+ps	robocopy C:\Users\me\Downloads\a 자료 /E
+ps	xcopy C:\Users\me\Downloads\a 자료 /E /I
+ps	xcopy /E /I C:\Users\me\Downloads\a 자료
+ps	Get-ChildItem *.txt | Rename-Item -NewName { $_.Name -replace 'a','b' } -WhatIf
+ps	Remove-Item a.txt -WhatIf
+ps	Remove-Variable x
+ps	Remove-Module a
+ps	Get-Command rm
+ps	where.exe rm
+ps	Get-Item a.txt | Select-Object Name, Length
+ps	$list.Remove("a")
+ps	$s = [System.IO.File]::ReadAllText("C:\Users\me\Desktop\a.txt")
+ps	[System.IO.File]::Open("C:\Users\me\Desktop\a.xlsx",'Open','Read','ReadWrite')
+ps	$sr = New-Object System.IO.StreamReader("C:\Users\me\Desktop\a.txt"); $sr.ReadToEnd()
+ps	$fs = New-Object System.IO.FileStream("C:\Users\me\Desktop\a.txt",[IO.FileMode]::Open,[IO.FileAccess]::Read)
+sh	ls -la ~/Downloads | head
+sh	find . -name "*.txt" -exec grep -l 민원 {} \;
+sh	find ~/Downloads -name "*.hwpx" -mtime -7
+sh	cd ~/Downloads && ls && cd - && echo x > a.txt
+sh	(cd ~/Downloads && ls) ; echo x > a.txt
+sh	mkdir -p 결과 && cp ~/Downloads/a.hwpx 결과/
+sh	grep -rn "mv " --include=*.sh .
+sh	sed -n '1,20p' ~/Downloads/a.txt
+sh	sed -i 's/가/나/' a.txt
+sh	tar czf 묶음.tgz 결과
+sh	diff <(cat a) <(cat b)
+sh	cat <<'EOF2' > a.py\nimport os\nos.remove('x')\nEOF2
+sh	test -f a.txt || touch a.txt
+sh	npm test 2>&1 | tail -20
+sh	python3 a.py > /tmp/out.txt 2>&1; tail /tmp/out.txt
+ps	Get-ChildItem -Path . -Recurse -Include *.hwp,*.hwpx | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+ps	$files = Get-ChildItem *.xlsx; foreach ($f in $files) { "$($f.Name) : $($f.Length)" }
+ps	(Get-Content .\회의록.txt -Encoding UTF8) | Select-String -Pattern '예산' -Context 2,2
+ps	$c = Get-Content 'C:\Users\me\Downloads\공문.txt' -Raw; $c.Length; $c.Substring(0, 200)
+ps	python -c "import docx; d=docx.Document('C:/Users/me/Downloads/a.docx'); print('\n'.join(p.text for p in d.paragraphs))"
+ps	python -c "import openpyxl; wb=openpyxl.load_workbook(r'C:\Users\me\Downloads\예산.xlsx', data_only=True); [print(ws.title, ws.max_row) for ws in wb]"
+ps	python -c "import pandas as pd; a=pd.read_excel('C:/Users/me/Downloads/a.xlsx'); b=a.groupby('과').sum(); b.to_csv('합계.csv', encoding='utf-8-sig')"
+ps	python -c "from pathlib import Path; src=Path('C:/Users/me/Downloads/a.txt'); Path('정리.txt').write_text(src.read_text(encoding='utf-8'), encoding='utf-8')"
+ps	python -c "from pathlib import Path; src=Path('C:/Users/me/Downloads/a.txt'); (Path('결과')/src.name).write_text('x')"
+ps	python -c "import os; print(os.path.join(os.path.expanduser('~'), 'Desktop')); print(os.listdir(os.path.expanduser('~/Desktop')))"
+ps	python -c "with open('C:/Users/me/Downloads/a.csv', encoding='utf-8') as f, open('b.csv','w',encoding='utf-8') as g: g.write(f.read())"
+ps	python -c "import shutil, os; src=os.path.expanduser('~/Downloads/a.pdf'); shutil.copy(src, '자료/a.pdf')"
+ps	python -c "import zipfile; z=zipfile.ZipFile('C:/Users/me/Downloads/a.zip'); z.extractall('풀기')"
+ps	python -c "s='가 나'; s=s.replace(' ',''); print(s)"
+ps	python -c "import re,pathlib; t=pathlib.Path('a.md').read_text(encoding='utf-8'); t=t.replace('가','나'); pathlib.Path('a.md').write_text(t,encoding='utf-8')"
+ps	@'\nfrom pathlib import Path\nimport json\nbase = Path("C:/Users/me/Downloads")\nrows = []\nfor p in sorted(base.glob("*.hwpx")):\n    rows.append({"name": p.name, "size": p.stat().st_size})\nPath("목록.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")\n'@ | python -
+ps	@'\nimport pandas as pd\ndf = pd.read_excel(r"C:\\Users\\me\\Downloads\\민원.xlsx")\ndf = df.rename(columns={"접수일": "date"})\ndf["과"] = df["과"].str.replace("과", "")\nwith pd.ExcelWriter("민원정리.xlsx") as w:\n    df.to_excel(w, sheet_name="정리", index=False)\n'@ | python -
+ps	$env:PYTHONIOENCODING = "utf-8"; python .\scripts\make.py --input "C:\Users\me\Downloads\a.xlsx" -o .\out\a.docx
+ps	node .\build.js --out dist
+ps	npx prettier --write src
+ps	npx tsc -p . --outDir dist
+ps	npm run build -- --outDir dist
+ps	npx vite build --outDir dist
+ps	npm install --save-dev typescript
+ps	npm uninstall lodash
+ps	npm ci; npm test
+ps	git add .; git commit -m "문서 정리: 이전 파일 삭제 안내 추가"
+ps	git log -p -- "문서/보고서.md" | Select-Object -First 50
+ps	git checkout main; git pull --ff-only
+ps	git checkout -b feature/logo origin/main
+ps	git switch -c new
+ps	git branch -a
+ps	git fetch origin; git rebase origin/main
+ps	git diff --stat HEAD~3
+ps	git show HEAD:README.md | Select-Object -First 20
+ps	git tag v1.0.0
+ps	git worktree list
+ps	ffmpeg -i "C:\Users\me\Videos\회의.mp4" -vn 회의.mp3
+ps	ffmpeg -y -i 회의.mp3 -ar 16000 회의.wav
+ps	magick "C:\Users\me\Pictures\a.png" -resize 50% 작은그림.png
+ps	pandoc 보고서.md -o 보고서.docx
+ps	pandoc "C:\Users\me\Documents\a.docx" -t markdown -o a.md
+ps	soffice --headless --convert-to pdf --outdir 결과 a.docx
+ps	curl.exe -sL https://a.kr/a.json -o a.json
+ps	curl.exe -s -X POST -d "{\"a\":1}" -H "Content-Type: application/json" https://a.kr
+ps	Invoke-RestMethod https://a.kr/a.json | ConvertTo-Json -Depth 5
+ps	Invoke-WebRequest -Uri "https://a.kr/a.zip" -OutFile ".\자료\a.zip"
+ps	Expand-Archive -LiteralPath "C:\Users\me\Downloads\a.zip" -DestinationPath ".\자료"
+ps	Compress-Archive -Path .\결과\* -DestinationPath .\묶음.zip -Update
+ps	7z x "C:\Users\me\Downloads\a.7z" -o자료 -y
+ps	7z a 묶음.7z 결과
+ps	tar -czf 묶음.tgz "C:\Users\me\Documents\자료"
+ps	Get-ChildItem | Group-Object Extension | Sort-Object Count -Descending
+ps	Get-ChildItem -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Select-Object Name
+ps	$word = New-Object -ComObject Word.Application; $doc = $word.Documents.Open("$env:USERPROFILE\Downloads\a.docx"); $doc.SaveAs([ref]"C:\work\a.pdf", [ref]17); $doc.Close(); $word.Quit()
+ps	$xl = New-Object -ComObject Excel.Application; $wb = $xl.Workbooks.Open("C:\Users\me\Downloads\a.xlsx"); $wb.Sheets(1).Range("A1").Text; $wb.Close($false); $xl.Quit()
+ps	[IO.File]::Copy("C:\Users\me\Downloads\a.hwpx", "C:\work\a.hwpx")
+ps	[IO.Compression.ZipFile]::ExtractToDirectory("C:\Users\me\Downloads\a.zip", "C:\work\자료")
+ps	$bytes = [IO.File]::ReadAllBytes("C:\Users\me\Desktop\a.png"); $bytes.Length
+ps	$text = [IO.File]::ReadAllText("C:\Users\me\Downloads\a.txt"); [IO.File]::WriteAllText("C:\work\b.txt", $text)
+ps	(New-Object Net.WebClient).DownloadFile('https://a.kr/a.zip', 'C:\work\a.zip')
+ps	Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 10,10; $b.Save("C:\work\a.png")
+ps	Get-Process | Where-Object { $_.CPU -gt 100 } | Select-Object Name, CPU
+ps	Get-Service | Where-Object Status -eq Running
+ps	Test-Connection www.law.go.kr -Count 1
+ps	$PSVersionTable.PSVersion; [Environment]::OSVersion
+ps	Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Select-Object DisplayName
+ps	cd "C:\Users\me\Downloads"; Get-ChildItem *.hwpx; cd C:\work; python a.py > 결과.txt
+ps	Push-Location "C:\Users\me\Downloads"; $n = (Get-ChildItem).Count; Pop-Location; "$n" > 개수.txt
+ps	mkdir "결과\$(Get-Date -Format yyyyMMdd)" -Force
+ps	New-Item -ItemType Directory -Path (Join-Path (Get-Location) '결과') -Force | Out-Null
+ps	New-Item -ItemType Directory -Path (Join-Path $PWD '새 폴더')
+ps	'x' > (Join-Path $PWD 'a.txt')
+ps	Get-ChildItem "C:\Users\me\Downloads\*.csv" | ForEach-Object { Import-Csv $_ | Export-Csv "정리_$($_.Name)" -NoTypeInformation }
+ps	$out = Join-Path 'C:\work\결과' 'a.csv'; Get-ChildItem | Export-Csv $out
+ps	Write-Host "다 지웠습니다. rm 명령은 쓰지 않았습니다."
+ps	Get-Content a.log -Tail 20 -Wait
+ps	uv run python a.py
+ps	uv pip install openpyxl
+ps	uv run pytest -k move
+ps	poetry run python -m unittest
+ps	Start-Process msedge "C:\work\a.html"
+ps	explorer "C:\Users\me\Downloads"
+ps	wsl ls -la
+ps	docker compose up -d
+ps	cmd /c dir /b
+ps	cmd /c "dir /b > 목록.txt"
+ps	cmd /c "if exist a.txt (type a.txt) else (echo 없음)"
+ps	cmd /c "python a.py && echo 끝"
+ps	powershell -NoProfile -Command "Get-ChildItem | Select-Object Name"
+sh	ls -la && wc -l *.md
+sh	grep -rn "삭제" --include=*.md . | head
+sh	find . -name "*.bak" -print
+sh	find /c/Users/me/Downloads -maxdepth 1 -name "*.pdf" | sort
+sh	for f in /c/Users/me/Downloads/*.hwpx; do echo "$(basename "$f")"; done
+sh	for f in *.md; do pandoc "$f" -o "out/${f%.md}.docx"; done
+sh	cp "/c/Users/me/Downloads/a.hwpx" ./원본.hwpx
+sh	cp -r ~/Downloads/자료 .
+sh	tar xzf ~/Downloads/a.tgz -C 자료
+sh	unzip -q ~/Downloads/a.zip -d 자료
+sh	unzip -p ~/Downloads/a.hwpx Contents/section0.xml > section0.xml
+sh	python3 - <<'E'\nimport zipfile\nz = zipfile.ZipFile('/c/Users/me/Downloads/a.hwpx')\nprint(z.namelist())\nE
+sh	python3 - <<'E'\nfrom pathlib import Path\nfor p in Path('/c/Users/me/Downloads').glob('*.txt'):\n    print(p.name, len(p.read_text()))\nE
+sh	(cd /c/Users/me/Downloads && ls | wc -l) > 개수.txt
+sh	cd /tmp && ls; cd - >/dev/null; echo x > a.txt
+sh	awk -F, '{print $1}' a.csv | sort | uniq -c
+sh	awk '{print > "b.txt"}' a.txt
+sh	sed 's/a/b/g' /c/Users/me/a.txt > b.txt
+sh	curl -s https://a.kr | head -c 200
+sh	test -d 결과 || mkdir 결과
+sh	x=1; y=$((x+1)); echo ${y}
+sh	npm run lint 2>&1 | tee lint.txt
+sh	echo "rm 은 지우기" | cat
+sh	git stash list
+sh	timeout 30 python3 a.py
+sh	nice -n 10 make

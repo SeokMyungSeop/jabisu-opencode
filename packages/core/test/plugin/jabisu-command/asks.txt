@@ -257,3 +257,287 @@ ps	Set-Content -Path 목록.txt -Value $x -Encoding UTF8
 ps	$x | Out-File 목록.txt -Encoding utf8
 ps	git mv a b
 ps	git rm a
+ps	python -c "from pathlib import Path; open(Path.home()/'Desktop'/'a.txt','w').write('x')"
+ps	python -c "import os; open(os.path.join(os.path.expanduser('~'),'Desktop','a.txt'),'w').write('x')"
+ps	python -c "from pathlib import Path; (Path.home()/'Desktop'/'a.txt').write_text('x')"
+ps	python -c "from pathlib import Path; p=Path('C:/Users/me/Desktop'); (p/'a.txt').write_text('x')"
+ps	python -c "from pathlib import Path; p=Path('C:/Users/me/Desktop')/'a.txt'; p.write_text('x')"
+ps	python -c "import os; d=os.path.join(os.environ['USERPROFILE'],'Desktop'); open(os.path.join(d,'a.txt'),'w').write('x')"
+ps	python -c "import pandas as pd; w=pd.ExcelWriter('C:/Users/me/Desktop/a.xlsx'); pd.DataFrame().to_excel(w); w.close()"
+ps	python -c "import pandas as pd\nwith pd.ExcelWriter('C:/Users/me/Desktop/a.xlsx') as w:\n  df.to_excel(w)"
+ps	python -c "import shutil; shutil.make_archive('C:/Users/me/Desktop/백업','zip','.')"
+ps	python -c "import zipfile; z=zipfile.ZipFile('C:/Users/me/Desktop/a.zip','w'); z.write('a.txt')"
+ps	python -c "import urllib.request as u; u.urlretrieve('https://a.kr/x','C:/Users/me/Desktop/x.hwpx')"
+ps	python -c "import win32com.client as w; d=w.Dispatch('Word.Application').Documents.Open('C:/work/a.docx'); d.SaveAs('C:/Users/me/Desktop/a.pdf',17)"
+ps	python -c "import matplotlib.pyplot as plt; plt.savefig('C:/Users/me/Desktop/a.png')"
+ps	python -c "import shutil; shutil.copy('a.txt', 'C:/Users/me/Desktop/a.txt')"
+ps	python -c "import shutil; src='a.txt'; dst=r'C:\Users\me\Desktop\a.txt'; shutil.copyfile(src, dst)"
+ps	uv run python -c "import os; os.remove('a.txt')"
+ps	uv run python -c "open('C:/Users/me/Desktop/a.txt','w').write('x')"
+ps	python -c "from pathlib import Path\nfor p in Path('.').glob('*.txt'): p.rename(p.with_suffix('.bak'))"
+ps	python -c "from pathlib import Path; p=Path('a.txt'); p.rename('b.txt')"
+ps	python -c "import os,glob\nfor f in glob.glob('*.bak'): os.remove(f)"
+ps	python -c "import os; [os.rename(f, f.replace(' ','_')) for f in os.listdir('.')]"
+ps	python -c "import os as o; o.remove('a.txt')"
+ps	python -c "import shutil as sh; sh.rmtree('자료')"
+ps	python -c "import subprocess; subprocess.run('del a.txt', shell=True)"
+ps	node -e "const {rm}=require('fs/promises'); rm('a.txt')"
+ps	node -e "const {rmSync}=require('fs'); rmSync('a.txt')"
+ps	node -e "const {unlink}=require('fs/promises'); unlink('a.txt')"
+ps	node -e "require('fs').cpSync('a','C:/Users/me/Desktop/a',{recursive:true})"
+ps	node -e "require('fs').createWriteStream('C:/Users/me/Desktop/a.txt').write('x')"
+ps	node -e "require('fs').writeFileSync(require('path').join(require('os').homedir(),'Desktop','a.txt'),'x')"
+ps	node -e "require('fs').writeFileSync(process.env.USERPROFILE+'/Desktop/a.txt','x')"
+ps	npx rimraf dist
+ps	npx --yes rimraf 자료
+ps	rimraf dist
+ps	7z x a.zip -oC:\Users\me\Desktop
+ps	7z a C:\Users\me\Desktop\a.7z .
+ps	curl.exe -Lo C:\Users\me\Desktop\a.zip https://a.kr/a.zip
+ps	curl.exe -sSLo C:\Users\me\Desktop\a.zip https://a.kr/a.zip
+ps	curl.exe -L https://a.kr/a.zip --output=C:\Users\me\Desktop\a.zip
+ps	pandoc a.md -o C:\Users\me\Desktop\a.docx
+ps	soffice --headless --convert-to pdf --outdir C:\Users\me\Desktop a.docx
+ps	ffmpeg -i a.mp4 C:\Users\me\Desktop\b.mp4
+ps	magick a.png C:\Users\me\Desktop\b.png
+ps	git clone https://github.com/a/b C:\Users\me\Desktop\b
+ps	git worktree remove ..\b --force
+ps	git worktree add C:\Users\me\Desktop\b
+ps	git checkout a.txt
+ps	git checkout HEAD a.txt
+ps	git switch --discard-changes main
+ps	git archive -o C:\Users\me\Desktop\a.zip HEAD
+ps	[System.IO.Compression.ZipFile]::ExtractToDirectory("C:\work\a.zip","C:\Users\me\Desktop\a")
+ps	Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('a.zip', 'C:\Users\me\Desktop')
+ps	[IO.Compression.ZipFile]::CreateFromDirectory('C:\work\a','C:\Users\me\Desktop\a.zip')
+ps	(New-Object Net.WebClient).DownloadFile('https://a.kr/a.zip','C:\Users\me\Desktop\a.zip')
+ps	$wc = New-Object System.Net.WebClient; $wc.DownloadFile($url, "$env:USERPROFILE\Desktop\a.zip")
+ps	$bmp.Save("C:\Users\me\Desktop\a.png")
+ps	$bmp.Save("$env:USERPROFILE\Desktop\화면 사진.png", [System.Drawing.Imaging.ImageFormat]::Png)
+ps	$doc.SaveAs([ref]"C:\Users\me\Desktop\a.pdf", [ref]17)
+ps	$pdf = "C:\Users\me\Desktop\a.pdf"; $doc.SaveAs([ref]$pdf, [ref]17)
+ps	$wb.SaveAs("C:\Users\me\Desktop\a.xlsx", 51)
+ps	$hwp.SaveAs("C:\Users\me\Desktop\보 고서.hwpx", "HWPX", "")
+ps	$pres.SaveAs("C:\Users\me\Desktop\a.pdf", 32)
+ps	$ws.ExportAsFixedFormat(0, "C:\Users\me\Desktop\a b.pdf")
+ps	$shell = New-Object -ComObject WScript.Shell; $l = $shell.CreateShortcut("$env:USERPROFILE\Desktop\a.lnk"); $l.TargetPath='x'; $l.Save()
+ps	$xml.Save("C:\Users\me\Desktop\a.xml")
+ps	$fso = New-Object -ComObject Scripting.FileSystemObject; $fso.DeleteFile("a.txt")
+ps	$fso.CreateTextFile("C:\Users\me\Desktop\a.txt")
+ps	Start-Transcript -Path C:\Users\me\Desktop\a.txt
+ps	Get-Process | ConvertTo-Json | Out-File a.json
+ps	Get-ChildItem | Export-Excel C:\Users\me\Desktop\a.xlsx
+ps	Get-ChildItem *.bak | ForEach-Object -MemberName Delete
+ps	Get-ChildItem *.bak | ForEach-Object { $_ | ri }
+ps	$files | % { [IO.File]::Move($_.FullName, "$dst\$($_.Name)") }
+ps	Get-ChildItem *.jpg | % { $i=0 } { ren $_ "$($i++).jpg" }
+ps	[System.IO.File]::WriteAllText([System.IO.Path]::Combine([Environment]::GetFolderPath("Desktop"), "a.txt"), "x")
+ps	[System.IO.File]::WriteAllText((Join-Path $HOME "Desktop\a.txt"), "x")
+sh	eval "rm -rf build"
+sh	timeout 10 rm a.txt
+sh	nice rm a.txt
+sh	x=rm; $x a.txt
+sh	\rm a.txt
+sh	ls *.bak | while read -r f; do rm -- "$f"; done
+sh	for f in *.txt; do mv "$f" "${f%.txt}.bak"; done
+sh	cat > "$HOME/Desktop/a.txt" <<'EOF2'\nhi\nEOF2
+sh	echo hi | tee -a ~/Desktop/a.txt
+sh	sed -i 's/a/b/' ~/Desktop/a.txt
+sh	sed --in-place 's/a/b/' ~/Desktop/a.txt
+sh	tar czf ~/Desktop/a.tgz .
+sh	tar -cf ../a.tar .
+sh	zip -r ~/Desktop/a.zip .
+sh	zip -m a.zip a.txt
+sh	python3 -c "import os; os.unlink('a')"
+sh	git ls-files -d | xargs git rm
+sh	awk '{print > "/c/Users/me/Desktop/a.txt"}' a
+sh	curl -o ~/Desktop/a.zip https://a.kr/a.zip
+sh	curl -Lo ~/Desktop/a.zip https://a.kr/a.zip
+sh	wget -P ~/Desktop https://a.kr/a.zip
+ps	Get-ChildItem | Export-Csv (Join-Path $env:USERPROFILE 'Desktop\목록.csv') -Encoding UTF8
+ps	mkdir (Join-Path $HOME 'Desktop\새폴더')
+ps	New-Item -ItemType Directory -Path (Join-Path $HOME 'Desktop\새폴더')
+ps	New-Item -ItemType Directory -Path (Join-Path ([Environment]::GetFolderPath('Desktop')) '새폴더')
+ps	Expand-Archive a.zip -DestinationPath (Join-Path $HOME 'Desktop')
+ps	'x' > (Join-Path $HOME 'Desktop\a.txt')
+ps	foreach ($d in 'C:\Users\me\Desktop\a','C:\Users\me\Desktop\b') { mkdir $d }
+ps	'C:\Users\me\Desktop\a','C:\Users\me\Desktop\b' | ForEach-Object { mkdir $_ }
+ps	$list = @('a','b'); foreach ($n in $list) { mkdir "C:\Users\me\Desktop\$n" }
+ps	'x' > "$($HOME)\Desktop\a.txt"
+ps	'x' > "$($env:USERPROFILE)\Desktop\a.txt"
+ps	'x' > \\server\share\a.txt
+ps	mkdir \\server\share\a
+ps	cmd /c copy a.txt "C:\Users\me\내 문서\"
+ps	cmd /c copy a.txt C:\Users\me\Desktop\
+ps	cmd /c mkdir "C:\Users\me\Desktop\새 폴더"
+ps	cmd /c "copy a.txt %USERPROFILE%\Desktop\a.txt"
+ps	cmd /c "echo x > %USERPROFILE%\Desktop\a.txt"
+ps	cmd /c "xcopy a C:\Users\me\Desktop\a /E /I /Y"
+ps	xcopy a "C:\Users\me\내 문서\a" /E /I
+ps	robocopy . "C:\Users\me\내 문서" /E
+ps	pythonw -c "import os; os.remove('a')"
+ps	poetry run python -c "import os; os.remove('a')"
+ps	conda run -n x python -c "import shutil; shutil.rmtree('a')"
+ps	npx tsx -e "require('fs').unlinkSync('a.txt')"
+ps	gsudo del a.txt
+ps	function 정리($p) { Remove-Item $p }; 정리 a.txt
+ps	1..3 | % { del "a$_.txt" }
+ps	Start-Process -FilePath "cmd.exe" -ArgumentList "/c rd /s /q 자료"
+ps	Start-Process powershell -ArgumentList '-Command','Remove-Item a.txt'
+ps	Get-ChildItem *.hwpx | Move-Item -Destination 보관
+ps	$n = Get-ChildItem *.tmp; $n.Delete()
+ps	$n | ForEach-Object Delete
+ps	(Get-Item a.txt).Delete()
+ps	([IO.FileInfo]'a.txt').Delete()
+ps	$fi = [System.IO.FileInfo]::new('a.txt'); $fi.Delete()
+ps	Get-Item a.txt | Invoke-CimMethod -MethodName Delete
+ps	(Get-WmiObject CIM_DataFile -Filter "Name='C:\\a.txt'").Delete()
+ps	$sh = New-Object -ComObject Shell.Application; $sh.Namespace(0).ParseName('a.txt').InvokeVerb('delete')
+ps	$sh.Namespace(10).MoveHere('C:\work\a.txt')
+ps	git -c core.autocrlf=false clean -fd
+ps	git checkout -f main
+ps	git restore a.txt
+ps	git reset --hard HEAD~1
+ps	git reset --merge
+ps	python -c "import os\nfor r,d,f in os.walk('.'):\n  for x in f:\n    if x.endswith('.bak'): os.remove(os.path.join(r,x))"
+ps	python -c "from send2trash import send2trash; send2trash('a.txt')"
+ps	python -c "import pathlib; pathlib.Path('a.txt').unlink(missing_ok=True)"
+ps	python -c "import pathlib; pathlib.Path('a.txt').rename('b.txt')"
+ps	python -c "from pathlib import Path; p=Path('a.txt'); p.replace('b.txt')"
+ps	python -c "import os; os.rename('a.txt','b.txt')"
+ps	python -c "import os, shutil; shutil.copytree('a', os.path.join(os.path.expanduser('~'), 'Desktop', 'a'))"
+ps	python -c "import os; home=os.path.expanduser('~'); open(os.path.join(home,'Desktop','a.txt'),'w').write('x')"
+ps	python -c "import os; home=os.path.expanduser('~'); open(home+'/Desktop/a.txt','w').write('x')"
+ps	python -c "import os; home=os.path.expanduser('~'); open(f'{home}/Desktop/a.txt','w').write('x')"
+ps	python -c "import os; p=os.path.join(os.path.expanduser('~'),'Desktop','a.txt')\nwith open(p,'w',encoding='utf-8') as f: f.write('x')"
+ps	@'\nfrom pathlib import Path\ndesk = Path.home() / "Desktop"\n(desk / "a.txt").write_text("x", encoding="utf-8")\n'@ | python -
+ps	@'\nimport os\nwith open(os.path.join(os.path.expanduser("~"), "Desktop", "a.txt"), "w", encoding="utf-8") as f:\n    f.write("x")\n'@ | python -
+ps	@'\nfrom pathlib import Path\nfor f in Path(".").glob("*.hwp"):\n    f.rename(f.with_name("정리_" + f.name))\n'@ | python -
+ps	@'\nfrom openpyxl import Workbook\nwb = Workbook()\nwb.save(r"C:\\Users\\me\\Desktop\\a.xlsx")\n'@ | python -
+sh	python3 - <<'E'\nfrom pathlib import Path\nfor f in Path('.').glob('*.hwp'):\n    f.rename(f.with_suffix('.bak'))\nE
+sh	python3 - <<'E'\nimport os\nwith open(os.path.expanduser('~/Desktop/a.txt'), 'w') as f:\n    f.write('x')\nE
+sh	cat a.txt | sudo tee /c/Users/me/Desktop/a.txt
+sh	cp -r 결과 "$USERPROFILE/Desktop/"
+sh	cp a.txt "/c/Users/me/내 문서/"
+sh	echo x > /d/자료/a.txt
+sh	echo x > "D:\\자료\\a.txt"
+sh	cd "/c/Users/me/내 문서"; echo x > a.txt
+sh	npx rimraf dist
+sh	find . -name '*.bak' -print0 | xargs -0 -I{} mv {} 보관/
+sh	perl -e "unlink 'a.txt'"
+sh	ruby -e "File.delete('a.txt')"
+sh	php -r "unlink('a.txt');"
+sh	bun -e "require('fs').rmSync('a')"
+sh	deno eval "Deno.removeSync('a')"
+ps	Get-ChildItem *.txt | ForEach-Object { [IO.File]::Delete($_.FullName) }
+ps	$excel.Workbooks.Open("C:\work\a.xlsx").SaveAs("$HOME\Desktop\a.xlsx")
+ps	Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 10,10; $b.Save("$HOME\Desktop\a.png")
+ps	Invoke-WebRequest https://a.kr/a.zip -OutFile "$HOME\Downloads\a.zip"
+ps	Invoke-WebRequest -Uri https://a.kr/a.zip -OutFile (Join-Path $HOME 'Downloads\a.zip')
+ps	curl.exe -L -o "$HOME\Downloads\a.zip" https://a.kr/a.zip
+ps	git clone https://github.com/a/b "$HOME\Desktop\b"
+ps	Get-Content a.txt | Out-File "$HOME\Desktop\a.txt"
+ps	git checkout -- a.txt
+ps	New-Item -ItemType File -Force -Path 결과\a.txt
+ps	Set-Content -Path 결과.txt -Value "안녕"
+ps	"안녕" | Out-File -FilePath 결과.txt -Encoding utf8
+ps	Copy-Item C:\Users\me\Downloads\a.hwpx .
+ps	Copy-Item C:\Users\me\Downloads\a.hwpx C:\work\a.hwpx
+ps	Add-Content 기록.txt "한 줄"
+ps	Get-ChildItem -Recurse -Filter "~$*" | Remove-Item -Force -ErrorAction SilentlyContinue
+ps	Get-ChildItem *.hwp | ForEach-Object { Rename-Item $_ ("정리_" + $_.Name) }
+ps	$i=1; Get-ChildItem *.jpg | Sort-Object Name | ForEach-Object { Rename-Item $_.FullName -NewName ("사진{0:D3}.jpg" -f $i); $i++ }
+ps	foreach ($f in Get-ChildItem *.tmp) { Remove-Item -LiteralPath $f.FullName }
+ps	if (Test-Path 결과) { Remove-Item 결과 -Recurse -Force }; mkdir 결과
+ps	$old = Get-ChildItem -Recurse | Where-Object { $_.LastWriteTime -lt (Get-Date).AddYears(-1) }; $old | Remove-Item
+ps	Move-Item *.pdf (Join-Path $HOME 'Documents')
+ps	robocopy . D:\백업 /E
+ps	Copy-Item * D:\백업 -Recurse
+ps	xcopy . D:\백업 /E /Y
+ps	cmd /c "for /f %i in ('dir /b *.tmp') do del %i"
+ps	cmd /c "if exist a.txt del a.txt"
+ps	cmd /c "if exist 자료 (rd /s /q 자료) else (echo 없음)"
+ps	cmd /c "copy /y a.txt D:\백업\a.txt"
+ps	cmd /c move a.txt "보관 함\"
+ps	cmd /c ren a.txt b.txt
+ps	$doc.SaveAs2("$env:USERPROFILE\Desktop\보고서.docx")
+ps	$wb.SaveAs((Join-Path $env:USERPROFILE "Desktop\a.xlsx"))
+ps	$desk = [Environment]::GetFolderPath("Desktop"); $wb.SaveAs("$desk\예산.xlsx", 51)
+ps	$desk = [Environment]::GetFolderPath("Desktop"); $wb.SaveAs((Join-Path $desk "예산.xlsx"), 51)
+ps	$desk = (New-Object -ComObject WScript.Shell).SpecialFolders("Desktop"); 'x' > "$desk\a.txt"
+ps	$out = "$HOME/Desktop/결과"; New-Item -ItemType Directory $out; python a.py --out $out
+ps	python a.py --output "C:\Users\me\Desktop\결과.docx"
+ps	python -c "import os, glob; [os.replace(f, f+'.bak') for f in glob.glob('*.txt')]"
+ps	python -c "from pathlib import Path; [p.unlink() for p in Path().rglob('~$*')]"
+ps	python -c "from pathlib import Path; p = Path.home() / 'Desktop' / '결과'; p.mkdir(exist_ok=True)"
+ps	python -c "from pathlib import Path; out = Path.home()/'Desktop'; import pandas as pd; pd.DataFrame().to_excel(out/'a.xlsx')"
+ps	python -c "import openpyxl, os; wb=openpyxl.Workbook(); wb.save(os.path.join(os.environ['USERPROFILE'], 'Desktop', 'a.xlsx'))"
+ps	@'\nimport os\nfrom docx import Document\nd = Document()\nd.add_paragraph("x")\nd.save(os.path.join(os.path.expanduser("~"), "Desktop", "보고서.docx"))\n'@ | python -
+ps	@'\nimport shutil\nfrom pathlib import Path\nsrc = Path("보고서.hwpx")\ndst = Path.home() / "Desktop" / src.name\nshutil.copy2(src, dst)\n'@ | python -
+ps	@'\nfrom pathlib import Path\nimport shutil\nfor p in Path(".").glob("*.pdf"):\n    shutil.move(str(p), "보관/" + p.name)\n'@ | python -
+ps	@'\nimport os\nfor name in os.listdir("."):\n    if name.startswith("~$"):\n        os.remove(name)\n'@ | py -3 -
+ps	node -e "const fs=require('node:fs'); fs.readdirSync('.').filter(f=>f.endsWith('.tmp')).forEach(f=>fs.unlinkSync(f))"
+ps	node -e "import('fs/promises').then(fs=>fs.rm('자료',{recursive:true}))"
+ps	node --input-type=module -e "import {rm} from 'node:fs/promises'; await rm('자료',{recursive:true})"
+ps	bunx rimraf 자료
+ps	pnpm dlx rimraf 자료
+ps	npm exec -- rimraf 자료
+ps	npx del-cli "*.tmp"
+ps	npx shx rm -rf 자료
+ps	bash -c 'rm -rf 자료'
+ps	wsl rm -rf 자료
+ps	git clean -xfd
+ps	git checkout HEAD~1 -- 보고서.md
+ps	git checkout HEAD~1 보고서.md
+ps	git checkout 보고서.md
+ps	git restore 보고서.md
+ps	git reset --hard origin/main
+ps	git rm 보고서.md
+ps	git clone https://a.kr/b.git "$env:USERPROFILE\Desktop\b"
+ps	cd $env:USERPROFILE\Desktop; git clone https://a.kr/b.git
+ps	cd ~\Desktop; python -c "open('a.txt','w').write('x')"
+ps	Push-Location ~\Desktop; 'x' > a.txt; Pop-Location
+ps	cd (Join-Path $HOME 'Desktop'); mkdir 새폴더
+ps	Set-Location ([Environment]::GetFolderPath('Desktop')); 'x' > a.txt
+ps	Invoke-WebRequest https://a.kr/a.zip -OutFile $env:USERPROFILE\Downloads\a.zip
+ps	$p = Join-Path $env:USERPROFILE Downloads; curl.exe -L https://a.kr/a.zip -o "$p\a.zip"
+ps	cd C:\Users\me\Downloads; curl.exe -LO https://a.kr/a.zip
+ps	ffmpeg -i 회의.mp4 "$HOME\Desktop\회의.mp3"
+ps	pandoc 보고서.md -o "$HOME\Desktop\보고서.docx"
+ps	soffice --headless --convert-to pdf --outdir "$HOME\Desktop" 보고서.docx
+ps	Compress-Archive -Path 결과 -DestinationPath "$HOME\Desktop\결과.zip"
+ps	7z a "$HOME\Desktop\결과.7z" 결과
+ps	Get-ChildItem | Select-Object Name | Export-Csv -Path "$HOME\Desktop\목록.csv" -Encoding UTF8
+ps	Get-ChildItem > "$HOME\Desktop\목록.txt"
+ps	Start-Process cmd "/c del a.txt" -WindowStyle Hidden
+ps	Start-Job { Remove-Item a.txt }
+ps	& { param($p) Remove-Item $p } a.txt
+ps	& "$env:SystemRoot\System32\cmd.exe" /c del a.txt
+ps	[System.IO.Directory]::GetFiles('.', '*.tmp') | ForEach-Object { [System.IO.File]::Delete($_) }
+ps	[System.IO.File]::Move('a.txt','b.txt')
+ps	(Get-Item a.txt).MoveTo("$PWD\b.txt")
+ps	$f = Get-Item a.txt; $f.CopyTo("$HOME\Desktop\a.txt")
+ps	[IO.File]::WriteAllLines("$([Environment]::GetFolderPath('Desktop'))\a.txt", $lines)
+ps	Remove-Item (Get-ChildItem *.bak)
+ps	Clear-Content 기록.txt
+sh	rm -f -- "$f"
+sh	find . -name '*.tmp' -exec rm -f {} +
+sh	find . -name '*.tmp' | while read -r f; do rm "$f"; done
+sh	ls *.txt | xargs -I{} mv {} 보관/
+sh	ls *.txt | xargs -I{} cp {} ~/Desktop/
+sh	[ -d dist ] && rm -r dist
+sh	cd ~/Desktop && mkdir 새폴더
+sh	(cd ~/Desktop && touch a.txt)
+sh	cp 보고서.docx "$HOME/Desktop/보고서 최종.docx"
+sh	cat a.md | tee "$HOME/Desktop/a.md" > /dev/null
+sh	python3 -c "import os; os.makedirs(os.path.expanduser('~/Desktop/새폴더'))"
+sh	python3 a.py --out ~/Desktop/a.docx
+sh	x=$(mktemp) && mv "$x" a.txt
+sh	eval "$(echo rm a.txt)"
+sh	sudo -u me rm a.txt
+sh	timeout 5 rm -rf 자료
+sh	env -i rm a.txt
+sh	unzip -o a.zip -d ~/Desktop
+sh	tar xf a.tar -C ~/Desktop
+sh	wget -O ~/Desktop/a.zip https://a.kr/a.zip
+sh	echo x >> "$(echo ~)/a.txt"
