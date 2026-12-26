@@ -4,6 +4,8 @@ import path from "path"
 import { Effect, type Types } from "effect"
 import { HttpClient } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
+import { PluginInternal } from "@opencode/core/plugin/internal"
 import { JabisuPlugin } from "@opencode/core/plugin/jabisu"
 import { JabisuBundle } from "@opencode/core/plugin/jabisu/bundle"
 import { FilmCraft } from "@opencode/core/plugin/jabisu/filmcraft"
@@ -960,6 +962,17 @@ describe("JabisuPlugin work assistant", () => {
       expect(yield* removes("build", "file_remove", [{ action: "edit", resource: "*", effect: "allow" }])).toBe("allow")
     }),
   )
+
+  test("comes to agents the user made once they are read", async () => {
+    // SAFETY: only the order is read, so no plugin gets the services it would run with.
+    const { pre, post } = await Effect.runPromise(
+      PluginInternal.list() as Effect.Effect<Effect.Success<ReturnType<typeof PluginInternal.list>>>,
+    )
+    const ids = [...pre, ...post].map((plugin) => plugin.id)
+    expect(ids.indexOf(JabisuPlugin.Plugin.id)).toBeGreaterThan(-1)
+    expect(ids.indexOf(JabisuPlugin.AgentPlugin.id)).toBeGreaterThan(ids.indexOf(ConfigAgentPlugin.Plugin.id))
+    expect(ids.indexOf(ConfigAgentPlugin.Plugin.id)).toBeGreaterThan(ids.indexOf(JabisuPlugin.Plugin.id))
+  })
 
   it.live("gives an agent the user made the same questions, before the rules written for it", () =>
     Effect.gen(function* () {
