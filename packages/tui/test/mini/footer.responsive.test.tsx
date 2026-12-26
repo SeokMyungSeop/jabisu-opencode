@@ -212,6 +212,11 @@ test.each([false, true])(
   async (mono) => {
     const app = await setup(mono)
     const title = "\u6a21\u578b\u6d4b\u8bd5 Alpha"
+    // The menu sorts in the computer's language: Chinese characters come after Latin ones in English, before in Korean.
+    const labels = [
+      title,
+      ...Array.from({ length: 21 }, (_, index) => `Model ${String(index + 1).padStart(2, "0")}`),
+    ].sort((a, b) => a.localeCompare(b))
     try {
       app.footer.event({
         type: "models",
@@ -235,10 +240,11 @@ test.each([false, true])(
       app.mockInput.pressEnter()
       await app.settle()
       for (const [key, text] of [
-        ["HOME", "Model 01"],
-        ["ARROW_DOWN", "Model 02"],
-        ["ARROW_UP", "Model 01"],
-        ["END", title],
+        ["HOME", labels[0]!],
+        ["ARROW_DOWN", labels[1]!],
+        ["ARROW_UP", labels[0]!],
+        ["END", labels.at(-1)!],
+        [labels[0] === title ? "HOME" : "END", title],
       ]) {
         app.mockInput.pressKey(key)
         await app.settle()
