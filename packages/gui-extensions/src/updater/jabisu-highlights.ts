@@ -17,6 +17,11 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
         description:
           "웹 주소를 막는 규칙을 정해 두었다면, AI가 짠 코드가 인터넷에 접속할 때와 다른 주소로 넘어갈 때도 같은 규칙을 지켜요. 규칙을 정한 적이 없으면 전처럼 쓰면 돼요.",
       },
+      {
+        title: "OpenCode 무료 모델은 뺐어요",
+        description:
+          "원작 OpenCode가 주는 무료 모델은 이제 목록에 나오지 않아요. 키 없이 쓰려면 「자비수 계정」으로 로그인하거나 「자비수 무료 LLM 콘솔」을 고르세요. 전에 나눈 대화는 그대로 있고, 입력창 아래에서 다른 모델을 고르면 이어서 쓸 수 있어요.",
+      },
     ],
   },
   {

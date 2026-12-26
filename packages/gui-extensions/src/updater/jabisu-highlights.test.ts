@@ -51,6 +51,7 @@ describe("자비수 highlights after an update", () => {
     expect(highlightsSince("1.6.1", "1.6.2").map((item) => item.title)).toEqual([
       "어디서나 자비수를 불러요",
       "막아 둔 주소는 어떤 길로도 열지 않아요",
+      "OpenCode 무료 모델은 뺐어요",
     ])
   })
 

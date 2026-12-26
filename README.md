@@ -12,6 +12,20 @@
 
 > **엣지(Edge)에서 내려받기가 막히면**: 다운로드 목록에서 그 파일의 `…`(추가 작업) → **유지** → **더 보기** → **그래도 계속**을 눌러요. 설치 파일에 서명 인증서가 없어서 나오는 안내예요. 크롬에서는 그냥 받아져요.
 
+<p align="center">
+  <img src="docs/jabisu/screen.png" alt="자비수 화면: 주민 불편 신고 처리 절차를 4단계 표로 정리해 준 답" width="860" />
+</p>
+
+**말로 부탁하면 보고서·회의록·법령 찾기까지 해 주는 Windows용 AI 앱이에요.** 코딩을 몰라도 쓸 수 있고, 파일을 지우거나 작업실 밖을 고치기 전에는 먼저 물어봐요.
+
+이런 일을 맡겨요.
+
+- 「이 내용으로 결과보고서 만들어 줘」 → 기관 양식의 한글(.hwpx) 파일
+- 「이 녹음으로 회의록 써 줘」 → 시간과 화자를 붙인 받아쓰기와 회의록(OpenRouter 연결 필요)
+- 「이 조례의 근거 법령 찾아 줘」 → 국가법령정보센터 원문에서 찾은 조문(무료 인증키 필요)
+- 「민원 처리 절차를 그림으로 만들어 줘」 → 보고서에 넣는 PNG 그림
+- 「작년 공사 계획서 찾아 줘」 → 정해 둔 업무 폴더에서 파일 찾기
+
 자비수는 오픈소스 AI 코딩 도우미 [OpenCode](https://github.com/anomalyco/opencode)의 데스크톱 앱을 바탕으로,
 몇 가지 기능을 더하고 이름과 모습을 바꾼 Windows용 앱이에요.
 
@@ -19,7 +33,7 @@
 
 ## 설치
 
-1. [Releases](https://github.com/SeokMyungSeop/jabisu-opencode/releases/latest)에서 `Jabisu-Setup-<버전>-x64.exe`(예: `Jabisu-Setup-1.6.1-x64.exe`)를 내려받아요.
+1. [Releases](https://github.com/SeokMyungSeop/jabisu-opencode/releases/latest)에서 `Jabisu-Setup-<버전>-x64.exe`(예: `Jabisu-Setup-1.6.2-x64.exe`)를 내려받아요.
 2. 내려받은 파일을 실행하면 자비수를 소개하는 설치 화면이 나와요. **다음 → 설치 → 마침**을 누르면 바탕화면과 시작 메뉴에 **자비수**가 생겨요(1.5.10까지는 실행하면 바로 깔렸어요).
 
 - Windows 10/11 64비트용이에요. 관리자 권한 없이 내 사용자 폴더에 설치돼요.
@@ -70,7 +84,8 @@
 | 내 EXAONE 키 연결 | LG AI연구원의 K-EXAONE 2.5(`k-exaone_v2.5`)를 내 키로 써요. [exaone.ai](https://exaone.ai)에서 API 키를 발급받아 「AI 연결」(**설정 → 공급자**)의 EXAONE에 붙여 넣어요. 키는 발급일부터 30일 동안 쓸 수 있고, 끝나면 다시 발급해 붙여 넣어요. 무료 LLM 콘솔에는 들어 있지 않아요 |
 | OpenRouter 추천 | 설정 → 공급자, 모델 고르기에서 무료 콘솔과 자비수 계정 아래에 OpenRouter가 「추천」으로 나와요(키 하나로 여러 회사 모델을 쓰고, 음성 받아쓰기에도 필요해요). 처음 켰을 때 뜨는 연결 창에서 뒤로 가면 OpenRouter를 고를 수 있어요 |
 | 산울 디자인 | 연초록 바탕과 짙은 숲색(「새 작업실」 단추, 고른 대화)을 쓰는 기본 테마 「산울」과 Pretendard 글꼴을 써요. **설정 → 환경 설정**에서 다른 테마로 바꿀 수 있어요. 화면 움직임은 평소엔 짧고 차분하게(0.25초 안), 일이 끝난 순간에만 체크 표시로 작게 반겨요(진행 흐름이 끝났을 때, 문서 파일이 다 만들어졌을 때, 받아쓰기가 끝났을 때). Windows에서 애니메이션 효과를 꺼 두면 움직이지 않아요 |
-| 안전 장치 | AI가 작업실 밖 파일을 고치거나 만들 때, 파일을 지우거나 옮기거나 쓰는 명령(Remove-Item, del, Move-Item, Set-Content, `> C:\…` 등)을 쓸 때는 먼저 물어봐요. 다른 프로그램으로 감싼 명령(`powershell -Command …`, `cmd /c del …`)도 물어보고, 거절하면 다른 방법으로 우회하지 않아요. 파일을 찾을 때는 업무 폴더와 작업실에서만 찾고 개인 폴더 전체를 뒤지지 않아요. 읽기와 작업실 안에서 고치기는 바로 해요. 설정의 「권한 자동 수락」을 켜도 이 질문들은 꼭 사람에게 묻고, 자동 수락이 켜져 있으면 입력창에 「자동 수락 켜짐」이 보여요(누르면 끌지 묻는 창이 떠요). 원본 OpenCode는 기본으로 모두 허용이에요 |
+| 자비수 바로 부르기 | 다른 프로그램을 쓰다가 **Ctrl+Alt+J**를 누르면 자비수가 앞에 나오고, 한 번 더 누르면 들어가면서 쓰던 창으로 돌아가요. 시계 옆 자비수 아이콘으로도 열어요. **설정 → 환경 설정 → 자비수 바로 부르기**에서 단축키를 바꾸거나 끄고, 창을 닫아도 뒤에서 기다리기와 윈도우를 켤 때 준비하기를 켜요(둘 다 처음에는 꺼져 있어요, 1.6.2부터) |
+| 안전 장치 | AI가 작업실 밖 파일을 고치거나 만들 때, 파일을 지우거나 옮기거나 쓰는 명령(Remove-Item, del, Move-Item, Set-Content, `> C:\…`, `[System.IO.File]::Delete(…)` 등)을 쓸 때는 먼저 물어봐요. 다른 프로그램으로 감싼 명령(`powershell -Command …`, `cmd /c del …`)도 물어보고, 거절하면 다른 방법으로 우회하지 않아요. 파일을 찾을 때는 업무 폴더와 작업실에서만 찾고 개인 폴더 전체를 뒤지지 않아요. 읽기와 작업실 안에서 고치기는 바로 해요. 설정의 「권한 자동 수락」을 켜도 이 질문들은 꼭 사람에게 묻고, 자동 수락이 켜져 있으면 입력창에 「자동 수락 켜짐」이 보여요(누르면 끌지 묻는 창이 떠요). 원본 OpenCode는 기본으로 모두 허용이에요 |
 | 그려서 설명하기 | "휴가 신청이 승인되기까지의 절차를 그림으로 설명해 줘"처럼 말하거나 새 대화의 **그려서 설명하기** 칩을 누르면, 손그림 같은 그림을 그리고 단추로 한 단계씩 따라가며 볼 수 있어요. 처음 한 번은 그림 도구(약 28MB)를 내려받아도 되는지 묻고, 허락하면 받아서 켜요. 그림은 작업실의 `그림` 폴더에 HTML 파일로 남고 앱 안의 브라우저로 열려요 |
 | 행정 그림 그리기 | "민원 처리 절차를 보고서에 넣을 그림으로 만들어 줘"처럼 말하면 절차도·조직도·연표·비교 그림·체계도·숫자 카드·작은 차트를 그려요. AI가 그림을 SVG 코드로 직접 그려서 한글 글자가 쓴 그대로 정확하게 나오고, 같은 이름의 PNG(인쇄용 300dpi)를 PC 안에서 만들어 한글·파워포인트 문서에 넣어요. 그림은 작업실의 `그림` 폴더에 SVG 원본과 PNG가 함께 남아 나중에 고칠 수 있어요. 인터넷으로 아무것도 보내지 않아요(1.6.1) |
 | 우리말 화면 용어 | 스킬은 **일머리**, MCP는 **일손빌림**, 플러그인은 **일머리묶음**이라고 불러요. 화면 글자만 바뀌었고 폴더·파일·설정 이름(`skills`, `/mcp` 등)은 그대로예요 |
@@ -193,7 +208,7 @@ git clone -b jabisu https://github.com/SeokMyungSeop/jabisu-opencode.git
 cd jabisu-opencode
 bun install
 
-export OPENCODE_CHANNEL=jabisu OPENCODE_VERSION=1.6.1
+export OPENCODE_CHANNEL=jabisu OPENCODE_VERSION=1.6.2
 export OPENCODE_CLI_DIST="$(cygpath -w "$PWD/packages/cli/dist")"
 
 # 1. 엔진(CLI): 앱이 구형 CPU 호환판을 넣어요
@@ -203,7 +218,7 @@ export OPENCODE_CLI_DIST="$(cygpath -w "$PWD/packages/cli/dist")"
 cd packages/desktop
 bun ./scripts/prepare.ts            # 엔진·아이콘을 넣고 package.json 버전을 바꿔요
 ./node_modules/.bin/electron-vite build
-bun run package:win                 # → packages/desktop/dist/Jabisu-Setup-1.6.1-x64.exe
+bun run package:win                 # → packages/desktop/dist/Jabisu-Setup-1.6.2-x64.exe
 git checkout -- package.json        # prepare.ts가 바꾼 버전을 되돌려요
 ```
 
