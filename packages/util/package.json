@@ -33,7 +33,7 @@
   },
   "scripts": {
     "build": "bun run script/build.ts",
-    "test": "bun test --only-failures",
+    "test": "bun test --only-failures --path-ignore-patterns='**/no-timeout-fetch.test.ts' && bun test --only-failures src/no-timeout-fetch.test.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:dist": "bun run build && bun typecheck --project tsconfig.dist.json"
   },
