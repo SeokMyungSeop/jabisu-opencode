@@ -21,8 +21,8 @@ export type Options = {
 // Commands that delete, move or rename wherever they point, that write as `Set-Content` does, or that run a hidden text.
 const ASKED = new Set([
   ...["remove-item", "rm", "rmdir", "rd", "del", "erase", "ri", "unlink", "shred", "truncate", "remove-itemproperty"],
-  ...["rimraf", "del-cli", "trash", "trash-put"],
-  ...["move-item", "mv", "move", "mi", "rename-item", "ren", "rni"],
+  ...["rimraf", "del-cli", "trash", "trash-put", "sdelete"],
+  ...["move-item", "mv", "move", "mi", "rename-item", "ren", "rename", "rni"],
   ...["clear-content", "clc", "clear-item", "clear-recyclebin"],
   ...["set-content", "add-content", "out-file", "copy-item", "ac"],
   ...["invoke-expression", "iex"],
@@ -42,6 +42,7 @@ const VALUED =
   /^(?:-[nupks]|--(?:name|prefix|user|project|with|python|from|package|directory|signal|kill-after|env-file))$/
 // Commands that start another one given as their arguments.
 const STARTERS = new Set(["xargs", "parallel", "start-process", "saps", "start", "schtasks", "forfiles", "wsl"])
+const ALIASES = new Set(["set-alias", "new-alias", "sal", "nal", "alias"])
 const SHELLS = new Set(["cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash"])
 const MOVES = new Set(["cd", "chdir", "pushd", "push-location", "set-location", "sl"])
 const LANGUAGE = /^(?:pythonw?|pyw?|node|bun|deno|tsx|ts-node|ruby|perl|php)[\d.]*$/
@@ -49,7 +50,7 @@ const LANGUAGE = /^(?:pythonw?|pyw?|node|bun|deno|tsx|ts-node|ruby|perl|php)[\d.
 // Commands that write to the last file named, to every file named, or into the folder they run in.
 const LAST = new Set([
   ...["cp", "copy", "cpi", "xcopy", "install", "ln", "rsync", "scp", "compress-archive"],
-  ...["ffmpeg", "magick", "convert"],
+  ...["ffmpeg", "magick", "convert", "ditto"],
 ])
 const EVERY = new Set(["tee", "tee-object", "epcsv", "touch", "mkdir", "md", "set-item", "start-transcript"])
 const UNPACK = new Set(["tar", "unzip", "expand-archive"])
@@ -57,14 +58,20 @@ const DOWNLOAD = new Set(["invoke-webrequest", "iwr", "curl", "wget", "start-bit
 // Commands whose `-o` or `-d` does not name a file to write.
 const READERS = new Set(["grep", "egrep", "fgrep", "rg", "ls", "ps", "ssh", "findstr", "select-string", "sls"])
 const TARGET =
-  /^(?:-[ocd]|--(?:output|out|dest(?:ination)?|target)(?:-?(?:dir|directory|file|document|path))?|--directory|--directory-prefix|-out(?:file|put\w*)|-dest\w*)$/i
+  /^(?:-[ocd]|--(?:[a-z]+-)?(?:output|out|dest(?:ination)?|target)(?:-?(?:dir|directory|file|document|path))?|--directory|--directory-prefix|-out(?:file|put\w*)|-dest\w*)$/i
 
 const METHODS = [
   /(?:::|\.)\s*\(?\s*(?:Delete(?:File|Folder|Directory)?|Move(?:To|File|Folder|Directory|Here))\s*\)?\s*(?:\(|\.\s*Invoke)/i,
   /::\s*Move\s*\(/i,
   /File\]\s*::\s*Replace\s*\(/i,
   /InvokeVerb\s*\(\s*(?:delete|cut)/i,
+  /::\s*Rename(?:File|Directory)\s*\(/i,
 ]
+// A row, a slide or a paragraph deleted in an open document is no file.
+const IN_DOCUMENT =
+  /\b(?:Rows|Columns|Cells|Range|Sheets|Worksheets|Slides|Shapes|Paragraphs|Tables|Bookmarks|Comments|Hyperlinks|Sections)\b(?:\s*\([^()]*\))?(?:\s*\.\s*\w+(?:\([^()]*\))?){0,3}\s*\.\s*Delete\s*\(/gi
+// Text run as a command, read whole when it names one that asks.
+const RUNS_TEXT = /&\s*[$(]|InvokeScript\s*\(|\[scriptblock\]\s*::\s*Create\s*\(/i
 // Calls that write a file, with which of their arguments name it.
 const WRITES: [RegExp, number[]][] = [
   [/(?:File|Directory|FileSystem)\]\s*::\s*Copy\w*\s*\(/gi, [1]],
@@ -73,6 +80,7 @@ const WRITES: [RegExp, number[]][] = [
   [/\.\s*(?:CopyFile|CopyFolder|DownloadFile)\s*\(/gi, [1]],
   [/\.\s*(?:CopyTo|Save|SaveAs\w*|SaveCopyAs|SaveToFile|CreateTextFile|CreateFolder|CreateShortcut)\s*\(/gi, [0]],
   [/\.\s*ExportAsFixedFormat\d?\s*\(/gi, [0, 1]],
+  [/\$\w+\s*::\s*(?:WriteAll\w*|AppendAll\w*)\s*\(/gi, [0]],
   [/StreamWriter\]?(?:\s*::\s*new)?\s*\(/gi, [0]],
   [/\bNamespace\s*\((?=[^\n]*CopyHere)/gi, [0]],
 ]
@@ -86,7 +94,8 @@ const SCRIPT = [
   /\bfrom\s+(?:os|shutil)\s+import\s+[^\n;]*\b(?:remove|unlink|rmdir|rename|replace|rmtree|move)\b/,
   /\.\s*(?:unlink|rmdir)(?:Sync)?\s*\(/,
   /\b(?:rm|unlink|rmdir|rename|truncate)Sync\s*\(/,
-  /\bfs\b[\w/'")\s]*(?:\.\s*promises\s*)?\.\s*(?:rm|rename|truncate)\s*\(/,
+  /\bfs\b[\w/'")\s-]*(?:\.\s*promises\s*)?\.\s*(?:rm|rename|truncate|remove|move|emptyDir)(?:Sync)?\s*\(/,
+  /\bBun\s*\.\s*file\s*\([^)]*\)\s*\.\s*(?:delete|unlink)\s*\(/,
   /\{[^{}]*\b(?:rm|unlink|rmdir|rename|truncate)\b[^{}]*\}\s*(?:=\s*(?:await\s+)?(?:require|import)\s*\(|from)\s*['"](?:node:)?fs\b/,
   /\(\s*['"]os['"]\s*\)\s*\.\s*(?:remove|unlink|rmdir|rename|replace)\s*\(/,
   /\bDeno\s*\.\s*(?:remove|rename)(?:Sync)?\s*\(/,
@@ -96,21 +105,32 @@ const SCRIPT = [
 // Perl and PHP call these by name alone.
 const PLAIN_SCRIPT = /\b(?:unlink|rmdir|rename|rmtree)\b/
 const SCRIPT_RUNS = /\bsubprocess\b|\bos\s*\.\s*(?:system|popen)\b|child_process|\bBun\s*\.\s*(?:\$|spawn)/
+// Other names a script gives a module: `import os as o`, `const fsp = require("fs/promises")`, `import("fs").then((m) =>`.
+const RENAMED = [
+  /\bimport\s+(?<module>os|shutil|pathlib|subprocess)\s+as\s+(?<name>\w+)/g,
+  /\b(?:const|let|var)\s+(?<name>\w+)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"](?:node:)?(?<module>fs)\b/g,
+  /\bimport\s+(?:\*\s*as\s+)?(?<name>\w+)\s+from\s*['"](?:node:)?(?<module>fs)\b/g,
+  /\{\s*promises\s*:\s*(?<name>\w+)\s*\}\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"](?:node:)?(?<module>fs)\b/g,
+  /\bimport\s*\(\s*['"](?:node:)?(?<module>fs)\b[^)]*\)\s*\.\s*then\s*\(\s*\(?\s*(?<name>\w+)/g,
+]
 const PATHS = /\bPath\b|\b(?:iterdir|glob|scandir)\s*\(/
 const SCRIPT_RENAME = /\.\s*(rename|replace)\s*\(/g
 // Calls that write to their first argument, or to the second when the name says they copy.
 const SCRIPT_WRITES =
-  /(?:\b(open|copy|copy2|copyfile|copytree|cp|cpSync|copyFile(?:Sync)?|urlretrieve|unpack_archive|make_archive|makedirs|mkdir|mkdirSync|savefig|ZipFile|ExcelWriter|SaveAs\d?|(?:write|append)File(?:Sync)?|createWriteStream|file_put_contents|Bun\s*\.\s*write)|\.\s*(?:save|to_excel|to_csv|to_json|to_html|to_parquet|to_pickle|extractall))\s*\(/g
-const SECOND = /^(?:cop|cp|urlretrieve)/
+  /(?:\b(open|copy|copy2|copyfile|copytree|cp|cpSync|copyFile(?:Sync)?|urlretrieve|unpack_archive|make_archive|makedirs|mkdir|mkdirSync|savefig|ZipFile|ExcelWriter|Canvas|SaveAs\d?|savetxt|imwrite|imsave|toFile|link|symlink|xlsxwriter\s*\.\s*Workbook|(?:write|append)File(?:Sync)?|createWriteStream|file_put_contents|Bun\s*\.\s*write)|\.\s*(?:save|to_excel|to_csv|to_json|to_html|to_xml|to_markdown|to_parquet|to_pickle|write_html|write_image|output|extractall))\s*\(/g
+const SECOND = /^(?:cop|cp|urlretrieve|link|symlink)/
 const SCRIPT_PATHS = /\.\s*(write_text|write_bytes|mkdir|touch|open)\s*\(/g
 const WRITING = /^(?:mode\s*=\s*)?[a-z]*(['"])[^'"]*[wax+]/i
 
 const HOME = /GetFolderPath|SpecialFolders|expanduser|Path\s*\.\s*home|homedir|USERPROFILE|environ\W+(?:get\W+)?HOME\b/i
+// The folder above the one the command runs in.
+const ABOVE =
+  /(?:\$PWD\b|\bpwd\b|Get-Location|Get-Item\s+\.)[^;\n]{0,80}(?:-Parent\b|\.Parent\b)|dirname\(\s*os\.getcwd|\bcwd\(\)\s*\.\s*parent\b/i
 const TEMP = /^(?:\$\{?env:te?mp\b|%te?mp%|\$\{?TMPDIR\b|\/tmp(?:\/|$))/i
 const NOWHERE = /^(?:\$null|nul|\/dev\/\w+)$/i
 // A file's own name, which says nothing of the folder it is in.
 const LEAF =
-  /\bSplit-Path\b[^()|;]{0,300}-Leaf\b|\b(?:GetFileName(?:WithoutExtension)?|GetExtension|basename)\s*\((?:[^()]|\([^()]*\))*\)|[$\w]+(?:\.\w+)*\.(?:Name|BaseName|Extension|stem|suffix)\b(?!\s*\()/gi
+  /\bSplit-Path\b[^()|;]{0,300}-Leaf\b|\b(?:GetFileName(?:WithoutExtension)?|GetExtension|basename)\s*\((?:[^()]|\([^()]*\))*\)|(?<![$\w.])[$\w]+(?:\.\w+)*\.(?:Name|BaseName|Extension|stem|suffix)\b(?!\s*\()/gi
 
 // What stands in a word for a value in brackets, with the text in them after it.
 const VALUE = "\u0001"
@@ -121,7 +141,7 @@ const LEAVE = "\u0003"
 const POWERSHELL_TOKEN =
   /(?<text>@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*")|(?<skip><#[\s\S]*?#>|(?<![^\s;|&(){}])#[^\n]*|`\r?\n|[ \t\r]+)|(?<write>(?:(?<![^\s;|&(){}])[\d*])?>{1,2}(?<stream>&\d)?)|(?<end>[;|&(){}\n])|(?<open>['"])|(?<plain>\$\{[^}\n]*\}|`[\s\S]|[^\s;|&(){}'"`>$]+|[\s\S])/g
 const POSIX_TOKEN =
-  /(?<text>'[^']*'|"(?:[^"\\]|\\[\s\S])*")|(?<skip>(?<![^\s;|&(){}`])#[^\n]*|\\\r?\n|[ \t\r]+)|(?<write>(?:(?<![^\s;|&(){}`])[\d&])?>{1,2}\|?(?<stream>&\d)?)|(?<read><{1,3})|(?<end>[;|&(){}`\n])|(?<open>['"])|(?<plain>\$\{[^}\n]*\}|\\[\s"']|[^\s;|&(){}'"`><\\$]+|[\s\S])/g
+  /(?<text>'[^']*'|"(?:[^"\\]|\\[\s\S])*")|(?<skip>(?<![^\s;|&(){}`])#[^\n]*|\\\r?\n|[ \t\r]+)|(?<write>(?:(?<![^\s;|&(){}`])[\d&])?>{1,2}\|?(?<stream>&\d)?)|(?<read><{1,3})|(?<end>[;|&(){}`\n])|(?<open>['"])|(?<plain>\$\{[^}\n]*\}|\\[\s"';&|(){}]|[^\s;|&(){}'"`><\\$]+|[\s\S])/g
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][\w.-]*)\1([^\n]*)\n([\s\S]*?)(?:\n[ \t]*\2(?=\s|$)|$)/g
 
 /** A command's name without its folder, `.exe` or the `@` of a batch file, and without a switch written onto it. */
@@ -161,6 +181,23 @@ function argumentsAt(whole: string, open: number) {
     }
   }
   return [...found, text.slice(start).trim()]
+}
+
+/** The value given at `start`: to the end of its line, or to where a bracket opened in it closes. */
+function valueAt(whole: string, start: number) {
+  const text = whole.slice(start, start + NEAR)
+  let depth = 0
+  for (let index = 0; index < text.length; index++) {
+    const letter = text[index]
+    if (letter === "'" || letter === '"') {
+      const close = text.indexOf(letter, index + 1)
+      const line = text.indexOf("\n", index)
+      if (close !== -1 && (line === -1 || close < line)) index = close
+    } else if ("([{".includes(letter)) depth++
+    else if (")]}".includes(letter) && --depth < 0) return text.slice(0, index)
+    else if (depth === 0 && (letter === ";" || letter === "\n")) return text.slice(0, index)
+  }
+  return text
 }
 
 /** What a method is called on, for the dot at `dot`: `(desk / "a.txt")` in `(desk / "a.txt").write_text(…)`. */
@@ -224,7 +261,10 @@ function scan(source: string, options: Options) {
       const here = groups.text.startsWith("@")
       const double = groups.text[here ? 1 : 0] === '"'
       const raw = here ? groups.text.slice(2, -2).trim() : groups.text.slice(1, -1)
-      const content = here ? raw : raw.replaceAll(double ? '""' : "''", double ? '"' : "'")
+      const plain = here ? raw : raw.replaceAll(double ? '""' : "''", double ? '"' : "'")
+      // PowerShell writes a new line in a quoted text as `n.
+      const content =
+        powershell && double ? plain.replace(/`([nrt])/g, (_, letter) => (letter === "t" ? "\t" : "\n")) : plain
       if (here || content.includes("\n")) documents.push(content)
       if (double) {
         nested.push(...content.split("$(").slice(1))
@@ -294,7 +334,9 @@ function scan(source: string, options: Options) {
 }
 
 /** Whether a command would delete, move or overwrite files, or write a file outside the 작업실. */
-export function changes(source: string, options: Options): boolean {
+export function changes(source: string, options: Options, left = { readings: 200, letters: 2_000_000 }): boolean {
+  // Commands within commands are read again for each one around them, so a text made of many is only looked over.
+  if (left.readings-- <= 0) return loose(source)
   const { commands, nested, documents, open, code, restore } = scan(source, options)
   let folder = options.directory
   // Set once the command goes to a folder outside whose path only the shell knows.
@@ -310,8 +352,16 @@ export function changes(source: string, options: Options): boolean {
     if (values) values.push(value)
     else given.set(name.toLowerCase(), [value])
   }
-  for (const [, name, value] of source.matchAll(/(?:\$|\b)(\w+)\s*\+?=(?!=)\s*([^;\n]+)/g)) give(name, value)
-  for (const [, name, value] of source.matchAll(/(?:\$|\b)(\w+)\s+in\s+([^;\n{]+?)(?=\s*(?:[;\n{]|:\s|:?$))/g))
+  for (const match of source.matchAll(/(?<![\p{L}\p{N}_])\$?([\p{L}\p{N}_]+)\s*\+?=(?!=)[ \t]*/gu)) {
+    // A drawing or a packed script has thousands of these, none of them the shell's.
+    if (left.letters <= 0) break
+    const value = valueAt(source, match.index + match[0].length)
+    left.letters -= value.length
+    give(match[1], value)
+  }
+  for (const [, name, value] of source.matchAll(
+    /(?<![\p{L}\p{N}_])\$?([\p{L}\p{N}_]+)\s+in\s+([^;\n{]+?)(?=\s*(?:[;\n{]|:\s|:?$))/gu,
+  ))
     give(name, value)
   // `$_` is what came down the pipe.
   for (const { index } of source.matchAll(/\|\s*(?:%|foreach(?:-object)?)(?![\w-])/gi))
@@ -322,6 +372,22 @@ export function changes(source: string, options: Options): boolean {
         index,
       ),
     )
+
+  // A function's parameters are given what it is called with, wherever each one lands: `function Save($path) { … }`.
+  const functions = new Map<string, string[]>()
+  for (const [, name, listed, inner] of source.matchAll(
+    /\bfunction\s+([\p{L}\p{N}_-]+)\s*(?:\(([^)]*)\))?\s*\{(?:\s*param\s*\(([^)]*)\))?/giu,
+  ))
+    functions.set(
+      name.toLowerCase(),
+      [...`${listed ?? ""} ${inner ?? ""}`.matchAll(/\$([\p{L}\p{N}_]+)/gu)].map((item) => item[1]),
+    )
+  for (const [, name] of options.powershell ? [] : source.matchAll(/(?:^|[\s;&|])([\p{L}\p{N}_-]+)\s*\(\)\s*\{/gu))
+    functions.set(name.toLowerCase(), ["1", "2", "3"])
+  if (functions.size > 0)
+    for (const { words } of commands)
+      for (const parameter of functions.get((words[0] ?? "").toLowerCase()) ?? [])
+        for (const argument of words.slice(1)) give(parameter, `"${argument.replaceAll('"', "")}"`)
 
   // Variables known to hold no place outside, while the folder stays the same.
   let settled = new Set<string>()
@@ -343,17 +409,23 @@ export function changes(source: string, options: Options): boolean {
   }
   type Search = { readonly seen: Set<string>; readonly plain: boolean }
   const place = (written: string, search: Search): boolean => {
-    const value = written.replace(/^\$(?:PWD\b|\{PWD\}|\(pwd\))[\\/]?/i, "./")
+    const value = written.replace(/^\$(?:PWD\b|\{PWD\}|\((?:pwd|Get-Location)\))[\\/]?/i, "./")
     if (NOWHERE.test(value) || TEMP.test(value) || /^[a-z][a-z+.-]+:\/\//i.test(value)) return false
     if (value.includes(VALUE) || value.includes("$("))
       return names(value.replaceAll(VALUE, " "), search) || (abroad() && !/^(?:[a-z]:)?[\\/]/i.test(value))
     if (HOME.test(value) || /^(?:\$\{?(?:HOME\b|env:)|%\w+%)/i.test(value)) return true
-    const variable = /^\$\{?(\w+)\}?(.*)/s.exec(value)
-    if (variable) return !/^\.(?:Name|BaseName|Extension)\b/i.test(variable[2]) && holds(variable[1], search)
+    const variable = /^[$@]\{?([\p{L}\p{N}_]+)\}?(?:\.([\p{L}\p{N}_]+))?/u.exec(value)
+    if (variable) return !isNameOnly(variable[1], variable[2]) && holds(variable[1], search)
     const file = FileAccess.resolvePath(folder, value)
     if (away && file !== FileAccess.resolvePath("/", value)) return true
     return !options.inside(file)
   }
+  /** Whether a variable's property is no place: a file's own name, or anything of `$_` but its path. */
+  const isNameOnly = (name: string, property: string | undefined) =>
+    property !== undefined &&
+    (name === "_"
+      ? !/^(?:FullName|Directory\w*|\w*Path|ToString)$/i.test(property)
+      : /^(?:Name|BaseName|Extension)$/i.test(property))
   /** Whether a variable was given a place outside, itself or through another variable. */
   const holds = (name: string, search: Search): boolean => {
     const key = name.toLowerCase()
@@ -363,31 +435,37 @@ export function changes(source: string, options: Options): boolean {
   }
   /** Whether an expression, such as a call's argument, names a place outside. A script's variables have no `$`. */
   const names = (written: string, search: Search): boolean => {
+    // Too much to follow in the moment a person waits, so the person is asked.
+    left.letters -= written.length + 20
+    if (left.letters < -2_000_000) return true
     const expression = written.replace(LEAF, " ")
-    if (HOME.test(expression)) return true
+    if (HOME.test(expression) || ABOVE.test(expression)) return true
     const literals: string[] = []
     const bare = expression.replace(/(?:\b[rfbu]{1,2})?(["'])(.*?)\1/gi, (_, _quote, value: string) => {
       literals.push(value)
-      return ` ${Array.from(value.matchAll(/\{(\w+)|\$\{?(\w+)/g), (match) => (match[1] ? match[1] : `$${match[2]}`)).join(" ")} `
+      return ` ${Array.from(value.matchAll(/\{([\p{L}\p{N}_]+)|\$\{?([\p{L}\p{N}_]+)/gu), (match) => (match[1] ? match[1] : `$${match[2]}`)).join(" ")} `
     })
     return (
       literals.some((value) => !/^[$%]/.test(value) && place(value.split("$(")[0], search)) ||
       literals.some((value) => /^[$%]/.test(value) && !value.startsWith("$(") && place(value, search)) ||
       bare.split(/[\s,+()[\]{}]+/).some((value) => {
-        if (/^(?:\$\{?(?:HOME\b|env:)|%\w+%|~|[a-z]:[\\/]|[\\/]{2}|\.\.[\\/])/i.test(value)) return place(value, search)
-        const name = (search.plain ? /^\$?([a-z_]\w*)/i : /^\$(\w+)/).exec(value)
-        return name !== null && holds(name[1], search)
+        if (/^(?:\$\{?(?:HOME\b|env:)|%\w+%|~|[a-z]:[\\/]|[\\/]{2}|\.\.(?:[\\/]|$))/i.test(value))
+          return place(value, search)
+        const name = (
+          search.plain
+            ? /^\$?([\p{L}_][\p{L}\p{N}_]*)(?:\.([\p{L}\p{N}_]+))?/u
+            : /^[$@]([\p{L}\p{N}_]+)(?:\.([\p{L}\p{N}_]+))?/u
+        ).exec(value)
+        return name !== null && !isNameOnly(name[1], name[2]) && holds(name[1], search)
       })
     )
   }
 
   const script = (written: string, plain: boolean): boolean => {
-    // `import os as o` gives a module another name.
     const renamed = new Map(
-      Array.from(written.matchAll(/\bimport\s+(os|shutil|pathlib|subprocess)\s+as\s+(\w+)/g), (match) => [
-        match[2],
-        match[1],
-      ]),
+      RENAMED.flatMap((pattern) =>
+        Array.from(written.matchAll(pattern), ({ groups }) => [groups!.name, groups!.module]),
+      ),
     )
     const text = Array.from(renamed).reduce(
       (all, [name, module]) => all.replace(new RegExp(`\\b${name}\\s*\\.`, "g"), `${module}.`),
@@ -401,6 +479,15 @@ export function changes(source: string, options: Options): boolean {
         at: match.index,
         args: argumentsAt(text, match.index + match[0].length - 1),
       }))
+    // `def save(path, text)` and `function save(path)` are given what they are called with, in order.
+    for (const { groups } of [
+      ...text.matchAll(/\b(?:def|function)\s+(?<name>[\p{L}\p{N}_]+)\s*\((?<listed>[^)]*)\)/gu),
+    ].slice(0, 50)) {
+      const parameters = groups!.listed.split(",").map((item) => /[\p{L}\p{N}_]+/u.exec(item)?.[0])
+      for (const { args } of calls(new RegExp(`(?<![\\p{L}\\p{N}_.])(${groups!.name})\\s*\\(`, "gu")))
+        parameters.forEach((parameter, index) => parameter && args[index] && give(parameter, args[index]))
+      settled = new Set()
+    }
     // A text's `replace` takes two values and a table's `rename` takes names of columns; a file's takes one name.
     if (
       PATHS.test(text) &&
@@ -408,25 +495,32 @@ export function changes(source: string, options: Options): boolean {
     )
       return true
     const moved = calls(/\b(chdir)\s*\(/g).some(({ args }) => outside(`${VALUE}${args[0]}`, true))
-    const written_ = (value: string) => moved || outside(`${VALUE}${value}`, true)
+    const writesTo = (value: string) => moved || outside(`${VALUE}${value}`, true)
     return (
       calls(SCRIPT_WRITES).some(({ name, args }) => {
         if ((name === "open" || name === "ZipFile") && !args.slice(1).some((arg) => WRITING.test(arg))) return false
-        return written_(args[name && SECOND.test(name) ? 1 : 0] ?? "")
+        return writesTo(args[name && SECOND.test(name) ? 1 : 0] ?? "")
       }) ||
       calls(SCRIPT_PATHS).some(
-        ({ name, at, args }) => (name !== "open" || WRITING.test(args[0])) && written_(receiverAt(text, at)),
+        ({ name, at, args }) => (name !== "open" || WRITING.test(args[0])) && writesTo(receiverAt(text, at)),
       )
     )
   }
 
   const within = (text: string, shell: "powershell" | "cmd" | "posix") =>
-    changes(text, {
-      ...options,
-      powershell: shell !== "posix",
-      cmd: shell === "cmd",
-      directory: away ? "//outside/folder" : folder,
-    })
+    changes(
+      text,
+      {
+        ...options,
+        powershell: shell !== "posix",
+        cmd: shell === "cmd",
+        directory: away ? "//outside/folder" : folder,
+      },
+      left,
+    )
+
+  // The folders the last `find` looked in, whose files come down the pipe to `xargs`.
+  let found: string[] = []
 
   /** The command after the switches of one such as `sudo -u me`, `timeout 10` or `uv run --with x`. */
   const program = (args: string[]) => {
@@ -455,12 +549,15 @@ export function changes(source: string, options: Options): boolean {
       return false
     }
     // `cmd` has no word between a test and the command: `if exist a.txt del a.txt`.
-    if (options.cmd && name === "if") return args.some((_, index) => judge(args.slice(index)))
+    if (options.cmd && name === "if") return args.some((arg, index) => nameOf(arg) !== "if" && judge(args.slice(index)))
     if (name === "for") return args.includes("do") && judge(args.slice(args.indexOf("do") + 1))
     if (BEFORE.has(name)) return judge(program(args))
     if (RUNS.test(`${name} ${args[0]}`)) return judge(program(args.slice(1)))
     const has = (pattern: RegExp) => args.some((arg) => pattern.test(arg))
     if (ASKED.has(name) || name.startsWith("mkfs.")) return !(options.powershell && has(/^-whatif$/i))
+    if (ALIASES.has(name) || ((name === "source" || name === ".") && args.length === 0))
+      return loose(name === "source" || name === "." ? source : args.join(" "))
+    if (name === "trap") return within(args[0] ?? "", "posix")
     if (name === "eval") return loose(args.join(" ")) || within(args.join(" "), "posix")
     // `x=rm; $x a.txt`
     if (!options.powershell && words[0].startsWith("$") && !words[0].includes(VALUE)) return loose(source)
@@ -468,6 +565,8 @@ export function changes(source: string, options: Options): boolean {
     if (name === "sc") return !/\.exe$/i.test(words[0]) && !SERVICES.has((args[0] ?? "").toLowerCase())
     if (name === "format") return has(/^[a-z]:/i)
     if (name === "reg" || name === "vssadmin") return /^delete$/i.test(args[0] ?? "")
+    if (name === "wmic") return has(/^delete$/i)
+    if (name === "svn" || name === "hg") return args[0] === "revert"
     if (name === "cipher") return has(/^\/w/i)
     if (name === "fsutil") return has(/^(?:setzerodata|delete\w*)$/i)
     if (/^(?:invoke-(?:cim|wmi)method|icim|iwmi)$/.test(name)) return has(/^delete$/i)
@@ -496,7 +595,7 @@ export function changes(source: string, options: Options): boolean {
       )
       if (["clean", "rm", "mv"].includes(args[verb])) return !given("-n", "--dry-run", "--cached")
       if (args[verb] === "restore") return !given("--staged", "-S") || given("--worktree", "-W")
-      if (args[verb] === "reset") return given("--hard", "--merge")
+      if (args[verb] === "reset") return given("--hard", "--merge", "--keep")
       if (args[verb] === "switch") return given("--discard-changes", "-f", "--force")
       // `git checkout a.txt` puts a file back as it was; `git checkout main` goes to a branch.
       if (args[verb] === "checkout")
@@ -511,8 +610,23 @@ export function changes(source: string, options: Options): boolean {
       return any(targets)
     }
     if (name === "find" && has(/^-delete$/)) return true
-    if (name === "find") return args.some((arg, index) => /^-(?:exec|ok)/.test(arg) && judge(args.slice(index + 1)))
+    if (name === "find") {
+      const end = args.findIndex((arg) => arg.startsWith("-"))
+      found = args.slice(0, end === -1 ? args.length : end)
+      const roots = found.length > 0 ? found : ["."]
+      for (let index = 0; index < args.length; index++) {
+        if (!/^-(?:exec|ok)/.test(args[index])) continue
+        // Each command runs to its own `\;` or `+`.
+        const last = args.findIndex((arg, at) => at > index && /^(?:\\?;|\+)$/.test(arg))
+        const run = args.slice(index + 1, last === -1 ? args.length : last)
+        if (roots.some((root) => judge(run.map((item) => (/^\\?\{\\?\}$/.test(item) ? root : item))))) return true
+        if (last === -1) break
+        index = last
+      }
+      return false
+    }
     if (["%", "foreach", "foreach-object"].includes(name) && has(/^(?:Delete|MoveTo)$/i)) return true
+    if (name === "xargs" && !has(/^\{\}$/) && judge([...program(args), ...found])) return true
     if (STARTERS.has(name)) return loose(args.join(" ")) || (name === "xargs" && judge(program(args)))
     if (SHELLS.has(name)) {
       const powershell = name === "powershell" || name === "pwsh"
@@ -533,6 +647,8 @@ export function changes(source: string, options: Options): boolean {
         )
       if (flag >= 0) return within(rest.join(" "), shell)
       if (powershell && !has(/^-f/i)) return within(args.filter((arg) => !arg.startsWith("-")).join(" "), shell)
+      // `… | bash` runs what comes down the pipe.
+      if (args.length === 0 && documents.length === 0 && shell === "posix") return true
       return documents.some((text) => within(text, shell))
     }
 
@@ -558,21 +674,29 @@ export function changes(source: string, options: Options): boolean {
     if ((name === "sed" || name === "perl") && has(/^(?:-\w*i|--in-place)/)) return any(files)
     if (/^g?awk$/.test(name))
       return Array.from(args.join("\n").matchAll(/>\s*"([^"]+)"/g)).some(([, file]) => outside(file))
+    if (name === "mklink") return any(files.slice(0, 1))
+    if (name === "esentutl") return any(args.filter((_, index) => /^\/d$/i.test(args[index - 1] ?? "")))
+    if (name === "docker") return args[0] === "cp" && outside(files.at(-1) ?? "")
     if (name === "zip") return has(/^-\w*m/) || any(files.slice(0, 1))
     if (/^7za?$/.test(name)) {
-      if (/^d$/i.test(args[0] ?? "")) return true
+      if (/^d$/i.test(args[0] ?? "") || has(/^-sdel$/i)) return true
       if (/^[xe]$/i.test(args[0] ?? "")) return any(targets.length > 0 ? targets : ["."])
       return /^[au]$/i.test(args[0] ?? "") && any(files.slice(1, 2))
     }
     if (LAST.has(name)) return any(targets.length > 0 ? targets : [files.length > 1 ? files.at(-1)! : "."])
     if (EVERY.has(name) || name.startsWith("export-")) return any(files)
+    if (name === "tar" && has(/^--remove-files$/)) return true
     if (name === "tar" && /^-{0,2}[a-z]*c/.test(args[0] ?? ""))
       return any(args.slice(args.findIndex((arg) => /^-?\w*f$/.test(arg)) + 1).slice(0, 1))
     if ((name === "tar" && /^-{0,2}[a-z]*t/.test(args[0] ?? "")) || (name === "unzip" && has(/^-[lvtpZ]/))) return false
     if (UNPACK.has(name))
       return any(targets.length > 0 ? targets : name === "expand-archive" && files.length > 1 ? [files[1]] : ["."])
     if (DOWNLOAD.has(name))
-      return any([...targets, ...((name === "curl" && has(/^-\w*O/)) || name === "wget" ? ["."] : [])])
+      return any([
+        ...targets,
+        ...(name === "start-bitstransfer" && targets.length === 0 ? files.slice(1, 2) : []),
+        ...((name === "curl" && has(/^-\w*O/)) || name === "wget" ? ["."] : []),
+      ])
     if (LANGUAGE.test(name) && [args.join("\n"), ...documents].some((text) => script(text, /^p(?:erl|hp)/.test(name))))
       return true
     return !READERS.has(name) && any(targets)
@@ -593,11 +717,11 @@ export function changes(source: string, options: Options): boolean {
   return (
     commands.some((command) => judge(command.words) || command.writes.some((file) => outside(file))) ||
     nested.some((text) => within(text, options.cmd ? "cmd" : options.powershell ? "powershell" : "posix")) ||
-    METHODS.some((pattern) => pattern.test(code)) ||
+    METHODS.some((pattern) => pattern.test(code.replace(IN_DOCUMENT, ""))) ||
     WRITES.some(([pattern, which]) => callsIn(pattern).some((args) => which.some((index) => writes(args[index])))) ||
     callsIn(OPENS).some(opens) ||
     // `& $name …` and `& (Get-Command …)` run a command the text names elsewhere, and a text whose quotes do not close
     // was not read right.
-    ((open || /&\s*[$(]/.test(code)) && loose(source))
+    ((open || RUNS_TEXT.test(code)) && loose(source))
   )
 }

@@ -545,7 +545,7 @@ describe("PatchTool", () => {
             action: "edit",
             resources: ["old/name.txt", "renamed/dir/name.txt"],
             // The question says which files would be gone from where they are.
-            metadata: { kind: "file_remove", removed: ["old/name.txt"] },
+            metadata: { kind: "file_remove", removed: [{ file: "old/name.txt", to: "renamed/dir/name.txt" }] },
           },
         ])
       }),
@@ -561,7 +561,7 @@ describe("PatchTool", () => {
         yield* executeTool(registry, call(`*** Begin Patch\n*** Delete File: gone.txt\n${change}*** End Patch`))
         yield* executeTool(registry, call(`*** Begin Patch\n${change.replace("-a\n+b", "-b\n+c")}*** End Patch`))
         expect(assertions).toMatchObject([
-          { resources: ["gone.txt", "kept.txt"], metadata: { kind: "file_remove", removed: ["gone.txt"] } },
+          { resources: ["gone.txt", "kept.txt"], metadata: { kind: "file_remove", removed: [{ file: "gone.txt" }] } },
           { resources: ["kept.txt"] },
         ])
         expect(assertions[1]?.metadata?.kind).toBeUndefined()

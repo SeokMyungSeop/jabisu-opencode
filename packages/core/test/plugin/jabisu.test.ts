@@ -900,13 +900,19 @@ describe("JabisuPlugin work assistant", () => {
       expect(effect(agents, "explore", "edit", "C:/a.txt")).toBe("deny")
 
       // What the plugin makes of a command, after the agent's own rules and any the user added.
-      const shell = (id: string, command: string, added: Permission.Ruleset = [], metadata = {}) =>
+      const shell = (
+        id: string,
+        command: string,
+        added: Permission.Ruleset = [],
+        metadata = {},
+        resources: string[] = [command],
+      ) =>
         Effect.gen(function* () {
           const rules = [...(agents.find((agent) => agent.id === id)?.permissions ?? []), ...added]
           const event: PermissionEvaluation = {
             sessionID: Session.ID.make("ses_safety"),
             action: "shell",
-            resources: [command],
+            resources,
             metadata: { command, shell: "powershell", ...metadata },
             rules,
             effect: Permission.evaluate("shell", command, rules).effect,
@@ -934,6 +940,11 @@ describe("JabisuPlugin work assistant", () => {
       expect(yield* shell("build", "del a.txt", mine("allow"))).toBe("allow")
       expect(yield* shell("build", "del a.txt", mine("allow", "git *"))).toBe("ask a person")
       expect(yield* shell("build", "del a.txt", mine("deny"))).toBe("deny")
+      // A rule for one command does not speak for a call written after it.
+      const both = "git status; [IO.File]::Delete('a.txt')"
+      const parts = ["git status", both]
+      expect(yield* shell("build", both, mine("allow", "git *"), {}, parts)).toBe("ask a person")
+      expect(yield* shell("build", both, mine("allow"), {}, parts)).toBe("allow")
     }),
   )
 

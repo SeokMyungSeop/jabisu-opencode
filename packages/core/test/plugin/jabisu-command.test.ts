@@ -3,7 +3,7 @@ import path from "path"
 import { JabisuCommand } from "@opencode/core/plugin/jabisu/command"
 import { FSUtil } from "@opencode/util/fs-util"
 
-// The commands four examinations tried on 2026-12-26, one a line: the shell, a tab, and the command with `\n` and `\t`
+// The commands five examinations tried on 2026-12-26, one a line: the shell, a tab, and the command with `\n` and `\t`
 // written out. The lists name Windows folders, so they are read there.
 const cases = async (file: string) =>
   (await Bun.file(path.join(import.meta.dirname, "jabisu-command", file)).text())
@@ -61,6 +61,10 @@ describe.skipIf(process.platform !== "win32")("commands that change files", () =
     changes(Array.from({ length: 1_000 }, () => "$a = $b + $c; $b = $a + $c; $c = $a + $b; mkdir $a").join("\n"))
     changes("gci | % { mkdir $_ }\n".repeat(2_000))
     changes(`python -c "${"open(".repeat(5_000)}"`)
+    changes("powershell -c (".repeat(40))
+    changes(`cmd /c "${"if exist a ".repeat(40)} dir"`)
+    changes("find . -exec ".repeat(40), { powershell: false })
+    changes(`mkdir ("${"QUJD".repeat(8_000)}")`)
     changes(`python -c "Path ${"(a)".repeat(5_000)}.write_text('x')"`)
     changes(`echo ${"가나다 ".repeat(50_000)}`)
     changes(`echo ${"'".repeat(20_001)}`)

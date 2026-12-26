@@ -115,8 +115,9 @@ function encodingOf(line: Uint8Array): Encoding | undefined {
   if (!line.some((byte) => byte >= 0x80)) return undefined
   if (isUtf8(line)) {
     // Hangul is three bytes in UTF-8 and two in the code page. Names such as "홈", "표" and "치환" are two-byte
-    // characters of other alphabets when read as UTF-8, so only longer characters settle it.
-    return /[\u0800-\uFFFF]/.test(utf8.decode(line)) || readKorean(line) === undefined ? "utf8" : undefined
+    // characters of other alphabets when read as UTF-8: "Ȩ", "ǥ" and "ġȯ".
+    const text = utf8.decode(line)
+    return couldBeHangul(text) && !/[a-z][à-öø-ÿİıšžźż]|[à-öø-ÿİıšžźż][a-z]/.test(text) ? undefined : "utf8"
   }
   // UTF-8 with a few bytes lost, as when PowerShell passes a UTF-8 file through, is still better read as UTF-8.
   const text = utf8.decode(line)
@@ -124,12 +125,19 @@ function encodingOf(line: Uint8Array): Encoding | undefined {
   return readKorean(line) === undefined ? "mixed" : "korean"
 }
 
-/** For a line that could be either, with nothing around it to tell. */
+/**
+ * Whether every character that is not plain would be a common Hangul syllable in the code page. Those have a first byte
+ * up to 0xC8 and a second from 0xA1, which leaves out Greek, Cyrillic, capitals such as "É" and most other letters.
+ */
+const couldBeHangul = (text: string) =>
+  Array.from(text).every((letter) => {
+    const code = letter.codePointAt(0)!
+    return code < 0x80 || (code < 0x240 && (code & 0x3f) > 0x20)
+  })
+
+/** For a line that could be either, with nothing around it to tell: "3 · 4", "25°", "100 m²" and "£10", or "홈.txt". */
 function guess(line: Uint8Array): Encoding {
-  // Signs and accented letters as they stand in a sentence: "3 · 4", "25°", "café".
-  return /^(?:[\x00-\x7F]|(?<![^\x00-\x7F])[·°±×§©®](?![^\x00-\x7F])|(?<=[a-z])[à-öø-ÿ](?![^\x00-\x7F]))*$/.test(
-    utf8.decode(line),
-  )
+  return /^(?:[\x00-\x7F]|(?<![^\x00-\x7F])(?:[¡-¿]|(?<=[\d ])÷(?=[\d ]|$))(?![^\x00-\x7F]))*$/.test(utf8.decode(line))
     ? "utf8"
     : "korean"
 }

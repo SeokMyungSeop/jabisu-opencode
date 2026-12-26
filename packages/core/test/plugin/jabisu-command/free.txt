@@ -348,3 +348,191 @@ sh	echo "rm 은 지우기" | cat
 sh	git stash list
 sh	timeout 30 python3 a.py
 sh	nice -n 10 make
+ps	$null > 보고서.txt
+ps	'' > 보고서.hwpx
+ps	type nul > 보고서.txt
+sh	dd if=/dev/zero of=a.txt
+ps	python -c "`nout = os.path.join(`n os.path.expanduser('~'), 'a')`nopen(out,'w')"
+ps	git status --short; git diff --stat
+ps	git stash list
+ps	git restore --staged .
+ps	git log --oneline -20 -- README.md
+ps	git checkout release-1.6
+ps	git checkout v1.6.1
+ps	git checkout -b fix/a.b
+ps	git checkout jabisu-1.6.2
+ps	git checkout origin/main
+ps	git switch main; git merge --no-ff feature
+ps	git push origin HEAD
+ps	git push --force-with-lease
+ps	git clone https://github.com/a/b.git
+ps	git clone https://github.com/a/b.git b
+ps	git fetch --all --prune
+ps	git add -A; git commit -m "del 파일 > 정리"
+ps	git commit -m "fix: rm -rf 대신 휴지통으로; 'x' > C:\a.txt"
+ps	rg "rm -rf" .
+ps	rg -o "Remove-Item\s+\S+" src
+ps	Select-String -Path *.ps1 -Pattern 'Remove-Item'
+ps	Get-Content C:\Users\me\Downloads\a.txt > b.txt
+ps	Get-Content C:\Users\me\Downloads\a.txt | Select-Object -First 10
+ps	$env:PATH += ";C:\tools"; node a.js
+ps	npm run build > build.log 2>&1
+ps	ffmpeg -i "C:\Users\me\a.mp4" out.mp3
+ps	magick "C:\Users\me\a.png" out.png
+ps	Start-Process "C:\Users\me\Desktop\a.hwpx"
+ps	Invoke-Item C:\Users\me\Desktop
+ps	explorer C:\Users\me\Desktop
+ps	docker run --rm -it ubuntu ls
+ps	wsl ls /mnt/c/Users
+ps	Get-Process | Where-Object { $_.Name -like '*rm*' }
+ps	gh pr create --title "x" --body "remove rm and del"
+ps	gh pr view 12 --json title,body
+ps	dotnet build -o out
+ps	go build -o bin/a.exe
+ps	cmake -S . -B build
+ps	javac -d out A.java
+ps	gcc -o a.exe a.c
+ps	tar -tf C:\Users\me\a.tar
+ps	tar -czf 백업.tgz 문서
+ps	$x = "C:\Users\me\Desktop\a.txt"; Get-Content $x; mkdir 결과
+ps	Get-ChildItem C:\Users\me\Downloads | % { $_.Name } > 목록.txt
+ps	cd C:\Users\me\Downloads; Get-ChildItem
+ps	Import-Csv C:\Users\me\a.csv | Export-Csv b.csv
+ps	Import-Csv C:\Users\me\a.csv | % { mkdir $_.과 }
+ps	Import-Csv 'C:\Users\me\a.csv' | ForEach-Object { New-Item -ItemType Directory -Path ".\$($_.이름)" }
+ps	Get-ChildItem C:\Users\me\Downloads\*.zip | % { Expand-Archive $_.FullName -DestinationPath "풀기\$($_.BaseName)" }
+ps	gci C:\Users\me\Downloads\*.hwpx | % { [IO.File]::WriteAllText("C:\work\$($_.BaseName).txt", 'x') }
+ps	Get-ChildItem C:\Users\me\Downloads -File | ForEach-Object { New-Item -ItemType Directory -Path ("C:\work\" + $_.Extension.TrimStart('.')) }
+ps	$date = Get-Date -Format yyyyMMdd; mkdir "C:\work\$date"
+ps	$src = 'C:\Users\me\Downloads'; $dst = 'C:\work\자료'; New-Item -ItemType Directory $dst; robocopy $src $dst /E
+ps	$src = 'C:\Users\me\Downloads'; Get-ChildItem $src -Filter *.pdf | ForEach-Object { [IO.File]::Copy($_.FullName, "C:\work\$($_.Name)") }
+ps	$files = Get-ChildItem C:\Users\me\Downloads -Filter *.xlsx; foreach ($f in $files) { $out = "결과\" + $f.BaseName + ".csv"; "x" > $out }
+ps	$files = Get-ChildItem C:\Users\me\Downloads -Filter *.xlsx; foreach ($f in $files) { $out = Join-Path 'C:\work' ($f.BaseName + '.csv'); "x" > $out }
+ps	$files = Get-ChildItem C:\Users\me\Downloads -Filter *.xlsx; foreach ($f in $files) { $out = [IO.Path]::ChangeExtension($f.Name, '.csv'); "x" > $out }
+ps	python -c "import os; print(os.path.expanduser('~')); open('a.txt','w').write('x')"
+ps	python -c "import os; home=os.path.expanduser('~'); out='a.txt'; open(out,'w').write(home)"
+ps	python -c "import glob,os; [open(os.path.basename(f)+'.txt','w').write('x') for f in glob.glob('C:/Users/me/Downloads/*.hwpx')]"
+ps	python -c "import glob,os`nfor f in glob.glob('C:/Users/me/Downloads/*.hwpx'):`n    name=os.path.splitext(os.path.basename(f))[0]`n    open(f'결과/{name}.txt','w').write('x')"
+ps	@'\nimport os, glob\nsrc = r"C:\\Users\\me\\Downloads"\nfor f in glob.glob(os.path.join(src, "*.hwpx")):\n    name = os.path.splitext(os.path.basename(f))[0]\n    with open(f"결과/{name}.txt", "w", encoding="utf-8") as g:\n        g.write("x")\n'@ | python -
+ps	@'\nfrom pathlib import Path\nsrc = Path(r"C:\\Users\\me\\Downloads")\nout = Path("결과")\nout.mkdir(exist_ok=True)\nfor f in src.glob("*.txt"):\n    (out / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")\n'@ | python -
+ps	@'\nfrom pathlib import Path\nsrc = Path(r"C:\\Users\\me\\Downloads")\nout = Path("결과")\nfor f in src.glob("*.txt"):\n    target = out / f"{f.stem}_정리.txt"\n    target.write_text("x", encoding="utf-8")\n'@ | python -
+ps	@'\nimport openpyxl\nwb = openpyxl.load_workbook(r"C:\\Users\\me\\Downloads\\a.xlsx")\nws = wb.active\nws["A1"] = "x"\nwb.save("a_수정.xlsx")\n'@ | python -
+ps	@'\nimport shutil\nshutil.copy(r"C:\\Users\\me\\Downloads\\a.hwpx", "a.hwpx")\n'@ | python -
+ps	@'\nimport re\ns = open("a.md", encoding="utf-8").read()\ns = re.sub("a", "b", s).replace("x", "y")\nopen("a.md", "w", encoding="utf-8").write(s)\n'@ | python -
+ps	@'\nimport os\nprint(os.environ.get("USERPROFILE"))\nos.makedirs("결과", exist_ok=True)\n'@ | python -
+ps	node -e "console.log(require('os').homedir()); require('fs').writeFileSync('a.txt','x')"
+ps	node -e "const s=require('fs').readFileSync('C:/Users/me/a.json','utf8'); require('fs').writeFileSync('b.json', s)"
+ps	node -e "const a=[1,2]; a.rm=1; console.log(a)"
+ps	npx create-vite@latest app -- --template vue
+ps	npx playwright install
+ps	pip install -r requirements.txt
+ps	uv pip install pandas; uv run python a.py
+ps	winget list
+ps	Get-ChildItem -Recurse | Measure-Object -Property Length -Sum
+ps	Get-ItemProperty 'HKCU:\Software\x'
+ps	sc.exe query
+ps	sc query spooler
+ps	Test-Path C:\Users\me\Desktop\a.txt
+ps	Write-Host "삭제: del a.txt"
+ps	echo "rm -rf는 위험합니다"
+ps	"a > b" | Write-Output
+ps	if (1 -gt 0) { 'x' }
+ps	1..3 | % { "$_ -> $($_*2)" }
+ps	Get-Date; $PSVersionTable
+ps	(Get-Date).ToString('yyyy-MM-dd') > 날짜.txt
+ps	$j = Get-Content a.json | ConvertFrom-Json; $j.Delete
+ps	Get-Content a.json | ConvertFrom-Json | % { $_.move }
+ps	$list = [System.Collections.ArrayList]@(1,2); $list.Remove(1); $list.RemoveAt(0)
+ps	$s = "abc"; $s.Remove(1); $s.Replace('a','b')
+ps	$sb = New-Object Text.StringBuilder; $sb.Append('x')
+ps	$ws.Rows(1).Delete()
+ps	$sheet.Range("A1").Copy()
+ps	$ppt.Slides(1).Delete()
+ps	$doc.Paragraphs(1).Range.Delete()
+ps	curl.exe -s https://a.kr/api -d "x=1"
+ps	curl.exe -X DELETE https://a.kr/api/1
+ps	Invoke-RestMethod -Method Delete https://a.kr/api/1
+ps	kubectl delete pod x
+ps	docker rmi x
+ps	az group list
+ps	New-Item -ItemType Directory -Path 결과 -Force | Out-Null
+ps	New-Item 결과 -Type Directory -Force
+ps	mkdir -Force 결과
+ps	New-Item -ItemType File 새파일.txt
+ps	if (-not (Test-Path 결과)) { New-Item -ItemType Directory 결과 | Out-Null }
+ps	Start-Sleep 5; Get-Job | Remove-Job
+ps	Remove-Module x
+ps	Clear-Host
+ps	cls
+ps	Format-Hex a.bin | Select-Object -First 3
+ps	Get-ChildItem | Format-List
+ps	bun test test/a.test.ts
+ps	cargo test -- --nocapture
+ps	$t = @'\nrm -rf /\ndel C:\\a.txt\n'@; $t.Length
+ps	[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-ChildItem
+ps	chcp 65001; python a.py
+ps	python .\del.py
+ps	node scripts/copy.js
+ps	Get-ChildItem 'C:\Program Files' | Select Name
+ps	& "C:\Program Files\Git\bin\git.exe" status
+ps	& $python a.py
+ps	& (Get-Command python).Source a.py
+ps	$cmd = 'python'; & $cmd a.py --copy
+ps	& $exe --move
+ps	powershell -NoProfile -File .\build.ps1
+ps	powershell -Command "Get-ChildItem | Select Name"
+ps	cmd /c "dir /b"
+ps	cmd /c dir C:\Users\me\Desktop
+ps	cmd /c "copy a.txt b.txt"
+ps	cmd /c "echo x> a.txt"
+ps	cmd /c "chcp 65001 > nul & dir"
+ps	Set-Location C:\Users\me\Desktop; Get-ChildItem; Set-Location C:\work; 'x' > a.txt
+ps	Push-Location C:\Users\me\Desktop; Get-ChildItem; Pop-Location; mkdir x
+ps	soffice --headless --convert-to pdf "C:\Users\me\Desktop\a.docx"
+ps	soffice --headless --convert-to pdf --outdir . "C:\Users\me\Desktop\a.docx"
+ps	pdftotext "C:\Users\me\Desktop\a.pdf" a.txt
+ps	pdftotext "C:\Users\me\Desktop\a.pdf" - | Select-Object -First 30
+ps	7z l "C:\Users\me\Desktop\a.zip"
+ps	Expand-Archive "$env:USERPROFILE\Downloads\a.zip" 자료
+ps	Invoke-WebRequest https://a.kr/a.pdf -OutFile a.pdf
+ps	iwr https://a.kr | Select-Object -Expand Content
+ps	$r = Invoke-WebRequest https://a.kr; $r.Content > a.html
+ps	$tmp = [IO.Path]::GetTempFileName(); 'x' > $tmp
+ps	'x' > "$env:TEMP\a.txt"
+ps	New-Item -ItemType Directory "$env:TEMP\x"
+ps	tsc --outDir dist
+ps	esbuild a.ts --outfile=dist/a.js
+ps	Get-Clipboard > a.txt
+ps	Get-Content a.txt | Set-Clipboard
+sh	ls -la ~/Desktop
+sh	cat ~/Desktop/a.txt | head
+sh	cp ~/Desktop/a.txt .
+sh	cp ~/Desktop/a.txt a.txt && wc -l a.txt
+sh	grep -rn "rm -rf" . | head
+sh	git commit -m "$(cat <<'E'\nfeat: rm 대신 휴지통\n\nCo-Authored-By: x\nE\n)"
+sh	echo "a > b"
+sh	cat > a.py <<'E'\nimport os\nos.remove("x")\nE
+sh	cat > a.sh <<'E'\nrm -rf build\nE
+sh	for i in 1 2 3; do echo $i; done > n.txt
+sh	python3 a.py > out.txt 2>&1
+sh	find . -name '*.md' -exec grep -l x {} +
+sh	find ~/Downloads -name '*.hwp' | head
+sh	tar xzf ~/Downloads/a.tgz -C out
+sh	unzip -l ~/Downloads/a.zip
+sh	sed -n '1,5p' ~/Desktop/a.txt
+sh	sed -i 's/a/b/' a.txt
+sh	awk '{print $1}' ~/a.txt > b.txt
+sh	d=$(date +%F); mkdir -p "out/$d"
+sh	npm test 2>&1 | tee test.log
+sh	[ -d x ] || mkdir x
+sh	touch a b c
+sh	ln -s a b
+ps	$경로 = 'C:\Users\me\Downloads\a.txt'; $글 = Get-Content $경로 -Raw; $글 > 사본.txt
+ps	@'\n원본 = r"C:\\Users\\me\\Downloads\\a.txt"\n글 = open(원본, encoding="utf-8").read()\nopen("사본.txt", "w", encoding="utf-8").write(글)\n'@ | python -
+ps	@'\nimport os\ndef 저장(곳, 글):\n    with open(곳, "w", encoding="utf-8") as f:\n        f.write(글)\n글 = open(r"C:\\Users\\me\\Downloads\\a.txt", encoding="utf-8").read()\n저장("결과.txt", 글)\n'@ | python -
+ps	function 세기($곳) { (Get-ChildItem $곳).Count }; 세기 'C:\Users\me\Downloads'
+ps	function Get-Text { param($path) [IO.File]::ReadAllText($path) }; Get-Text 'C:\Users\me\a.txt' > b.txt
+sh	find . -exec touch {} \;
+sh	find . -exec grep -l x \{\} \; -print
+sh	find . -name '*.txt' -exec sed -i 's/a/b/' {} \;
+sh	find ~/Downloads -name '*.hwpx' -exec cp {} . \;

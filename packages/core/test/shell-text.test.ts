@@ -47,7 +47,41 @@ describe("what a command prints on a Korean Windows PC", () => {
     expect(read([REPORT, either])).toBe("보고서 1.txt\r\n3째\n")
     expect(read([Buffer.concat([either, REPORT])])).toBe("3째\n보고서 1.txt\r\n")
     expect(read([utf8("온도\n"), either])).toBe("온도\n3°\n")
-    expect(read([utf8("3 · 4, café, 25° ± 1\n")])).toBe("3 · 4, café, 25° ± 1\n")
+  })
+
+  // An examiner found these turned into Hangul, as "100 m짼" and "M체ller", once names like "홈" were read right.
+  test("leaves the letters and signs of other languages as they are, with nothing around to tell", () => {
+    const names = [
+      "Müller",
+      "café",
+      "São Paulo",
+      "Straße",
+      "GRÖSSE",
+      "Élan",
+      "Côte d'Ivoire",
+      "Jérôme",
+      "señor",
+      "Łódź",
+    ]
+    const others = ["α = 0.05", "Привет", "где", "Ω", "שלום", "مرحبا"]
+    const signs = [
+      "100 m²",
+      "£10",
+      "½ 컵",
+      "5 ÷ 2",
+      "3 × 4",
+      "25 °C",
+      "±3",
+      "§3",
+      "3 · 4",
+      "µm",
+      "©2026",
+      "¿Qué?",
+      "«hi»",
+    ]
+    for (const text of [...names, ...others, ...signs]) expect(read([utf8(`${text}\r\n`)])).toBe(`${text}\r\n`)
+    // Letters among letters are no Hangul even after a line in the code page.
+    expect(read([REPORT, utf8("Müller\n")])).toBe("보고서 1.txt\r\nMüller\n")
   })
 
   test("reads a file's name and its text by themselves when they differ in one line", () => {

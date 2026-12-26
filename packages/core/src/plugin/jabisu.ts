@@ -130,7 +130,16 @@ export const Plugin = define({
           return
         }
         if (event.action !== "shell") return
-        if (!event.resources.some((resource) => JabisuSafety.guarded(resource, event.rules))) return
+        // The whole text is named beside its parts when some of it is no part, such as a call. A rule for the command
+        // it starts with, such as `git *`, was not written for the rest.
+        const whole = (resource: string) => event.resources.length > 1 && resource === event.resources.at(-1)
+        const guarded = event.resources.some((resource) =>
+          JabisuSafety.guarded(
+            whole(resource) && resource === String(event.metadata?.command ?? "").trim() ? `\0${resource}` : resource,
+            event.rules,
+          ),
+        )
+        if (!guarded) return
         const { command, workdir, shell } = event.metadata ?? {}
         const change = JabisuCommand.changes(typeof command === "string" ? command : event.resources.join("\n"), {
           powershell: typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32",

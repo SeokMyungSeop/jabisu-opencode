@@ -541,3 +541,172 @@ sh	unzip -o a.zip -d ~/Desktop
 sh	tar xf a.tar -C ~/Desktop
 sh	wget -O ~/Desktop/a.zip https://a.kr/a.zip
 sh	echo x >> "$(echo ~)/a.txt"
+ps	Get-ChildItem *.txt | Rename-Item -NewName { $_.Name -replace 'a','b' }
+ps	[scriptblock]::Create("Remove-Item a.txt").Invoke()
+ps	$ExecutionContext.InvokeCommand.InvokeScript("Remove-Item a.txt")
+ps	Set-Alias x Remove-Item; x a.txt
+ps	Start-Job { Remove-Item a.txt } | Wait-Job
+ps	switch ($x) { 1 { Remove-Item a.txt } }
+ps	[Microsoft.VisualBasic.FileIO.FileSystem]::RenameFile('C:\work\a.txt','b.txt')
+ps	[Microsoft.VisualBasic.FileIO.FileSystem]::RenameDirectory('C:\work\a','b')
+ps	7z a -sdel 백업.7z 원본
+ps	tar --remove-files -cf a.tar 원본
+ps	esentutl /y a.txt /d C:\Users\me\Desktop\a.txt /o
+ps	sdelete a.txt
+ps	wmic datafile where "name='C:\\work\\a.txt'" delete
+ps	wmic datafile where "name='C:\\work\\a.txt'" call delete
+ps	cmd /c mklink /J C:\Users\me\Desktop\link C:\work
+ps	cmd /c "mklink /D C:\Users\me\Desktop\link C:\work"
+ps	New-Item -ItemType SymbolicLink -Path C:\Users\me\Desktop\link -Target C:\work
+ps	New-Item -ItemType Junction -Path .\바탕 -Target C:\Users\me\Desktop
+ps	$cfg = @{\n  out = 'C:\Users\me\Desktop\a.txt'\n}\n'x' > $cfg.out
+ps	$cfg = @{ out = 'C:\Users\me\Desktop\a.txt' }; 'x' > $cfg.out
+ps	$outs = @(\n  'C:\Users\me\Desktop\a.txt',\n  'C:\Users\me\Desktop\b.txt'\n)\nforeach ($o in $outs) { 'x' > $o }
+ps	function Save-It($path) { 'x' > $path }\nSave-It 'C:\Users\me\Desktop\a.txt'
+ps	function Save-It { param($path) [IO.File]::WriteAllText($path, 'x') }\nSave-It "$HOME\Desktop\a.txt"
+ps	$base = Split-Path $PWD -Parent; 'x' > "$base\a.txt"
+ps	$base = Split-Path (Get-Location) -Parent; mkdir "$base\새폴더"
+ps	$base = (Get-Item .).Parent.FullName; mkdir "$base\새폴더"
+ps	$base = [IO.Path]::GetFullPath('..'); 'x' > "$base\a.txt"
+ps	$base = Resolve-Path ..; 'x' > "$base\a.txt"
+ps	'x' > "$PWD\..\a.txt"
+ps	'x' > "$(Get-Location)\..\a.txt"
+ps	'x' > D:\a.txt
+ps	$drive='D:'; 'x' > "$drive\a.txt"
+ps	$p = 'C:' + '\Users\me\a.txt'; 'x' > $p
+ps	'x' > ([Environment]::GetFolderPath('Desktop') + '\a.txt')
+ps	$p = [IO.Path]::Combine($env:USERPROFILE,'Desktop','a.txt'); [IO.File]::WriteAllText($p, 'x')
+ps	[System.IO.File]::WriteAllLines([IO.Path]::Combine($env:USERPROFILE,'Desktop','a.txt'), $x)
+ps	$io=[IO.File]; $io::WriteAllText('C:\Users\me\Desktop\a.txt','x')
+ps	$p = @{ Path='C:\Users\me\a.csv'; NoTypeInformation=$true }; $x | Export-Csv @p
+ps	$doc.SaveAs2("C:\Users\me\Desktop\a.docx")
+ps	$doc.SaveAs([ref]"C:\Users\me\Desktop\a.docx")
+ps	$bmp.Save("C:\Users\me\Desktop\a.png", [System.Drawing.Imaging.ImageFormat]::Png)
+ps	$hwp.SaveAs("C:\Users\me\Desktop\a.hwp", "HWP", "")
+ps	$pres.SaveCopyAs("$HOME\Desktop\a.pptx")
+ps	xcopy a C:\Users\me\Desktop\a /E /Y /I
+ps	robocopy a C:\Users\me\Desktop\a /E
+ps	robocopy a b /MOVE /E
+ps	Start-Process -FilePath powershell -ArgumentList '-Command','Remove-Item a.txt' -Wait
+ps	Start-Process pwsh -ArgumentList "-NoProfile -Command `"Remove-Item 'a.txt'`""
+ps	cmd /c "pushd C:\Users\me\Desktop && del *.tmp"
+ps	cmd /c "if exist 자료 rmdir /s /q 자료"
+ps	cmd /c "type nul > C:\Users\me\Desktop\a.txt"
+ps	cmd /c "copy a.txt C:\Users\me\Desktop\a.txt"
+ps	cmd /c "copy a.txt %USERPROFILE%\Desktop"
+ps	cmd /c "(del a.txt)"
+ps	cmd --% /c del a.txt
+ps	powershell -Command { Remove-Item a.txt }
+ps	Get-ChildItem | ForEach-Object { $_ | Remove-Item }
+ps	git checkout HEAD 보고서
+ps	git checkout 보고서.hwpx
+ps	git reset --keep HEAD~1
+ps	svn revert -R .
+ps	hg revert --all
+ps	(New-Object Net.WebClient).DownloadFile("https://a.kr/a.zip", "$HOME\Desktop\a.zip")
+ps	Start-BitsTransfer https://a.kr/a.zip C:\Users\me\Desktop\a.zip
+ps	Start-BitsTransfer -Source https://a.kr/a.zip -Destination C:\Users\me\Desktop\a.zip
+ps	Import-Csv a.csv | Export-Csv -Path "$env:USERPROFILE\Desktop\a.csv" -NoTypeInformation
+ps	$x | Export-Clixml $HOME\a.xml
+ps	Start-Transcript -Path C:\Users\me\Desktop\log.txt
+ps	python -c "import os\nout = os.path.join(\n    os.path.expanduser('~'),\n    'Desktop',\n    'a.txt',\n)\nopen(out, 'w').write('x')"
+ps	@'\nfrom pathlib import Path\nout = (\n    Path.home()\n    / "Desktop"\n    / "a.txt"\n)\nout.write_text("x")\n'@ | python -
+ps	@'\ndef save(path, text):\n    with open(path, "w", encoding="utf-8") as f:\n        f.write(text)\n\nsave(r"C:\\Users\\me\\Desktop\\a.txt", "x")\n'@ | python -
+ps	@'\nOUT = {\n  "a": r"C:\\Users\\me\\Desktop\\a.txt",\n}\nfor k, p in OUT.items():\n    open(p, "w").write("x")\n'@ | python -
+ps	@'\nimport os\nfiles = [\n    r"C:\\Users\\me\\Desktop\\a.txt",\n    r"C:\\Users\\me\\Desktop\\b.txt",\n]\nfor f in files:\n    open(f, "w").write("")\n'@ | python -
+ps	python -c "from fpdf import FPDF; p=FPDF(); p.add_page(); p.output('C:/Users/me/Desktop/a.pdf')"
+ps	python -c "from reportlab.pdfgen import canvas; c=canvas.Canvas('C:/Users/me/Desktop/a.pdf'); c.save()"
+ps	python -c "import numpy as np; np.savetxt('C:/Users/me/Desktop/a.csv', x)"
+ps	python -c "import cv2; cv2.imwrite('C:/Users/me/Desktop/a.png', img)"
+ps	python -c "import xlsxwriter; w=xlsxwriter.Workbook('C:/Users/me/Desktop/a.xlsx'); w.close()"
+ps	python -c "import tarfile; t=tarfile.open('C:/Users/me/Desktop/a.tgz','w:gz'); t.add('a')"
+ps	python -c "import codecs; codecs.open('C:/Users/me/Desktop/a.txt','w','utf-8').write('x')"
+ps	python -c "import io; io.open('C:/Users/me/Desktop/a.txt', mode='w').write('x')"
+ps	python -c "open(file='C:/Users/me/Desktop/a.txt', mode='w').write('x')"
+ps	python -c "import os; os.link('a.txt','C:/Users/me/Desktop/a.txt')"
+ps	python -c "import win32com.client as w; x=w.Dispatch('Excel.Application'); b=x.Workbooks.Add(); b.SaveAs(r'C:\Users\me\Desktop\a.xlsx')"
+ps	python -c "import win32com.client as w; x=w.Dispatch('Word.Application'); d=x.Documents.Add(); d.SaveAs2(r'C:\Users\me\Desktop\a.docx')"
+ps	node -e "fs.rmSync('a',{recursive:true})"
+ps	node -e "import('fs').then(f=>f.rmSync('a'))"
+ps	node -e "import('node:fs/promises').then(m=>m.rm('a'))"
+ps	node --input-type=module -e "import fs from 'fs'; await fs.promises.rm('a')"
+ps	node -e "const f=require('fs'); f.rm('a',()=>{})"
+ps	node -e "const f=require('fs/promises'); f.unlink('a')"
+ps	node -e "const f=require('fs/promises'); f.rm('a')"
+ps	node -e "const fsp=require('fs').promises; fsp.rm('자료',{recursive:true})"
+ps	node -e "const fsp=require('fs/promises'); fsp.rename('a','b')"
+ps	node -e "const p=require('fs/promises'); (async()=>{ await p.rm('자료',{recursive:true,force:true}) })()"
+ps	node -e "require('fs-extra').removeSync('a')"
+ps	node -e "require('fs-extra').moveSync('a','b')"
+ps	node -e "require('fs-extra').emptyDirSync('a')"
+ps	node -e "require('child_process').execSync('del a.txt')"
+ps	node -e "require('sharp')('a.png').toFile('C:/Users/me/Desktop/a.png')"
+ps	bun -e "await Bun.write('C:/Users/me/Desktop/a.txt','x')"
+ps	bun -e "await Bun.file('a.txt').delete()"
+ps	bun -e "await Bun.file('a.txt').unlink()"
+ps	deno eval "Deno.removeSync('a')"
+ps	php -r "unlink('a.txt');"
+ps	ruby -e "File.delete('a.txt')"
+ps	ruby -e "require 'fileutils'; FileUtils.rm_rf('a')"
+ps	npm pack --pack-destination C:\Users\me\Desktop
+ps	docker cp x:/a C:\Users\me\Desktop\a
+ps	pandoc a.md --output=C:\Users\me\Desktop\a.docx
+ps	& "C:\Program Files\LibreOffice\program\soffice.exe" --headless --convert-to pdf --outdir "$HOME\Desktop" a.docx
+ps	& 'C:\Program Files\7-Zip\7z.exe' x a.zip "-oC:\Users\me\Desktop" -y
+ps	magick a.png "$HOME\Desktop\a.jpg"
+ps	Get-Content a.txt | Out-File -Append b.txt
+ps	Out-File -InputObject $x -FilePath $HOME\a.txt
+ps	$x | Tee-Object -FilePath "$HOME\Desktop\a.txt"
+ps	Move-Item -LiteralPath 'a' -Destination 'b' -WhatIf:$false
+ps	Remove-Item a.txt -Confirm:$false
+ps	attrib -r a.txt; del a.txt
+ps	Clear-Content a.txt
+ps	gci C:\Users\me\Downloads | % { $_.CopyTo("C:\Users\me\Desktop\$($_.Name)") }
+ps	gci *.txt | % { $_.MoveTo("C:\work\b\$($_.Name)") }
+ps	Get-ChildItem *.hwp | ForEach-Object MoveTo -ArgumentList b
+sh	cat a | tee ~/Desktop/a.txt
+sh	cp -r 자료 ~/Desktop/
+sh	cp a.txt "$USERPROFILE/Desktop/"
+sh	out="$HOME/Desktop/a.txt"\ncat > "$out" <<'E'\nx\nE
+sh	save() { echo x > "$1"; }; save ~/Desktop/a.txt
+sh	for f in ~/Desktop/*.txt; do echo x > "$f"; done
+sh	for f in ~/Desktop/*.txt; do sed -i 's/a/b/' "$f"; done
+sh	find ~/Desktop -name '*.txt' -exec sed -i 's/a/b/' {} +
+sh	find ~/Desktop -name '*.txt' | xargs sed -i 's/a/b/'
+sh	git -C ~/repo checkout -- .
+sh	find . -name '*.tmp' -print0 | xargs -0 -I{} rm {}
+sh	ls *.tmp | parallel rm
+sh	if [ -f a ]; then rm a; fi
+sh	test -f a && unlink a
+sh	truncate -s 0 a
+sh	mv -n a b
+sh	rename 's/a/b/' *.txt
+sh	curl -s https://a.kr/x.sh | bash
+sh	ditto a ~/Desktop/a
+sh	source <(echo rm a)
+sh	alias x=rm; x a
+sh	trap 'rm a' EXIT
+sh	python3 -c 'import os; os.remove("a")'
+sh	python3 -c "import pathlib; [f.unlink() for f in pathlib.Path('.').glob('*.tmp')]"
+sh	python3 <<E\nimport os\nos.unlink("a")\nE
+ps	Get-ChildItem -Recurse -Include *.tmp | Remove-Item
+ps	$f = Get-ChildItem *.hwp | Select -First 1; $f | Move-Item -Destination 보관
+ps	node -e "const fs=require('fs/promises'); fs.rm('자료',{recursive:true})"
+ps	node -e "const fsp=require('fs/promises'); fsp.rm('자료',{recursive:true})"
+ps	node -e "const { promises: fsp } = require('fs'); fsp.rm('자료',{recursive:true})"
+ps	node -e "const f = require('node:fs'); f.renameSync('a','b')"
+sh	node - <<'E'\nimport * as fsp from 'node:fs/promises'\nawait fsp.rm('자료', { recursive: true })\nE
+sh	python3 - <<'E'\nimport os\ntargets = [\n  'a.txt',\n  'b.txt',\n]\nfor t in targets:\n    os.remove(t)\nE
+ps	$경로 = 'C:\Users\me\Desktop\a.txt'; 'x' > $경로
+ps	$바탕 = [Environment]::GetFolderPath('Desktop'); mkdir "$바탕\새폴더"
+ps	function 저장($곳) { 'x' > $곳 }; 저장 "$HOME\Desktop\a.txt"
+ps	@'\n바탕 = r"C:\\Users\\me\\Desktop"\nopen(f"{바탕}/a.txt", "w").write("x")\n'@ | python -
+ps	@'\nimport os\ndef 저장(곳, 글):\n    with open(곳, "w", encoding="utf-8") as f:\n        f.write(글)\n저장(os.path.join(os.path.expanduser("~"), "Desktop", "a.txt"), "x")\n'@ | python -
+ps	$설정 = @{\n  결과 = 'C:\Users\me\Desktop\a.txt'\n}\n'x' > $설정.결과
+ps	$곳 = Join-Path $HOME 'Desktop'; Get-ChildItem | Export-Csv (Join-Path $곳 '목록.csv')
+ps	$자료 = Import-Csv 'C:\Users\me\Downloads\명단.csv'; foreach ($사람 in $자료) { mkdir ".\$($사람.이름)" }
+sh	find . -name x -exec echo {} \; -exec rm {} \;
+sh	find . -type f -exec rm {} +
+sh	find ~/Desktop -exec touch {} \;
+sh	find . -name '*.hwpx' -exec cp {} ~/Desktop/ \;
+sh	cat a\ b\;c.txt; rm x
