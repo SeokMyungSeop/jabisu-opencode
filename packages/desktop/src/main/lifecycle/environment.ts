@@ -7,6 +7,7 @@ import { DesktopPaths } from "../paths"
 import { getUserShell, loadShellEnv } from "../service/shell-env"
 import { registerRendererProtocol, setDockIcon, setProtocolReporter } from "../windows"
 import { scoped } from "../native/logging"
+import { keepLoopbackOffProxy } from "./no-proxy"
 
 // electron-context-menu attaches to every existing and future window, so it can load once the first
 // window is up instead of holding up startup with its dependency tree.
@@ -50,7 +51,7 @@ export const prepareDesktop = Effect.gen(function* () {
 
 export const loadProxyEnvironment = Effect.gen(function* () {
   yield* Effect.try(() => {
-    ensureLoopbackNoProxy()
+    keepLoopbackOffProxy(process.env)
     // Electron 41.2 has a newer Node API than the current @types/node package.
     const proxyAwareHttp = http as typeof http & { setGlobalProxyFromEnv(): void }
     proxyAwareHttp.setGlobalProxyFromEnv()
@@ -63,19 +64,3 @@ const loadSystemCertificates = Effect.try({
   },
   catch: (error) => error,
 }).pipe(Effect.catch((error) => Effect.logWarning("failed to load system certificates", { error })))
-
-function ensureLoopbackNoProxy() {
-  const loopback = ["127.0.0.1", "localhost", "::1"]
-
-  ;["NO_PROXY", "no_proxy"].forEach((key) => {
-    const items = (process.env[key] ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean)
-
-    loopback.forEach((host) => {
-      if (!items.some((value) => value.toLowerCase() === host)) items.push(host)
-    })
-    process.env[key] = items.join(",")
-  })
-}

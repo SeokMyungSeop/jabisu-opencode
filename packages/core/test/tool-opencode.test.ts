@@ -151,7 +151,7 @@ const worktreeIt = testEffect(
       assert: (input) =>
         Effect.sync(() => approvals.assertions.push(input)).pipe(
           Effect.andThen(
-            approvals.denyEdit && input.action === "edit"
+            (approvals.denyEdit && input.action === "edit") || input.action === "external_directory"
               ? Effect.fail(
                   new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }),
                 )
@@ -162,33 +162,38 @@ const worktreeIt = testEffect(
   ),
 )
 
+const seedProject = Effect.gen(function* () {
+  const location = yield* Location.Service
+  const database = yield* Database.Service
+  yield* Effect.promise(() => initRepo(location.directory))
+  yield* database.db
+    .insert(ProjectTable)
+    .values({
+      id: location.project.id,
+      worktree: location.directory,
+      sandboxes: [],
+      time_created: 1,
+      time_updated: 1,
+    })
+    .onConflictDoUpdate({ target: ProjectTable.id, set: { worktree: location.directory } })
+    .run()
+    .pipe(Effect.orDie)
+  yield* database.db
+    .insert(WorktreeTable)
+    .values({ project_id: location.project.id, directory: location.directory })
+    .onConflictDoNothing()
+    .run()
+    .pipe(Effect.orDie)
+})
+
 worktreeIt.live("creates, lists, and removes worktrees for the plugin's project", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const sessions = yield* Session.Service
     const location = yield* Location.Service
     const strategies = yield* WorktreeStrategies.Service
-    const database = yield* Database.Service
     const parent = yield* tmpdirScoped()
-    yield* Effect.promise(() => initRepo(location.directory))
-    yield* database.db
-      .insert(ProjectTable)
-      .values({
-        id: location.project.id,
-        worktree: location.directory,
-        sandboxes: [],
-        time_created: 1,
-        time_updated: 1,
-      })
-      .onConflictDoUpdate({ target: ProjectTable.id, set: { worktree: location.directory } })
-      .run()
-      .pipe(Effect.orDie)
-    yield* database.db
-      .insert(WorktreeTable)
-      .values({ project_id: location.project.id, directory: location.directory })
-      .onConflictDoNothing()
-      .run()
-      .pipe(Effect.orDie)
+    yield* seedProject
     yield* strategies.transform((editor) => editor.configure({ directory: AbsolutePath.make(parent.path) }))
     yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins))
     const session = yield* sessions.create({ location: Location.Ref.make({ directory: location.directory }) })
@@ -254,5 +259,35 @@ worktreeIt.live("creates, lists, and removes worktrees for the plugin's project"
       { action: "edit", resources: [resource], save: ["*"], sessionID: session.id },
     ])
     expect((yield* run("worktree_list", {})).worktrees).not.toContainEqual({ directory, strategy: "git" })
+  }),
+)
+
+worktreeIt.live("asks before a session leaves its project, but not for the project's own folders", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const sessions = yield* Session.Service
+    const location = yield* Location.Service
+    const outside = yield* tmpdirScoped()
+    yield* seedProject
+    yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins))
+    const session = yield* sessions.create({ location: Location.Ref.make({ directory: location.directory }) })
+    const registry = yield* Tool.Service
+    const move = (directory: string) =>
+      executeTool(registry, {
+        sessionID: session.id,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: `call-move-${directory}`,
+          name: "execute",
+          input: { code: `return await tools.opencode.session_move(${JSON.stringify({ directory })})` },
+        },
+      }).pipe(Effect.map(() => approvals.assertions.splice(0).filter((item) => item.action === "external_directory")))
+    approvals.assertions.length = 0
+    // A folder that is not there keeps the move itself from starting another Location.
+    expect(yield* move(path.join(location.directory, "missing"))).toEqual([])
+    // The person refuses, so the session stays where it was.
+    expect(yield* move(outside.path)).toMatchObject([{ sessionID: session.id }])
+    expect((yield* sessions.get(session.id))?.location.directory).toBe(location.directory)
   }),
 )

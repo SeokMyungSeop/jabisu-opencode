@@ -11,6 +11,7 @@ import type {
   Result,
 } from "@opencode/schema/tool"
 import { Context, Effect, Ref, Schema, Semaphore } from "effect"
+import type { Permission } from "../permission.js"
 import { definition, normalizedName } from "../tool/runtime.js"
 import { CodeModeCatalog } from "./catalog.js"
 import { CodeModeWeb } from "./web.js"
@@ -59,6 +60,7 @@ class Run extends Context.Service<
   {
     readonly executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<unknown, unknown>
     readonly hooks: CodeMode.Hooks
+    readonly web: CodeModeWeb.Guard
   }
 >()("@opencode/CodeModeTool/Run") {}
 
@@ -80,6 +82,7 @@ const description = [
 export const create = (
   inventory: Inventory,
   executeTool: (name: string, tool: Info, input: unknown, context: ToolContext) => Effect.Effect<Result, Error>,
+  permission: Pick<Permission.Interface, "assert" | "assertNotDenied">,
 ) => {
   return {
     name: "execute",
@@ -116,6 +119,7 @@ export const create = (
                   return text === "" ? null : text
                 }),
               hooks: progressHooks(record),
+              web: webGuard(permission, context),
             }),
           )
         const toolCalls = yield* Ref.get(calls)
@@ -149,6 +153,34 @@ export const create = (
         }
       }),
   } satisfies Info
+}
+
+// A program's fetch runs under the rules of the webfetch tool, for the `execute` call it belongs to.
+function webGuard(
+  permission: Pick<Permission.Interface, "assert" | "assertNotDenied">,
+  context: ToolContext,
+): CodeModeWeb.Guard {
+  const request = (url: string, init: CodeModeWeb.Init) => ({
+    action: "webfetch",
+    resources: [url],
+    metadata: CodeModeWeb.display([url, init]),
+    sessionID: context.sessionID,
+    agent: context.agent,
+    source: { type: "tool" as const, messageID: context.messageID, id: context.id },
+  })
+  return {
+    ask: (url, init) =>
+      permission.assert({ ...request(url, init), save: ["*"] }).pipe(
+        // The feedback is the user talking to the model, so it must reach the program as the error's message.
+        Effect.catchTag("Permission.CorrectedError", (error) =>
+          Effect.fail(new globalThis.Error(`The user rejected fetching ${url}: ${error.feedback}`)),
+        ),
+      ),
+    redirect: (url, from, init) => {
+      const next = request(url, init)
+      return permission.assertNotDenied({ ...next, metadata: { ...next.metadata, redirectedFrom: from } })
+    },
+  }
 }
 
 // Rows appear in start order; the same call object arrives at both hooks, so a call finds its row again.
@@ -250,10 +282,15 @@ function runtime(inventory: Inventory) {
     })
   }
   const tools = renderTools(root)
-  const created = CodeMode.make<typeof tools>({ tools, extensions: [CodeModeWeb.extension], hooks: runHooks })
+  const created = CodeMode.make<typeof tools>({ tools, extensions: [webExtension], hooks: runHooks })
   runtimes.set(inventory, created)
   return created
 }
+
+const webExtension = CodeModeWeb.extension<Run>({
+  ask: (url, init) => Run.use((run) => run.web.ask(url, init)),
+  redirect: (url, from, init) => Run.use((run) => run.web.redirect(url, from, init)),
+})
 
 const runHooks = {
   "tool.before": (call) => Run.use((run) => run.hooks["tool.before"]?.(call) ?? Effect.void),

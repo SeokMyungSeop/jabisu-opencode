@@ -397,3 +397,36 @@ describe("configuration", () => {
     ).toThrow('Extension "again" global "fetch" is already defined.')
   })
 })
+
+describe("globals that return an Effect", () => {
+  const ran: Array<string> = []
+  const load = (key: string) =>
+    key === "missing"
+      ? Effect.fail(new TypeError("no such key"))
+      : Effect.sync(() => {
+          ran.push(key)
+          return { key }
+        })
+  const loader = Extension.make({ name: "store", globals: { load } })
+
+  test("the program awaits it like a promise and catches its failure", async () => {
+    ran.length = 0
+    const target = CodeMode.make({ tools: {}, extensions: [loader] })
+    expect(await value(`return await load("a")`, target)).toEqual({ key: "a" })
+    expect(
+      await value(`try { await load("missing") } catch (e) { return [e instanceof TypeError, e.message] }`, target),
+    ).toEqual([true, "no such key"])
+    expect(ran).toEqual(["a"])
+  })
+
+  test("it never starts when the before hook refuses the call", async () => {
+    ran.length = 0
+    const target = CodeMode.make({
+      tools: {},
+      extensions: [loader],
+      hooks: { "extension.before": () => Effect.fail(new Error("refused")) },
+    })
+    expect(await value(`try { await load("a") } catch (e) { return e.message }`, target)).toBe("refused")
+    expect(ran).toEqual([])
+  })
+})

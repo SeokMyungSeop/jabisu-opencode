@@ -15,8 +15,18 @@ import { AppProcess } from "@opencode/util/process"
 import { Config } from "./config"
 import { Npm } from "@opencode/util/npm"
 import { EffectFlock } from "@opencode/util/effect-flock"
+import { keepLoopbackOffProxy } from "@opencode/util/no-proxy"
 import { Heap } from "./heap"
 import { CpuProfile } from "./cpu-profile"
+
+keepLoopbackOffProxy(process.env)
+
+// `service set <key> <value>` and `service set env <name> <value>` carry secrets such as the password or a provider
+// key; keep values out of the logged arguments. Flags and their values may come first, so find the pair anywhere.
+const args = process.argv.slice(2)
+const set = args.findIndex((arg, index) => arg === "service" && args[index + 1] === "set")
+const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
+const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
 
 ensurePluginRuntime()
 
@@ -103,14 +113,14 @@ Effect.gen(function* () {
     version: OPENCODE_VERSION,
     channel: OPENCODE_CHANNEL,
     local: OPENCODE_LOCAL,
-    args: process.argv.slice(2),
+    args: loggedArgs,
   })
   return yield* Runtime.run(Commands, Handlers, { version: OPENCODE_VERSION })
 }).pipe(
   Effect.catchCause((cause) =>
     Effect.logError("cli process failed", {
       cause,
-      args: process.argv.slice(2),
+      args: loggedArgs,
     }).pipe(Effect.andThen(Effect.failCause(cause))),
   ),
   Effect.annotateLogs({ role: "cli" }),
