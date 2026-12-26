@@ -2,7 +2,7 @@ import { createSignal, Index, Show } from "solid-js"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Button } from "@opencode/ui/button"
 import { Dialog } from "@opencode/ui/dialog"
-import { useExtension, type DialogHandle, type SetupContext } from "../sdk"
+import type { DialogHandle, SetupContext } from "../sdk"
 import type definition from "./index"
 
 const CHANGELOG_URL = "https://opencode.ai/changelog.json"
@@ -97,7 +97,14 @@ export function showHighlights(
 
 function open(ctx: SetupContext<typeof definition>, highlights: Highlight[], markSeen: () => void) {
   markSeen()
-  ctx.dialogs.open((dialog) => <DialogReleaseNotes highlights={highlights} dialog={dialog} />, { replace: true })
+  const hideFuture = () =>
+    ctx.stores.releaseNotes.update((draft) => {
+      draft.enabled = false
+    })
+  ctx.dialogs.open(
+    (dialog) => <DialogReleaseNotes highlights={highlights} dialog={dialog} t={ctx.t} onHideFuture={hideFuture} />,
+    { replace: true },
+  )
 }
 
 function releases(changelog: typeof Changelog.Type) {
@@ -195,8 +202,12 @@ function sliceHighlights(list: { tag?: string; highlights: Highlight[] }[], curr
     .slice(0, 5)
 }
 
-function DialogReleaseNotes(props: { highlights: Highlight[]; dialog: DialogHandle }) {
-  const ctx = useExtension<typeof definition>()
+export function DialogReleaseNotes(props: {
+  highlights: Highlight[]
+  dialog: Pick<DialogHandle, "close">
+  t: SetupContext<typeof definition>["t"]
+  onHideFuture: () => void
+}) {
   const [index, setIndex] = createSignal(0)
 
   const total = () => props.highlights.length
@@ -217,9 +228,7 @@ function DialogReleaseNotes(props: { highlights: Highlight[]; dialog: DialogHand
   }
 
   function handleDisable() {
-    ctx.stores.releaseNotes.update((draft) => {
-      draft.enabled = false
-    })
+    props.onHideFuture()
     handleClose()
   }
 
@@ -272,17 +281,17 @@ function DialogReleaseNotes(props: { highlights: Highlight[]; dialog: DialogHand
                 when={isLast()}
                 fallback={
                   <Button variant="neutral" size="large" onClick={handleNext}>
-                    {ctx.t("releaseNotes.action.next")}
+                    {props.t("releaseNotes.action.next")}
                   </Button>
                 }
               >
                 <Button variant="contrast" size="large" onClick={handleClose}>
-                  {ctx.t("releaseNotes.action.getStarted")}
+                  {props.t("releaseNotes.action.getStarted")}
                 </Button>
               </Show>
 
               <Button variant="ghost" size="small" onClick={handleDisable}>
-                {ctx.t("releaseNotes.action.hideFuture")}
+                {props.t("releaseNotes.action.hideFuture")}
               </Button>
             </div>
 
@@ -326,7 +335,7 @@ function DialogReleaseNotes(props: { highlights: Highlight[]; dialog: DialogHand
               >
                 <img
                   src={media().src}
-                  alt={media().alt ?? feature()?.title ?? ctx.t("releaseNotes.media.alt")}
+                  alt={media().alt ?? feature()?.title ?? props.t("releaseNotes.media.alt")}
                   class="w-full h-full object-cover"
                 />
               </Show>

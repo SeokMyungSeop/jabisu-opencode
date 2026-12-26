@@ -64,7 +64,7 @@ export function useFirstStart() {
  * 자비수's first screen with nothing connected (명상's decision, 2026-12-13): signing in comes first, as in other apps,
  * and nobody has to. Each choice opens the connect dialog where that way starts.
  */
-function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
+export function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
   const language = useLanguage()
 
   return (
