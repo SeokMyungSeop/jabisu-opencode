@@ -20,7 +20,7 @@
   },
   "scripts": {
     "build": "bun run script/build.ts",
-    "test": "bun test --only-failures",
+    "test": "bun run ../core/script/test.ts",
     "typecheck": "tsc -b",
     "probe:workerd": "bun run script/workerd-probe.ts"
   },
