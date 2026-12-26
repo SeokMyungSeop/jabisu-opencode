@@ -77,9 +77,7 @@ export function createEarlyWindow() {
     },
   })
 
-  // Restoring a maximized window shows it, so a hidden one gets its state when it first appears.
-  if (background) win.once("show", () => manageWindowState(win, file, state, displays))
-  else manageWindowState(win, file, state, displays)
+  manageWindowState(win, file, state, displays, background)
   // Closing the only window before the rest of the app has adopted it is a quit.
   win.once("closed", () => {
     if (pending?.win !== win) return

@@ -5,6 +5,7 @@ import { Tool } from "@opencode/core/tool"
 import { Agent } from "@opencode/schema/agent"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { ToolFailure } from "@opencode/ai"
 import { Effect, Exit } from "effect"
 
 const FONT = "font-family=\"'Malgun Gothic', '맑은 고딕', sans-serif\""
@@ -62,17 +63,19 @@ describe("svg_png", () => {
     id: Tool.CallID.make("call_svg"),
   }
 
-  const run = async (size: number) => {
+  const run = async (size: number, refused?: string) => {
     const did: string[] = []
     const tool = SvgTool.tool({
       open: () =>
-        Effect.succeed({
-          size,
-          text: Effect.sync(() => {
-            did.push("read")
-            return BOX("접수")
-          }),
-        }),
+        refused
+          ? Effect.fail(new ToolFailure({ message: refused }))
+          : Effect.succeed({
+              size,
+              text: Effect.sync(() => {
+                did.push("read")
+                return BOX("접수")
+              }),
+            }),
       save: (file) =>
         Effect.sync(() => {
           did.push("saved")
@@ -86,7 +89,16 @@ describe("svg_png", () => {
   test("refuses an SVG over 5 MB before reading it", async () => {
     const { did, exit } = await run(SvgTool.MAX_SVG + 1)
     expect(Exit.isFailure(exit)).toBe(true)
+    // The person reads this under the tool's card, so it says so in Korean too.
+    expect(String(exit)).toContain("5 MB보다 커서")
     expect(String(exit)).toContain("larger than 5 MB")
+    expect(did).toEqual([])
+  })
+
+  test("saves nothing when the file is missing or reading it is refused", async () => {
+    const { did, exit } = await run(100, "그림 파일을 읽지 못했어요: 절차.svg")
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(String(exit)).toContain("읽지 못했어요")
     expect(did).toEqual([])
   })
 

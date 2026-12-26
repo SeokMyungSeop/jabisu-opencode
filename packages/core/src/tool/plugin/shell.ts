@@ -141,6 +141,11 @@ export const authorizer = Effect.fn("ShellTool.authorizer")(function* (channel: 
         ],
         // A whole text is no pattern to remember an approval by.
         save: unlisted ? undefined : parsed.commands.map((command) => command.save),
+        metadata: {
+          command: invocation.command,
+          workdir: target.absolute,
+          shell: ShellSelect.name(invocation.shell),
+        },
         sessionID: context.sessionID,
         agent: context.agent,
         source,

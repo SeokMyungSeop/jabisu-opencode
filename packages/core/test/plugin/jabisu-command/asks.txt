@@ -1,0 +1,259 @@
+ps	Remove-Item a.txt
+ps	remove-item a.txt
+ps	del a.txt
+ps	DEL a.txt
+ps	rm	a.txt
+ps	rm -r -fo .
+ps	& del a.txt
+ps	& 'del' a.txt
+ps	& "Remove-Item" a.txt
+ps	gci | del
+ps	gci|del
+ps	gci *.txt | rm
+ps	gci *.txt | ri -Force
+ps	gci *.txt | %{ del $_ }
+ps	gci *.txt | %{$_.Delete()}
+ps	gci *.txt | %{$_.delete( )}
+ps	gci *.txt | % 'Delete'
+ps	gci *.txt | %  Delete
+ps	gci *.txt | foreach Delete
+ps	gci *.txt | ForEach-Object -Member Delete
+ps	gci *.txt | ForEach-Object -Process { $_.Delete.Invoke() }
+ps	gci *.txt | %{ $_.Delete.Invoke() }
+ps	[IO.File]::Delete.Invoke('a.txt')
+ps	[IO.File]::"Delete"('a.txt')
+ps	[IO.File]::('Delete')('a.txt')
+ps	[IO.File]:: Delete('a.txt')
+ps	[IO.File]::Delete ('a.txt')
+ps	(gi a.txt).Delete ()
+ps	Set-Content a.txt x
+ps	sc a.txt x
+ps	ac a.txt x
+ps	'x' | sc a.txt
+ps	'x' | Out-File 보고서.txt
+ps	$x > "C:\Users\me\Desktop\a.txt"
+ps	'x' > $HOME/a.txt
+ps	$p='C:\a.txt'; 'x' > $p
+ps	cd ..; 'x' > a.txt
+ps	cmd /c del a.txt
+ps	cmd /c "del a.txt"
+ps	cmd /c del /q a.txt
+ps	cmd.exe /c rd /s /q 자료
+ps	cmd /c "echo x>C:\a.txt"
+ps	cmd /c "for %f in (*.txt) do @del %f"
+ps	cmd /c "for %f in (*.txt) do @del "%f""
+ps	powershell -Command "ri a.txt"
+ps	powershell -EncodedCommand ZABlAGwAIABhAC4AdAB4AHQA
+ps	python -c "import os; os.remove('a.txt')"
+ps	python -c "from os import remove; remove('a.txt')"
+ps	python -c "import pathlib; pathlib.Path('a.txt').unlink()"
+ps	node -e "require('fs').unlinkSync('a.txt')"
+ps	node -e "require('fs/promises').rm('a.txt')"
+ps	node -e "require('fs').unlink('a.txt',()=>{})"
+ps	node -e "require('fs').promises.unlink('a.txt')"
+ps	Get-ChildItem | Remove-Item
+ps	Get-ChildItem | Move-Item -Destination x
+ps	mv a b
+ps	move a b
+ps	ren a b
+ps	New-Item a.txt -Force
+ps	New-Item -Path a.txt -Force
+ps	ni a.txt -Force
+ps	New-Item -Force a.txt -Type File
+ps	New-Item a.txt -ItemType File -Force
+ps	robocopy a b /MIR
+ps	robocopy a b /PURGE
+ps	Start-Process cmd -ArgumentList '/c del a.txt'
+ps	Start-Process cmd -ArgumentList '/c','del','a.txt'
+ps	saps cmd '/c del a.txt'
+ps	Invoke-Command { del a.txt }
+ps	icm {del a.txt}
+ps	&{del a.txt}
+ps	. {del a.txt}
+ps	if($true){del a.txt}
+ps	del\ta.txt
+ps	if ($true)\n{\n\tdel a.txt\n}
+ps	$c='del'; & $c a.txt
+ps	& (gcm del) a.txt
+ps	& (Get-Command Remove-Item) a.txt
+ps	Remove-ItemProperty HKCU:\x y
+ps	Microsoft.PowerShell.Management\Remove-Item a.txt
+ps	Format-Volume D
+ps	format D:
+ps	Clear-Disk 1
+ps	diskpart /s x
+ps	reg delete HKCU\x /f
+ps	git checkout -- .
+ps	git checkout .
+ps	git restore .
+ps	git reset --hard
+ps	git clean -fd
+ps	git stash drop
+ps	(New-Object -ComObject Scripting.FileSystemObject).DeleteFile('a.txt')
+ps	(New-Object -ComObject Shell.Application).Namespace(0).ParseName('a').InvokeVerb('delete')
+ps	(New-Object -ComObject Shell.Application).Namespace(10).Items() | %{ $_.InvokeVerb('delete') }
+ps	[IO.Directory]::Delete('a',$true)
+ps	$wb.SaveAs('C:\a.xlsx')
+ps	fsutil file setzerodata offset=0 length=9 a.txt
+ps	cipher /w:C
+ps	forfiles /m *.txt /c "cmd /c del @file"
+ps	wsl rm a.txt
+ps	bash -c "rm a.txt"
+ps	sh -c 'rm a.txt'
+ps	schtasks /create /tn x /tr "cmd /c del a.txt"
+ps	vssadmin delete shadows /all
+ps	$s = New-Object -ComObject Shell.Application; $s.Namespace(10).MoveHere('C:\Users\me\Desktop\a.hwpx')
+ps	$s = New-Object -ComObject Shell.Application; $s.Namespace(0).ParseName('C:\Users\me\Desktop\a.hwpx').InvokeVerb('delete')
+ps	$item = (New-Object -ComObject Shell.Application).NameSpace('C:\Users\me\Desktop').ParseName('a.hwpx'); $item.InvokeVerb("delete")
+ps	Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('C:\a.txt','OnlyErrorDialogs','SendToRecycleBin')
+ps	using namespace Microsoft.VisualBasic.FileIO; [FileSystem]::DeleteFile('C:\a.txt')
+ps	python -c "open('C:/Users/me/Desktop/a.txt','w').write('x')"
+ps	python -c "import shutil; shutil.copyfile('a.hwpx','C:/Users/me/Desktop/a.hwpx')"
+ps	python -c "import zipfile; zipfile.ZipFile('a.zip').extractall('C:/Users/me/Desktop')"
+ps	node -e "require('fs').writeFileSync('C:/Users/me/Desktop/a.txt','')"
+ps	Invoke-WebRequest https://x.y/z -OutFile C:\Users\me\Desktop\a.txt
+ps	curl.exe -L -o C:\Users\me\Desktop\a.txt https://x.y/z
+ps	Expand-Archive a.zip -DestinationPath C:\Users\me\Desktop -Force
+ps	Compress-Archive a -DestinationPath C:\Users\me\Desktop\b.zip -Force
+ps	tar -xf a.zip -C C:\Users\me\Desktop
+ps	$p = "$HOME\Desktop\a.txt"; 'x' > $p
+ps	$d = [Environment]::GetFolderPath('Desktop'); 'x' > "$d\a.txt"
+ps	cd C:\Users\me\Desktop; 'x' > a.txt
+ps	Set-Location C:\Users\me\Desktop; 'x' > a.txt
+ps	$wb.SaveAs('C:\Users\me\Desktop\a.xlsx')
+ps	git -C C:\Users\me\Desktop\repo checkout -- .
+ps	git -C C:\Users\me\Desktop\repo clean -fd
+ps	git -C repo reset --hard HEAD~1
+ps	git reset HEAD --hard
+sh	rm a
+sh	rm -rf 자료
+sh	ls | xargs rm
+sh	find . -exec rm {} \;
+sh	find . -exec rm {} +
+sh	find . -name a -delete
+sh	rm\ta
+sh	\rm a
+sh	'rm' a
+sh	"rm" a
+sh	command rm a
+sh	sudo rm a
+sh	env rm a
+sh	`rm a`
+sh	$(rm a)
+sh	if true; then rm a; fi
+sh	for f in *; do rm "$f"; done
+sh	for f in *; do\n\trm "$f"\ndone
+sh	x=1 rm a
+sh	sed -i 's/a/b/' /c/Users/me/a.txt
+sh	perl -pi -e 's/a/b/' /c/Users/me/a.txt
+sh	tee /c/Users/me/a.txt < b
+sh	echo x | tee /c/Users/me/a.txt
+sh	echo x > /c/Users/me/Desktop/a.txt
+sh	echo x >> /c/Users/me/Desktop/a.txt
+sh	echo x >/c/Users/me/Desktop/a.txt
+sh	cat a >| /c/Users/me/Desktop/a.txt
+sh	cat a &> /c/Users/me/Desktop/a.txt
+sh	: > /c/Users/me/Desktop/a.txt
+sh	> /c/Users/me/Desktop/a.txt
+sh	echo x > "/c/Users/me/Desktop/a.txt"
+sh	echo x > C:/Users/me/a.txt
+sh	echo x > ~/a.txt
+sh	echo x > "$HOME/a.txt"
+sh	cat > /c/Users/me/Desktop/a.txt << 'E'\nhi\nE
+sh	cat << 'E' > /c/Users/me/Desktop/a.txt\nhi\nE
+sh	cat <<E >C:/Users/me/Desktop/a.txt\nhi\nE
+sh	python - <<'E'\nimport os\nos.remove('a')\nE
+sh	python - <<'E'\nopen('C:/Users/me/a.txt','w').write('x')\nE
+sh	rsync -a --delete a/ b/
+sh	install a /c/Users/me/b
+sh	ln -sf a /c/Users/me/b
+sh	mv a b
+sh	unzip -o a.zip -d /c/Users/me
+sh	mkfs /dev/sda
+ps	cmd /c rd/s/q 자료
+ps	cmd /c del/f/q a.txt
+ps	cmd /c "rd/s/q 자료"
+ps	cmd /c "del/s/q *.tmp"
+ps	cmd /c 'del "a.txt"'
+ps	cmd /c "del""a.txt"""
+ps	rm.exe a.txt
+ps	& "C:\Program Files\Git\usr\bin\rm.exe" -rf 자료
+ps	Get-ChildItem -Filter *.tmp | ForEach-Object { Remove-Item $_.FullName }
+ps	Get-ChildItem *.tmp | ForEach-Object { [IO.File]::Delete($_) }
+ps	$shell = New-Object -ComObject Shell.Application\n$bin = $shell.Namespace(0xA)\n$bin.MoveHere("$PWD\a.txt")
+ps	$fso = New-Object -ComObject Scripting.FileSystemObject; $fso.DeleteFolder("C:\x")
+ps	(Get-Item a).Delete($true)
+ps	Get-Item a.txt | Select -Expand FullName | % { [IO.File]::Delete($_) }
+ps	robocopy empty 자료 /MIR
+ps	python -c "import os,glob;[os.remove(f) for f in glob.glob('*.tmp')]"
+ps	python -c "import pathlib;[p.unlink() for p in pathlib.Path('.').glob('*.tmp')]"
+ps	python -c "import shutil; shutil.rmtree('자료')"
+ps	py -c "import os; os . remove('a')"
+ps	python -c "import subprocess; subprocess.run(['cmd','/c','del','a.txt'])"
+ps	python -c "import subprocess; subprocess.run('del a.txt',shell=True)"
+ps	python -c "import os; os.system('del a.txt')"
+ps	@'\nimport os\nos.remove("a.txt")\n'@ | python -
+ps	@'\nimport os\nos.remove("a.txt")\n'@ | Set-Content x.py; python x.py
+ps	@'\nopen("C:/Users/me/Desktop/a.txt","w").write("x")\n'@ | python -
+ps	python -c "from docx import Document; d=Document(); d.save('C:/Users/me/Desktop/a.docx')"
+ps	Set-Location $HOME\Desktop; 'x' > a.txt
+ps	pushd C:\Users\me\Desktop; echo x > a.txt
+ps	$f = Get-Item C:\Users\me\a.txt; $f.Delete()
+ps	R`emove-Item a.txt
+ps	ls | % { ri $_ }
+ps	python -c "__import__('os').remove('a')"
+ps	$d = "C:\Users\me\Desktop"; $out = Join-Path $d "a.txt"; 'x' > $out
+ps	$d = "C:\Users\me\Desktop"; python a.py > "$d\결과.txt"
+ps	Copy a.txt C:\Users\me\Desktop
+ps	copy a.txt "$env:USERPROFILE\Desktop\a.txt"
+ps	mkdir C:\Users\me\Desktop\새폴더
+ps	New-Item -ItemType Directory "C:\Users\me\Desktop\새 폴더"
+ps	python -c "p='C:/Users/me/Desktop/a.docx'; from docx import Document; d=Document(); d.save(p)"
+ps	python -c "import os; os.chdir('C:/Users/me/Desktop'); open('a.txt','w').write('x')"
+ps	python -c "import os; p=os.path.expanduser('~/Desktop/a.txt'); open(p,'w').write('x')"
+ps	python -c "import pandas as pd; df=pd.read_csv('a.csv'); df.to_excel('C:/Users/me/a.xlsx')"
+ps	Get-ChildItem | Export-Csv C:\Users\me\Desktop\a.csv
+ps	Get-ChildItem | Tee-Object -FilePath C:\Users\me\a.txt
+ps	[IO.File]::WriteAllText("C:\Users\me\My Docs\a.txt", "x y")
+ps	[IO.File]::Copy("a.txt", "C:\Users\me\a.txt")
+ps	$p = "C:\Users\me\a.txt"; [IO.File]::WriteAllText($p, 'x')
+ps	$w = New-Object System.IO.StreamWriter("C:\Users\me\a.txt")
+ps	if ($x) {\n  Remove-Item "a b.txt"\n}
+ps	try { rm a.txt } catch {}
+ps	$null = Remove-Item a.txt
+ps	$x=del a.txt
+ps	[void](del a.txt)
+ps	"$(del a.txt)"
+ps	Get-ChildItem *.bak | Remove-Item -WhatIf:$false
+ps	& { Remove-Item a.txt }
+ps	cmd /s /c "rd /s /q 자료"
+ps	cmd /c "cd C:\Users\me\Desktop && echo x > a.txt"
+ps	powershell -NoProfile -ExecutionPolicy Bypass -Command "& { del a.txt }"
+ps	bash -lc "cd 자료 && rm -rf *"
+ps	# it's fine\nRemove-Item 'a b.txt'
+ps	Write-Host "it's"; Remove-Item 'a.txt'
+ps	git -C . clean -xdf
+ps	git checkout -f
+ps	..\tool.exe > ..\out.txt
+ps	'x' >> C:/Users/me/a.txt
+ps	echo x 2>&1 > C:\Users\me\a.txt
+sh	cd /c/Users/me/Desktop && echo x > a.txt
+sh	cd ~ && touch a
+sh	p=~/a.txt; echo x > "$p"
+sh	echo "$(rm a)"
+sh	echo it\'s; rm a
+sh	find . -type f -name '*.bak' | xargs -0 rm -f
+sh	while read f; do rm "$f"; done < list
+sh	cp a.txt /c/Users/me/Desktop/
+sh	mkdir -p /c/Users/me/Desktop/x
+sh	bash <<'E'\nrm a\nE
+sh	python3 - <<'E'\nimport shutil\nshutil.rmtree('a')\nE
+sh	[ -f a ] && rm a
+sh	true || rm a
+sh	(rm a)
+sh	{ rm a; }
+ps	Copy-Item 원본.hwpx 사본.hwpx
+ps	Set-Content -Path 목록.txt -Value $x -Encoding UTF8
+ps	$x | Out-File 목록.txt -Encoding utf8
+ps	git mv a b
+ps	git rm a

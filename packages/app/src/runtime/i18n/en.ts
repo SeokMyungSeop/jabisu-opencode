@@ -974,6 +974,9 @@ export const dict = {
   "settings.permissions.tool.list.description": "List files within a directory",
   "settings.permissions.tool.bash.title": "Bash",
   "settings.permissions.tool.bash.description": "Run shell commands",
+  "settings.permissions.tool.shell.description": "Run a command on this PC",
+  "settings.permissions.tool.shell_change.description":
+    "This command deletes, moves or writes files. Check what it does before you allow it.",
   "settings.permissions.tool.task.title": "Task",
   "settings.permissions.tool.task.description": "Launch sub-agents",
   "settings.permissions.tool.skill.title": "Skill",

@@ -28,6 +28,7 @@ import { LawTools } from "./jabisu/law/tools.js"
 import { SvgTool } from "./jabisu/svg/tool.js"
 import { JabisuMcp } from "./jabisu/mcp-switches.js"
 import { McpTurnOn } from "./jabisu/mcp-turn-on.js"
+import { JabisuCommand } from "./jabisu/command.js"
 import { JabisuSafety } from "./jabisu/safety.js"
 import { JabisuWorkflow } from "./jabisu/workflow.js"
 import { Sketchy } from "./jabisu/sketchy.js"
@@ -115,6 +116,26 @@ export const Plugin = define({
           item.permissions.push(...JabisuSafety.tightening(item.permissions).map((rule) => ({ ...rule }))),
         )
     })
+
+    // Which commands change files is read from the whole command, since its parts do not say which folder it went to.
+    yield* ctx.permission.hook("evaluate", (event) =>
+      Effect.sync(() => {
+        if (event.action !== "shell" || event.effect === "deny") return
+        if (!event.resources.some((resource) => JabisuSafety.guarded(resource, event.rules))) return
+        const { command, workdir, shell } = event.metadata ?? {}
+        const change = JabisuCommand.changes(typeof command === "string" ? command : event.resources.join("\n"), {
+          powershell: typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32",
+          directory: typeof workdir === "string" ? workdir : ctx.location.directory,
+          inside: (file) =>
+            FSUtil.contains(ctx.location.directory, file) ||
+            (path.dirname(ctx.location.project.directory) !== ctx.location.project.directory &&
+              FSUtil.contains(ctx.location.project.directory, file)),
+        })
+        if (!change) return
+        event.effect = "ask"
+        event.attended = true
+      }),
+    )
 
     // Runs after the built-in skills and before configured ones, so a user's skill with the same name replaces these.
     yield* ctx.skill.transform((editor) => {
@@ -351,7 +372,8 @@ export const Plugin = define({
     // 「행정 그림 그리기」: an SVG the model wrote in the 작업실 is drawn as a PNG for 한글 and slides, read and saved with
     // the same approvals as the read and edit tools.
     const open: SvgTool.Dependencies["open"] = (file, context) => {
-      const failure = (error: unknown) => new ToolFailure({ message: `Unable to read ${file}`, error })
+      const failure = (error: unknown) =>
+        new ToolFailure({ message: `그림 파일을 읽지 못했어요: ${file} (Unable to read the SVG)`, error })
       return Effect.gen(function* () {
         const target = yield* access.authorizeRead(file, context)
         const info = yield* fs.stat(target.absolute)

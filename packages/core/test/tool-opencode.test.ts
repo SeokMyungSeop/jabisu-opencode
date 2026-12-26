@@ -144,14 +144,15 @@ it.effect("groups available models by provider with paging", () =>
   }),
 )
 
-const approvals = { assertions: [] as Permission.AssertInput[], denyEdit: false }
+const approvals = { assertions: [] as Permission.AssertInput[], denyEdit: false, allowExternal: false }
 const worktreeIt = testEffect(
   makePluginTestLayer(
     permissionLayer({
       assert: (input) =>
         Effect.sync(() => approvals.assertions.push(input)).pipe(
           Effect.andThen(
-            (approvals.denyEdit && input.action === "edit") || input.action === "external_directory"
+            (approvals.denyEdit && input.action === "edit") ||
+              (!approvals.allowExternal && input.action === "external_directory")
               ? Effect.fail(
                   new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }),
                 )
@@ -272,7 +273,7 @@ worktreeIt.live("asks before a session leaves its project, but not for the proje
     yield* OpenCodeTools.Plugin.effect(yield* PluginHost.make(plugins))
     const session = yield* sessions.create({ location: Location.Ref.make({ directory: location.directory }) })
     const registry = yield* Tool.Service
-    const move = (directory: string) =>
+    const asked = (directory: string) =>
       executeTool(registry, {
         sessionID: session.id,
         ...toolIdentity,
@@ -282,12 +283,37 @@ worktreeIt.live("asks before a session leaves its project, but not for the proje
           name: "execute",
           input: { code: `return await tools.opencode.session_move(${JSON.stringify({ directory })})` },
         },
-      }).pipe(Effect.map(() => approvals.assertions.splice(0).filter((item) => item.action === "external_directory")))
+      }).pipe(
+        Effect.map(() =>
+          approvals.assertions
+            .splice(0)
+            .filter((item) => item.action === "external_directory" || item.action === "edit"),
+        ),
+      )
+    const move = (directory: string) =>
+      asked(directory).pipe(Effect.map((list) => list.filter((item) => item.action === "external_directory")))
     approvals.assertions.length = 0
     // A folder that is not there keeps the move itself from starting another Location.
     expect(yield* move(path.join(location.directory, "missing"))).toEqual([])
     // The person refuses, so the session stays where it was.
     expect(yield* move(outside.path)).toMatchObject([{ sessionID: session.id }])
     expect((yield* sessions.get(session.id))?.location.directory).toBe(location.directory)
+
+    // 자비수 lets agents reach any folder, so changing files there is what a person is asked about.
+    approvals.allowExternal = true
+    approvals.denyEdit = true
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        approvals.allowExternal = false
+        approvals.denyEdit = false
+      }),
+    )
+    expect(yield* asked(outside.path)).toMatchObject([
+      { action: "external_directory" },
+      { action: "edit", resources: [outside.path.replaceAll("\\", "/")], sessionID: session.id },
+    ])
+    expect((yield* sessions.get(session.id))?.location.directory).toBe(location.directory)
+    // Inside the project neither is asked.
+    expect(yield* asked(path.join(location.directory, "missing"))).toEqual([])
   }),
 )

@@ -422,6 +422,9 @@ export const dict = {
   "settings.permissions.tool.list.description": "디렉터리 내 파일 나열",
   "settings.permissions.tool.bash.title": "Bash",
   "settings.permissions.tool.bash.description": "셸 명령어 실행",
+  "settings.permissions.tool.shell.description": "이 PC에서 명령을 실행해요",
+  "settings.permissions.tool.shell_change.description":
+    "파일을 지우거나 옮기거나 쓰는 명령이에요. 어떤 파일인지 아래에서 확인하고 골라 주세요.",
   "settings.permissions.tool.task.title": "작업",
   "settings.permissions.tool.task.description": "하위 에이전트 실행",
   "settings.permissions.tool.skill.title": "일머리 (스킬)",

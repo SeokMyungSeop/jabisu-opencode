@@ -61,7 +61,10 @@ export function tool(deps: Dependencies) {
 
         const opened = yield* deps.open(input.svg, context)
         if (opened.size > MAX_SVG)
-          return yield* new ToolFailure({ message: "The SVG is larger than 5 MB; split the drawing." })
+          return yield* new ToolFailure({
+            message:
+              "그림 파일(SVG)이 5 MB보다 커서 그리지 않았어요. 그림을 나누어 그려 주세요. (The SVG is larger than 5 MB; split the drawing.)",
+          })
         const svg = yield* opened.text
         const drawn = yield* Effect.tryPromise({
           try: () => SvgPng.draw(svg, input.width ?? SvgPng.WIDTH),

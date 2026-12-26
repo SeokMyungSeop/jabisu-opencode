@@ -12,7 +12,11 @@ export interface PermissionEvaluation {
   readonly resources: ReadonlyArray<string>
   readonly metadata?: Record<string, unknown>
   readonly source?: Permission.Source
+  /** The session's configured rules, without the approvals the user saved. */
+  readonly rules: Permission.Ruleset
   effect: Permission.Effect
+  /** Whether only a person may answer an ask, even while a client approves requests by itself. */
+  attended: boolean
   message?: string
 }
 

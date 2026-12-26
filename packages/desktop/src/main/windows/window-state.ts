@@ -65,7 +65,19 @@ export function readWindowState(file: string): unknown {
 
 // Tracks the window until it closes and writes the final state then. Bounds are recorded while
 // the window is in its normal state so a maximized window restores to its previous size.
-export function manageWindowState(win: BrowserWindow, file: string, initial: WindowState, displays: Displays) {
+// Maximizing a window shows it, so one that starts hidden gets its state when it first appears.
+export function manageWindowState(
+  win: BrowserWindow,
+  file: string,
+  initial: WindowState,
+  displays: Displays,
+  hidden = false,
+) {
+  if (hidden) {
+    win.once("show", () => manageWindowState(win, file, initial, displays))
+    return
+  }
+
   const state = { ...initial }
 
   if (state.isMaximized) win.maximize()

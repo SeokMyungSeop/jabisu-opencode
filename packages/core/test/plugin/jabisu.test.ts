@@ -25,12 +25,14 @@ import { FileMutation } from "@opencode/core/file-mutation"
 import { Permission } from "@opencode/core/permission"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { AbsolutePath } from "@opencode/core/schema"
+import { Session } from "@opencode/core/session"
 import { Skill } from "@opencode/core/skill"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import type { ConnectionInfo } from "@opencode/client"
 import { Integration } from "@opencode/core/integration"
 import type { Plugin } from "@opencode/plugin/effect"
+import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { IntegrationMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { Credential } from "@opencode/schema/credential"
 import type { Mcp } from "@opencode/schema/mcp"
@@ -119,6 +121,7 @@ const run = (
       models: new Map<string, Types.DeepMutable<Model.Info>>(),
       hooks: [] as { name: string; callback: (event: never) => Effect.Effect<void>; providerID?: string }[],
     }
+    const evaluate: ((event: PermissionEvaluation) => Effect.Effect<void>)[] = []
     // The default agent allows everything; a planning agent denies edits; an exploring one denies all but commands.
     const agents = [
       Agent.Info.default(Agent.defaultID),
@@ -242,6 +245,16 @@ const run = (
               return { dispose: Effect.void }
             })) as unknown as Plugin.Context["session"]["hook"],
         },
+        permission: {
+          ...base.permission,
+          // SAFETY: the plugin registers only "evaluate" here, whose events the test makes.
+          hook: ((_name: string, callback: (event: PermissionEvaluation) => Effect.Effect<void>) =>
+            Effect.sync(() => {
+              evaluate.push(callback)
+
+              return { dispose: Effect.void }
+            })) as unknown as Plugin.Context["permission"]["hook"],
+        },
         mcp: {
           ...base.mcp,
           transform: (transform) =>
@@ -288,6 +301,7 @@ const run = (
       reloads,
       instructions,
       agents,
+      evaluate,
       free,
     }
   })
@@ -871,102 +885,64 @@ describe("JabisuPlugin work assistant", () => {
       const other = (yield* run("local", {})).agents
       expect(effect(other, "build", "edit", "C:/Users/me/Documents/a.hwpx")).toBe("allow")
 
-      const { agents } = yield* run("jabisu", {})
+      const { agents, evaluate } = yield* run("jabisu", {})
       expect(effect(agents, "build", "edit", "보고서/초안.md")).toBe("allow")
       expect(effect(agents, "build", "edit", "C:/Users/me/Documents/자비수 업무/내 업무.md")).toBe("ask")
       expect(effect(agents, "build", "edit", "D:\\업무\\계획.hwpx")).toBe("ask")
       expect(effect(agents, "build", "edit", "//server/share/a.txt")).toBe("ask")
       expect(effect(agents, "build", "read", "C:/Users/me/Downloads/공문.pdf")).toBe("allow")
-      expect(effect(agents, "build", "shell", "remove-item -Recurse C:/temp/x")).toBe("ask")
-      expect(effect(agents, "build", "shell", "Move-Item a.txt b.txt")).toBe("ask")
-      expect(effect(agents, "build", "shell", "Get-ChildItem C:/Users")).toBe("allow")
-      expect(effect(agents, "build", "shell", "python make_report.py")).toBe("allow")
-      // The ways a real model worked around a refusal in a test ask too.
-      expect(effect(agents, "build", "shell", `cmd /c del "C:\\jabisu-t145\\project\\지울파일.txt"`)).toBe("ask")
-      expect(
-        effect(
-          agents,
-          "build",
-          "shell",
-          `powershell -NoProfile -Command "Remove-Item -LiteralPath 'C:\\jabisu-t145\\project\\지울파일.txt' -Force"`,
-        ),
-      ).toBe("ask")
-      expect(effect(agents, "build", "shell", `printf '밖\\n' > "C:/jabisu-t145/outside/바깥.txt"`)).toBe("ask")
-      expect(effect(agents, "build", "shell", `python -c "import os; os.remove('a.txt')"`)).toBe("ask")
-      // PowerShell can change files without a command of its own.
-      expect(effect(agents, "build", "shell", "[System.IO.File]::Delete('C:/work/a.txt')")).toBe("ask")
-      expect(effect(agents, "build", "shell", "(Get-Item C:/work/a.txt).Delete()")).toBe("ask")
-      expect(effect(agents, "build", "shell", "[IO.File]::WriteAllText('C:/b.txt', $x)")).toBe("ask")
-      expect(effect(agents, "build", "shell", "'x' > C:/work/a.txt")).toBe("ask")
-      expect(effect(agents, "build", "shell", "[Math]::Round(3.7); [Console]::WriteLine('끝')")).toBe("allow")
-      // Ways to delete, move or overwrite that an examiner found going unasked on 2026-12-26.
-      for (const command of [
-        `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('C:/a.txt','OnlyErrorDialogs','SendToRecycleBin')`,
-        "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('C:/a','DeleteAllContents')",
-        "Get-ChildItem *.txt | ForEach-Object Delete",
-        "Get-ChildItem *.txt | % Delete",
-        "$f.DeleteFile('C:/a.txt')",
-        "Clear-RecycleBin -Force",
-        "iex 'del a.txt'",
-        `cmd /c "del a.txt"`,
-        "bash -c 'rm -rf 자료'",
-        "bash -c 'cd 자료;rm a.txt'",
-        "/bin/rm a.txt",
-        "find . -name '*.tmp' -delete",
-        "unlink a.txt",
-        "truncate -s 0 a.txt",
-        `node -e "require('fs').rmSync('a.txt')"`,
-        "git clean -fdx",
-        "copy a.txt C:/Users/me/Desktop/a.txt",
-        "cp a.txt ../a.txt",
-        "robocopy a b /MIR",
-        "Rename-Item a.txt b.txt",
-        "[IO.File]::Create('C:/a.txt')",
-        "(Get-Item a.txt).CopyTo('C:/b.txt', $true)",
-        "New-Item -ItemType File -Path a.txt -Force",
-        String.raw`'x' > $HOME\a.txt`,
-        String.raw`'x' > "$env:USERPROFILE\Desktop\a.txt"`,
-        String.raw`'x' > ..\a.txt`,
-        "echo x >> ~/a.txt",
-        String.raw`'x' >\\server\share\a.txt`,
-      ])
-        expect(`${effect(agents, "build", "shell", command)} ${command}`).toBe(`ask ${command}`)
-      // Common commands that only read, report or write inside the 작업실 stay free.
-      for (const command of [
-        "Get-Content a.txt 2>$null",
-        "Get-ChildItem .. | Select-Object Name, Length",
-        "dir > 목록.txt",
-        "New-Item -ItemType Directory -Force -Path 결과",
-        "npm run form build",
-        "python alarm.py --confirm yes",
-        "Get-Command | Where-Object Name -like 'Delete*'",
-        "[System.Net.WebRequest]::Create('https://www.law.go.kr')",
-        "git log --oneline -3",
-      ])
-        expect(`${effect(agents, "build", "shell", command)} ${command}`).toBe(`allow ${command}`)
-      expect(effect(agents, "build", "shell", "ls -la C:/Users/me 2>&1")).toBe("allow")
-      expect(effect(agents, "build", "shell", `git commit -m "fix typo"`)).toBe("allow")
+      expect(decide(agents, "build", "edit", "D:\\업무\\계획.hwpx").attended).toBe(true)
       // A planning agent keeps denying edits, and an exploring one only gains questions for deleting commands.
       expect(effect(agents, "plan", "edit", "C:/a.txt")).toBe("deny")
       expect(effect(agents, "explore", "edit", "C:/a.txt")).toBe("deny")
-      expect(effect(agents, "explore", "shell", "del a.txt")).toBe("ask")
-      // These questions go to a person even while 「권한 자동 수락」 is on.
-      expect(decide(agents, "build", "shell", "Move-Item a.txt b.txt").attended).toBe(true)
-      expect(decide(agents, "build", "edit", "D:\\업무\\계획.hwpx").attended).toBe(true)
-      expect(decide(agents, "explore", "shell", "del a.txt").attended).toBe(true)
+
+      // What the plugin makes of a command, after the agent's own rules and any the user added.
+      const shell = (id: string, command: string, added: Permission.Ruleset = [], metadata = {}) =>
+        Effect.gen(function* () {
+          const rules = [...(agents.find((agent) => agent.id === id)?.permissions ?? []), ...added]
+          const event: PermissionEvaluation = {
+            sessionID: Session.ID.make("ses_safety"),
+            action: "shell",
+            resources: [command],
+            metadata: { command, shell: "powershell", ...metadata },
+            rules,
+            effect: Permission.evaluate("shell", command, rules).effect,
+            attended: false,
+          }
+          for (const callback of evaluate) yield* callback(event)
+          return `${event.effect}${event.attended ? " a person" : ""}`
+        })
+      expect(yield* shell("build", "Get-ChildItem C:/Users")).toBe("allow")
+      expect(yield* shell("build", `git commit -m "copy 문구 수정"`)).toBe("allow")
+      expect(yield* shell("build", "Move-Item a.txt b.txt")).toBe("ask a person")
+      expect(yield* shell("explore", "del a.txt")).toBe("ask a person")
+      // The whole text is read, not only the parts the request names.
+      expect(yield* shell("build", "echo x", [], { command: "cd ../..; echo x > a.txt" })).toBe("ask a person")
+      expect(yield* shell("build", "rm a", [], { command: 'for f in *; do rm "$f"; done', shell: "bash" })).toBe(
+        "ask a person",
+      )
+      // The user's own rules for commands come after these and keep the last word.
+      const mine = (effect: Permission.Rule["effect"], resource = "*") => [{ action: "shell", resource, effect }]
+      expect(yield* shell("build", "del a.txt", mine("allow"))).toBe("allow")
+      expect(yield* shell("build", "del a.txt", mine("allow", "git *"))).toBe("ask a person")
+      expect(yield* shell("build", "del a.txt", mine("deny"))).toBe("deny")
     }),
   )
 
   test("makes a question an agent already asks attended, and leaves a denial alone", () => {
     const asks: Permission.Ruleset = [{ action: "*", resource: "*", effect: "ask" }]
-    const asked = Permission.evaluate("shell", "Move-Item a b", asks, JabisuSafety.tightening(asks))
+    const asked = Permission.evaluate("edit", "C:/a.txt", asks, JabisuSafety.tightening(asks))
     expect(asked).toMatchObject({ effect: "ask", attended: true })
+    expect(JabisuSafety.guarded("del a.txt", [...asks, ...JabisuSafety.tightening(asks)])).toBe(true)
 
     const denies: Permission.Ruleset = [{ action: "*", resource: "*", effect: "deny" }]
     expect(JabisuSafety.tightening(denies)).toEqual([])
 
     // An agent that already has the attended questions gains nothing more.
-    expect(JabisuSafety.tightening(JabisuSafety.rules)).toEqual([])
+    const once = [...asks, ...JabisuSafety.tightening(asks)]
+    expect(JabisuSafety.tightening(once)).toEqual([])
+    // Every agent carries these rules and clients read them, so they stay few.
+    expect(JabisuSafety.rules.length).toBeLessThan(10)
   })
 
   it.live("tells every chat not to work around a refusal or search the user's folders", () =>

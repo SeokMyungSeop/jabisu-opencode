@@ -13,7 +13,9 @@ export function SessionPermissionDock(props: {
   const language = useLanguage()
 
   const toolDescription = () => {
-    const key = `settings.permissions.tool.${props.request.action}.description`
+    // A command a person must answer for deletes, moves or writes files, which is worth more than "runs a command".
+    const action = props.request.action === "shell" && props.request.attended ? "shell_change" : props.request.action
+    const key = `settings.permissions.tool.${action}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
 
     if (value === key) return ""

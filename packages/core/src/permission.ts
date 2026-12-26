@@ -184,6 +184,7 @@ const layer = Layer.effect(
         return rule.effect === "ask" && rule.attended ? rule : evaluate(input.action, resource, all)
       })
       const effect: Permission.Effect = decided.some((rule) => rule.effect === "ask") ? "ask" : "allow"
+      // A person answers when any rule that asked says so, or when a hook does.
       const event = yield* hooks.trigger("permission", "evaluate", {
         sessionID: input.sessionID,
         agent: input.agent,
@@ -191,11 +192,11 @@ const layer = Layer.effect(
         resources: input.resources,
         metadata: input.metadata,
         source: input.source,
+        rules,
         effect,
+        attended: decided.some((rule) => rule.effect === "ask" && rule.attended === true),
       })
-      // A person answers when any rule that asked says so; an ask that only a hook added is not attended.
-      const attended = decided.some((rule) => rule.effect === "ask" && rule.attended === true)
-      return { effect: event.effect, message: event.message, attended, rules: all }
+      return { effect: event.effect, message: event.message, attended: event.attended, rules: all }
     })
 
     function request(input: AssertInput, { message, attended }: { message?: string; attended?: boolean }): Request {

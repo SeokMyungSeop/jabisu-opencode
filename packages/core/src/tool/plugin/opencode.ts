@@ -148,8 +148,17 @@ export const Plugin = {
               const worktrees = target.externalDirectory
                 ? yield* ctx.worktree.list({ projectID: ctx.location.project.id })
                 : []
-              if (!worktrees.some((worktree) => FSUtil.contains(worktree.directory, directory)))
+              if (target.externalDirectory && !worktrees.some((item) => FSUtil.contains(item.directory, directory))) {
                 yield* access.authorizeExternal([target], context)
+                // Reaching a folder may be free where changing it is not, and after the move its files count as inside.
+                yield* permission.assert({
+                  action: "edit",
+                  resources: [target.resource],
+                  sessionID: context.sessionID,
+                  agent: context.agent,
+                  source: { type: "tool", messageID: context.messageID, id: context.id },
+                })
+              }
               yield* ctx.session.move({
                 sessionID,
                 directory,

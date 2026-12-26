@@ -924,7 +924,9 @@ describe("OpencodePlugin", () => {
             sessionID: Session.ID.make("ses_tool_policy"),
             action: "shell",
             resources: ["sudo ls"],
+            rules: [],
             effect: "allow",
+            attended: false,
           })
           expect(decision.effect).toBe("deny")
           expect(decision.message).toBe("Blocked by Acme's policy")
@@ -933,7 +935,9 @@ describe("OpencodePlugin", () => {
               sessionID: Session.ID.make("ses_tool_policy"),
               action: "shell",
               resources: ["git status"],
+              rules: [],
               effect: "ask",
+              attended: false,
             })).effect,
           ).toBe("ask")
           expect(yield* catalog.get(Provider.ID.anthropic)).toBeUndefined()

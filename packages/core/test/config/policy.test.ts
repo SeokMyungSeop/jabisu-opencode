@@ -42,7 +42,9 @@ const evaluate = Effect.fn(function* (action: string, resources: string[], effec
     sessionID: Session.ID.make("ses_policy"),
     action,
     resources,
+    rules: [],
     effect,
+    attended: false,
   })
   return { effect: event.effect, message: event.message }
 })

@@ -174,7 +174,7 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
       allowRendererPermissions(win)
       wireNavigationPolicy(win, (url) => runFork(openExternalURL(url)))
       wireRendererHeaders(win)
-      manageWindowState(win, stateFile, state, displays)
+      manageWindowState(win, stateFile, state, displays, behind)
     }
 
     wireWindowRecovery(win, id, () => relaunchHandler())

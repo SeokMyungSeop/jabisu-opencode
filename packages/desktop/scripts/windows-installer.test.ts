@@ -31,7 +31,8 @@ test.skipIf(process.platform !== "win32")(
 
     const acl = (file: string) =>
       run([
-        "pwsh",
+        // PowerShell 7 is not on every PC; the one Windows comes with reads the same permissions.
+        Bun.which("pwsh") ?? "powershell",
         "-NoProfile",
         "-NonInteractive",
         "-Command",

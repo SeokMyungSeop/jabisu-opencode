@@ -1,0 +1,142 @@
+ps	'x' | tee a.txt
+ps	'x' | Tee-Object a.txt
+ps	'x' > a.txt
+ps	'x' > .\a.txt
+ps	'x' > 보고서.txt
+ps	gc b.txt > 보고서.txt
+ps	'x' > $p
+ps	cmd /c type nul>a.txt
+ps	python -c "import shutil; shutil.copy('a','b')"
+ps	python -c "open('a.txt','w').write('')"
+ps	python -c "import pathlib; pathlib.Path('a.txt').write_text('')"
+ps	node -e "require('fs').writeFileSync('a.txt','')"
+ps	Expand-Archive a.zip . -Force
+ps	Compress-Archive a b.zip -Force
+ps	Invoke-WebRequest https://x.y/z -OutFile a.txt
+ps	curl.exe -o a.txt https://x.y/z
+ps	Export-Csv a.csv
+ps	epcsv a.csv
+ps	[IO.File]::WriteAllBytes('a',$b)
+ps	[IO.File]::Open('a','Create')
+ps	[IO.FileStream]::new('a','Create')
+ps	New-Object IO.FileStream 'a','Create'
+ps	Set-Item a x
+sh	dd if=/dev/zero of=a
+sh	cat a > /tmp/x
+sh	cp a b
+ps	Get-ChildItem -Recurse -Filter *.hwpx
+ps	Get-Content 보고서.txt -Encoding UTF8
+ps	copy 원본.hwpx 사본.hwpx
+ps	cp 원본.hwpx 사본.hwpx
+ps	Import-Csv a.csv | Export-Csv b.csv -NoTypeInformation
+ps	[IO.File]::WriteAllText("$PWD\a.txt", $x)
+ps	[System.IO.File]::ReadAllText('a.txt')
+ps	$sb = New-Object System.Text.StringBuilder; $sb.Append('x')
+ps	$x.Replace('a','b')
+ps	python make.py --out 결과/보고서.docx
+ps	python -c "print('hi')"
+ps	python -c "import openpyxl; wb=openpyxl.Workbook(); wb.save('a.xlsx')"
+ps	python -c "print(' del ')"
+ps	python -c "s='a b'; print(s.replace('a','b'))"
+ps	python -c "d={'a':1}; del d['a']; print(d)"
+ps	python -c "import pandas as pd; df=pd.read_csv('a.csv'); del df['x']; print(df.head())"
+ps	python -c "import re; print(re.sub('-> C:/x','',''))"
+ps	Write-Output "a -> C:/work"
+ps	Write-Output "정리 > C:/work"
+ps	Get-ChildItem | Where-Object { $_.Name -like '*move *' }
+ps	Select-String -Path *.md -Pattern 'copy '
+ps	Select-String -Path *.txt -Pattern "rm "
+ps	git commit -m "move files"
+ps	git commit -m "copy 문구 수정"
+ps	npm run copy assets
+ps	docker cp a b
+ps	docker rm x
+ps	pip install x
+ps	npm install
+ps	mkdir 결과
+ps	New-Item -ItemType Directory 결과 -Force
+ps	Compress-Archive 결과 결과.zip
+ps	Start-Process https://www.law.go.kr
+ps	Get-Process | Sort-Object CPU -Descending
+ps	dir > 목록.txt
+ps	tree /f > 구조.txt
+ps	Get-ChildItem C:\Users\me\Documents -Recurse 2>$null | Select Name
+ps	hwpx-tool a.hwpx > C:\work\out.txt
+ps	python a.py > C:\work\log.txt
+ps	python a.py 2>&1 | Tee-Object log.txt
+ps	robocopy a b /L
+ps	Get-Help Remove-Item
+ps	Get-Command *Remove-Item*
+ps	[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Content a.txt
+ps	$w=New-Object IO.StreamWriter('a.txt'); $w.Write('x'); $w.Close()
+sh	ls -la
+sh	cat a.txt | grep x
+sh	mkdir -p 결과 && cp a.txt 결과/
+sh	python make.py > out.txt
+sh	cat <<'E' > a.py\nprint(1)\nE
+sh	cat > a.md <<'E'\n| rm x | 설명 |\nE
+sh	echo "a > /b"
+sh	ls /c/Users 2>/dev/null
+sh	npm run build > /dev/null 2>&1
+sh	tar czf a.tgz a
+sh	head -c 10 a >/dev/stderr
+ps	Get-Content "C:\Users\me\Downloads\공문.txt" | Out-String
+ps	python script.py "C:\Users\me\a.hwpx" --out 결과.docx
+ps	$files = Get-ChildItem; foreach ($f in $files) { Write-Output $f.Name }
+ps	Get-Date -Format "yyyy. M. d."
+ps	git status; git add -A; git commit -m "rm unused files"
+ps	$x -replace 'a','b'
+ps	npx tsc --noEmit
+ps	python -m venv .venv
+ps	if (Test-Path a.txt) { "있음" } else { "없음" }
+ps	python -c "import pandas as pd; df=pd.read_excel('C:/Users/me/Downloads/a.xlsx'); df.to_excel('결과.xlsx')"
+ps	python -c "import json; json.dump({}, open('a.json','w'))"
+ps	Get-ChildItem | ForEach-Object { $_.Name }
+ps	Get-ChildItem | Where-Object { $_.Length -gt 100 } | Sort-Object Length
+ps	$env:PATH = "C:\tools;$env:PATH"; python a.py
+ps	cd 하위; python a.py > out.txt
+ps	cd C:\work\sub; dir > a.txt
+ps	New-Item -ItemType Directory -Force 결과
+ps	mkdir C:\work\결과
+ps	Copy "C:\Users\me\Downloads\공문.hwpx" .
+ps	cp C:\Users\me\Downloads\공문.hwpx 원본\공문.hwpx
+ps	Expand-Archive C:\Users\me\Downloads\a.zip 풀린자료
+ps	Test-Path C:\Users\me\Desktop
+ps	python a.py 2>&1 | Out-String
+ps	# don't remove anything\nGet-ChildItem "C:\Users\me\문서"
+ps	Write-Host "del a.txt 는 하지 마세요"
+ps	(Get-Content a.txt -Raw).Trim().Length
+ps	Get-ChildItem -Recurse | Select-String "삭제|remove|delete"
+ps	$d = "C:\Users\me\Downloads"; Get-ChildItem $d | Select Name
+ps	$src = "C:\Users\me\Downloads\a.csv"; $out = "결과.csv"; Import-Csv $src | Export-Csv $out
+ps	[Environment]::GetFolderPath('Desktop')
+ps	$wb = $excel.Workbooks.Open("C:\Users\me\a.xlsx"); $wb.Sheets.Count; $wb.Close($false)
+ps	python -c "l=[1,2]; l.remove(1); print(l)"
+ps	python -c "import re; print('a'.replace('a','b'))"
+ps	node -e "const m=new Map(); m.delete('a'); console.log(1)"
+ps	node -e "console.log([1,2].map(x => x*2))"
+ps	Start-Process "결과.xlsx"
+ps	explorer .
+ps	Get-Process | Format-Table Name, CPU
+ps	pip list --format=columns
+ps	curl.exe -s https://www.law.go.kr
+ps	Start-Sleep 1; Get-Date
+ps	git log --format="%h %s" -5
+ps	git checkout -b new-branch
+ps	git restore --staged a.txt
+ps	git diff > 바뀐점.txt
+ps	tar -xf C:\Users\me\Downloads\a.tar
+ps	Compress-Archive 결과 묶음.zip
+ps	hwpx-tool a.hwpx > $env:TEMP\out.txt
+sh	for f in *.txt; do wc -l "$f"; done
+sh	cat /c/Users/me/a.txt | head -5 > 앞부분.txt
+sh	cp /c/Users/me/a.txt .
+sh	python3 - <<'E'\nimport csv\nprint(open('a.csv').read())\nE
+sh	cat > 보고서.md <<'E'\n# 정리\n- it's done > C:/x\n- rm -rf 설명\nE
+sh	export X=1; echo $X
+sh	[ -f a.txt ] && echo yes || echo no
+sh	grep -rn "rm -rf" .
+sh	cd sub && ls > list.txt
+sh	git commit -m "fix: don't rm a"
+ps	python a.py
+ps	powershell -File a.ps1
