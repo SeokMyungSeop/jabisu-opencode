@@ -75,6 +75,25 @@ story("shows 자비수's own logo wherever OpenCode's would be", async ({ page }
   await page.screenshot({ path: story.info().outputPath("dark.png") })
 })
 
+// 명상 saw the whole settings screen move up under the wheel, leaving the bottom of the window blank: each choice has an
+// input no one sees, and the ones further down the list stretched the page.
+story("keeps the window still while a long list of choices is scrolled", async ({ page }) => {
+  await show(page, { type: "choices" })
+  const list = page.getByTestId("choices")
+  await expect(list.getByRole("checkbox")).toHaveCount(40)
+  // As the app's own shell holds every screen.
+  const window = page.getByTestId("window")
+  const stretched = () => window.evaluate((element) => element.scrollHeight - element.clientHeight)
+  expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight * 2)).toBe(true)
+  expect(await stretched()).toBe(0)
+  await list.hover()
+  await page.mouse.wheel(0, 20_000)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(1_000)
+  await page.mouse.wheel(0, 20_000)
+  await list.getByRole("checkbox").last().focus()
+  expect(await window.evaluate((element) => element.scrollTop)).toBe(0)
+})
+
 story("shows a notice above the message box", async ({ page }) => {
   story.skip(process.env.VITE_OPENCODE_CHANNEL !== "jabisu", "only 자비수 moves its notices")
   await show(page, { type: "toast" })

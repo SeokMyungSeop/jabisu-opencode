@@ -1,4 +1,6 @@
 [data-component="checkbox"] {
+  /* Holds the input no one sees, which would otherwise stretch whatever box is placed further out. */
+  position: relative;
   display: flex;
   align-items: var(--checkbox-align, center);
   gap: 12px;

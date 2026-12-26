@@ -1,13 +1,15 @@
 import type { PermissionRequest } from "@opencode/client/promise"
+import { Checkbox } from "@opencode/ui/checkbox"
 import { DialogProvider, useDialog } from "@opencode/ui/context/dialog"
 import { Logo, Mark, Splash } from "@opencode/ui/logo"
 import { Wordmark } from "@opencode/ui/wordmark"
-import { onMount, type Component, type JSX } from "solid-js"
+import { For, onMount, type Component, type JSX } from "solid-js"
 import { render } from "solid-js/web"
 import { NewSessionWordmark } from "@/new-session/wordmark"
 import { FirstStartDialog } from "@/providers/connect/first-start"
 import { LanguageProvider, UiI18nBridge } from "@/runtime/i18n/language"
 import { SessionPermissionDock } from "@/session/requests/session-permission-dock"
+import "@/settings/settings.css"
 import { showToast, ToastRegion } from "@/shell/notifications/toast"
 
 export type Shown =
@@ -25,6 +27,7 @@ export type Shown =
   | { type: "start" }
   | { type: "notes" }
   | { type: "logo" }
+  | { type: "choices" }
 
 /** The pages of what changed, passed in by the spec, as another package's source is outside this project. */
 type Notes = Component<{
@@ -85,6 +88,29 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
         <Splash class="w-16 h-20 opacity-50" />
         <Mark class="w-14 opacity-10" />
       </div>
+    )
+  if (shown.type === "choices")
+    return (
+      <main
+        class="h-dvh min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-content"
+        data-testid="window"
+      >
+        <div class="settings-screen">
+          <div class="settings">
+            <div class="settings-content">
+              <div class="settings-panel" data-testid="choices">
+                <For each={Array.from({ length: 40 }, (_, index) => index + 1)}>
+                  {(index) => (
+                    <div style={{ "min-height": "78px" }}>
+                      <Checkbox hideLabel>{`대화 ${index}`}</Checkbox>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
     )
   if (shown.type !== "permission") return null
   return (
