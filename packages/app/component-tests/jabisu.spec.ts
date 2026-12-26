@@ -33,6 +33,41 @@ story("offers to always allow only what can be remembered", async ({ page }) => 
   await expect(page.getByText("파일을 지우거나 옮기거나 쓰는 명령이에요", { exact: false })).toBeVisible()
 })
 
+story("shows the whole command, with the folder it goes to first", async ({ page }) => {
+  const command = "cd C:\\Users\\me\\Desktop\nmkdir 새폴더"
+  await show(page, {
+    type: "permission",
+    request: { action: "shell", attended: true, resources: ["mkdir 새폴더"], metadata: { command } },
+  })
+  const shown = page.locator('[data-slot="permission-patterns"] code')
+  await expect(shown).toHaveCount(1)
+  expect(await shown.evaluate((element) => (element as HTMLElement).innerText)).toBe(command)
+})
+
+story("shows 자비수's own logo wherever OpenCode's would be", async ({ page }) => {
+  story.skip(process.env.VITE_OPENCODE_CHANNEL !== "jabisu", "only 자비수 has it")
+  await show(page, { type: "logo" })
+  const marks = page.locator('[data-component="jabisu-mark"]')
+  await expect(marks).toHaveCount(2)
+  await expect(page.locator('[data-component="logo-mark"], [data-component="logo-splash"]')).toHaveCount(0)
+  for (const mark of await marks.all())
+    await expect.poll(() => mark.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  // The letters and the jade of the dots, in light and in dark.
+  const colours = () =>
+    page
+      .locator("svg")
+      .first()
+      .evaluate((logo) => [...logo.querySelectorAll("path")].slice(0, 2).map((path) => getComputedStyle(path).fill))
+  const scheme = (value: string) =>
+    page.evaluate((value) => document.documentElement.setAttribute("data-color-scheme", value), value)
+  await scheme("light")
+  expect(await colours()).toEqual(["rgb(78, 154, 124)", "rgb(15, 58, 44)"])
+  await page.screenshot({ path: story.info().outputPath("light.png") })
+  await scheme("dark")
+  expect(await colours()).toEqual(["rgb(159, 211, 185)", "rgb(243, 239, 228)"])
+  await page.screenshot({ path: story.info().outputPath("dark.png") })
+})
+
 story("shows a notice above the message box", async ({ page }) => {
   story.skip(process.env.VITE_OPENCODE_CHANNEL !== "jabisu", "only 자비수 moves its notices")
   await show(page, { type: "toast" })

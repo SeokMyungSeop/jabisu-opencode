@@ -6,6 +6,8 @@
     --icon-base: white;
     --icon-strong-base: white;
     --icon-weak-base: transparent;
+    --jabisu-ink: white;
+    --jabisu-jade: transparent;
 
     /* Blend above the base logo's opacity so the sweep only adds light in either theme. */
     color: white;

@@ -1,17 +1,30 @@
 import type { PermissionRequest } from "@opencode/client/promise"
 import { DialogProvider, useDialog } from "@opencode/ui/context/dialog"
+import { Logo, Mark, Splash } from "@opencode/ui/logo"
+import { Wordmark } from "@opencode/ui/wordmark"
 import { onMount, type Component, type JSX } from "solid-js"
 import { render } from "solid-js/web"
+import { NewSessionWordmark } from "@/new-session/wordmark"
 import { FirstStartDialog } from "@/providers/connect/first-start"
 import { LanguageProvider, UiI18nBridge } from "@/runtime/i18n/language"
 import { SessionPermissionDock } from "@/session/requests/session-permission-dock"
 import { showToast, ToastRegion } from "@/shell/notifications/toast"
 
 export type Shown =
-  | { type: "permission"; request: Pick<PermissionRequest, "action" | "attended" | "save"> }
+  | {
+      type: "permission"
+      request: {
+        action: string
+        attended?: boolean
+        save?: string[]
+        resources?: string[]
+        metadata?: { command: string }
+      }
+    }
   | { type: "toast" }
   | { type: "start" }
   | { type: "notes" }
+  | { type: "logo" }
 
 /** The pages of what changed, passed in by the spec, as another package's source is outside this project. */
 type Notes = Component<{
@@ -63,6 +76,16 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
   })
 
   if (shown.type === "toast") return <ToastRegion />
+  if (shown.type === "logo")
+    return (
+      <div class="flex flex-col gap-6 p-6 bg-v2-background-bg-base">
+        <Logo class="w-80" />
+        <NewSessionWordmark />
+        <Wordmark class="w-80" />
+        <Splash class="w-16 h-20 opacity-50" />
+        <Mark class="w-14 opacity-10" />
+      </div>
+    )
   if (shown.type !== "permission") return null
   return (
     <SessionPermissionDock

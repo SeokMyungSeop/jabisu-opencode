@@ -1,9 +1,11 @@
 import { type ComponentProps } from "solid-js"
-import { JABISU, JabisuLogo } from "./jabisu-wordmark"
+import { JABISU, JabisuLogo, JabisuMark } from "./jabisu-wordmark"
 
 export { JABISU }
 
 export const Mark = (props: { class?: string }) => {
+  if (JABISU) return <JabisuMark class={props.class} />
+
   return (
     <svg
       data-component="logo-mark"
@@ -19,6 +21,8 @@ export const Mark = (props: { class?: string }) => {
 }
 
 export const Splash = (props: Pick<ComponentProps<"svg">, "ref" | "class">) => {
+  if (JABISU) return <JabisuMark class={props.class} />
+
   return (
     <svg
       ref={props.ref}
