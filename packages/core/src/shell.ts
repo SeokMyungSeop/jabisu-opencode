@@ -15,6 +15,7 @@ import { FileRetention } from "./file-retention.js"
 import { Location } from "./location.js"
 import { Global } from "@opencode/util/global"
 import { ShellSelect } from "./shell/select.js"
+import { ShellText } from "./shell/text.js"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
@@ -332,20 +333,22 @@ const layer = () =>
 
               const stream = createWriteStream(file)
               const outputDone = Latch.makeUnsafe()
+              const text = ShellText.reader()
+              const write = (chunk: Uint8Array) => {
+                if (chunk.length === 0) return
+                stream.write(chunk)
+                command.size += chunk.length
+                // Count while streaming so truncation notices never rescan the output file.
+                for (let index = chunk.indexOf(10); index !== -1; index = chunk.indexOf(10, index + 1))
+                  command.newlines++
+              }
               const pump = handle.all.pipe(
-                Stream.runForEach((chunk: Uint8Array) =>
-                  Effect.sync(() => {
-                    stream.write(chunk)
-                    command.size += chunk.length
-                    // Count while streaming so truncation notices never rescan the output file.
-                    for (let index = chunk.indexOf(10); index !== -1; index = chunk.indexOf(10, index + 1))
-                      command.newlines++
-                  }),
-                ),
+                Stream.runForEach((chunk: Uint8Array) => Effect.sync(() => write(text.push(chunk)))),
               )
               runFork(
                 Effect.gen(function* () {
                   yield* pump.pipe(Effect.catch(() => Effect.void))
+                  yield* Effect.sync(() => write(text.end()))
                   yield* Effect.promise(
                     () =>
                       new Promise<void>((resolve) => {

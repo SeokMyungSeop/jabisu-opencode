@@ -15,6 +15,7 @@ import { Location } from "../../location.js"
 import { Session } from "../../session.js"
 import { SubagentJob } from "../../session/subagent-job.js"
 import { ShellSelect } from "../../shell/select.js"
+import { ShellText } from "../../shell/text.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { ConfigMarkdown } from "../markdown.js"
 
@@ -227,7 +228,7 @@ function evaluateTemplate(
             { combineOutput: true },
           )
           .pipe(
-            Effect.map((result) => (result.output ?? Buffer.concat([result.stdout, result.stderr])).toString("utf8")),
+            Effect.map((result) => ShellText.read(result.output ?? Buffer.concat([result.stdout, result.stderr]))),
             Effect.mapError(
               (error) => new Error(`Shell interpolation failed for ${JSON.stringify(source)}: ${error.message}`),
             ),

@@ -4,6 +4,7 @@ import { Button } from "@opencode/ui/button"
 import { DockPrompt } from "@opencode/session-ui/dock-prompt"
 import { Icon } from "@opencode/ui/icon"
 import { useLanguage } from "@/runtime/i18n/language"
+import { permissionKind } from "./permission-kind"
 
 export function SessionPermissionDock(props: {
   request: PermissionRequest
@@ -13,9 +14,7 @@ export function SessionPermissionDock(props: {
   const language = useLanguage()
 
   const toolDescription = () => {
-    // A command a person must answer for deletes, moves or writes files, which is worth more than "runs a command".
-    const action = props.request.action === "shell" && props.request.attended ? "shell_change" : props.request.action
-    const key = `settings.permissions.tool.${action}.description`
+    const key = `settings.permissions.tool.${permissionKind(props.request)}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
 
     if (value === key) return ""

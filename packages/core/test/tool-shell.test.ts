@@ -1460,6 +1460,34 @@ describe("ShellTool", () => {
     )
   }
 
+  // PowerShell prints in the PC's own code page, so on a Korean PC every Hangul file name reached the model broken.
+  const korean = isWindows && Intl.DateTimeFormat().resolvedOptions().locale.startsWith("ko") ? it.live : it.live.skip
+  korean("reads Hangul file names from Windows PowerShell", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => {
+        reset()
+        return Effect.promise(() => Bun.write(path.join(tmp.path, "주간 업무보고.txt"), "본문")).pipe(
+          Effect.andThen(
+            withSession(tmp.path, (registry) =>
+              Effect.gen(function* () {
+                const selection = yield* ShellSelect.Service
+                yield* selection.transform((editor) => editor.configure("powershell"))
+                return yield* executeTool(registry, call({ command: "Get-ChildItem -Name" }, "call-hangul"))
+              }),
+            ),
+          ),
+          Effect.andThen((settled) =>
+            Effect.sync(() =>
+              expect(settled.content?.[0]).toMatchObject(Expected.text(expect.stringContaining("주간 업무보고.txt"))),
+            ),
+          ),
+        )
+      },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
   it.live("keeps non-zero exits useful", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

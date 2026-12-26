@@ -310,7 +310,12 @@ worktreeIt.live("asks before a session leaves its project, but not for the proje
     )
     expect(yield* asked(outside.path)).toMatchObject([
       { action: "external_directory" },
-      { action: "edit", resources: [outside.path.replaceAll("\\", "/")], sessionID: session.id },
+      {
+        action: "edit",
+        resources: [outside.path.replaceAll("\\", "/")],
+        metadata: { kind: "session_move" },
+        sessionID: session.id,
+      },
     ])
     expect((yield* sessions.get(session.id))?.location.directory).toBe(location.directory)
     // Inside the project neither is asked.

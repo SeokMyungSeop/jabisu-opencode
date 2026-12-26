@@ -977,6 +977,9 @@ export const dict = {
   "settings.permissions.tool.shell.description": "Run a command on this PC",
   "settings.permissions.tool.shell_change.description":
     "This command deletes, moves or writes files. Check what it does before you allow it.",
+  "settings.permissions.tool.edit_outside.description": "Change or make a file outside this project's folder",
+  "settings.permissions.tool.session_move.description":
+    "Move this conversation to the folder below. Files there can then be changed without asking.",
   "settings.permissions.tool.task.title": "Task",
   "settings.permissions.tool.task.description": "Launch sub-agents",
   "settings.permissions.tool.skill.title": "Skill",

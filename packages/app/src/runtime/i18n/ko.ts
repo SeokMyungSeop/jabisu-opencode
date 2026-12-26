@@ -425,6 +425,9 @@ export const dict = {
   "settings.permissions.tool.shell.description": "이 PC에서 명령을 실행해요",
   "settings.permissions.tool.shell_change.description":
     "파일을 지우거나 옮기거나 쓰는 명령이에요. 어떤 파일인지 아래에서 확인하고 골라 주세요.",
+  "settings.permissions.tool.edit_outside.description": "작업실 밖에 있는 파일을 고치거나 새로 만들려고 해요",
+  "settings.permissions.tool.session_move.description":
+    "이 대화를 아래 폴더로 옮기려고 해요. 옮기면 그 폴더의 파일은 묻지 않고 고칠 수 있게 돼요.",
   "settings.permissions.tool.task.title": "작업",
   "settings.permissions.tool.task.description": "하위 에이전트 실행",
   "settings.permissions.tool.skill.title": "일머리 (스킬)",
