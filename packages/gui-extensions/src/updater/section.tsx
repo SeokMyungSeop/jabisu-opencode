@@ -1,4 +1,4 @@
-import { createMemo, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Switch } from "@opencode/ui/switch"
 import { useExtension } from "../sdk"
@@ -6,7 +6,12 @@ import { updaterAction } from "./action"
 import type { UpdaterState } from "./contract"
 import type definition from "./index"
 
-export default function UpdatesSection(props: { state: () => UpdaterState | undefined; run: () => void }) {
+export default function UpdatesSection(props: {
+  state: () => UpdaterState | undefined
+  run: () => void
+  /** Opens the pages of the running release again, where the app carries them. */
+  again?: () => void
+}) {
   const ctx = useExtension<typeof definition>()
   const releaseNotes = ctx.stores.releaseNotes
   const action = createMemo(() => updaterAction(props.state()))
@@ -28,6 +33,16 @@ export default function UpdatesSection(props: { state: () => UpdaterState | unde
             />
           </div>
         </Row>
+
+        <Show when={props.again}>
+          {(again) => (
+            <Row title={ctx.t("again.title")} description={ctx.t("again.description")}>
+              <Button data-action="settings-whats-new" size="normal" variant="neutral" onClick={() => again()()}>
+                {ctx.t("again.action")}
+              </Button>
+            </Row>
+          )}
+        </Show>
 
         <Row title={ctx.t("check.title")} description={ctx.t("check.description")}>
           <Button

@@ -25,6 +25,18 @@ const setup: Setup<typeof definition> = (ctx) => {
     showToast({ title: ctx.t("common.requestFailed") })
   }
 
+  // 자비수 carries the pages of its releases, so they can be read again; OpenCode's are fetched once after an update.
+  const version = ctx.build.version
+  const again =
+    ctx.build.channel === "jabisu" && version
+      ? () =>
+          void Promise.all([import("./whats-new"), import("./jabisu-highlights")]).then(([module, jabisu]) => {
+            const highlights = jabisu.highlightsOf(version)
+
+            if (highlights.length > 0) module.open(ctx, highlights)
+          })
+      : undefined
+
   const Section = lazy(() => import("./section"))
   // Settings rows are small; load them while idle so settings opens without a blank row.
   onCleanup(onIdle(() => void Section.preload()))
@@ -55,6 +67,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     get entries() {
       return [
         { id: "settings-release-notes", title: ctx.t("releaseNotes.title") },
+        ...(again ? [{ id: "settings-whats-new", title: ctx.t("again.title") }] : []),
         { id: "settings-check-updates", title: ctx.t("check.title") },
       ]
     },
@@ -62,6 +75,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       <Suspense>
         <Section
           state={state}
+          again={again}
           run={() => {
             const run = updaterAction(state()).run
 

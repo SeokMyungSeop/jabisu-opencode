@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { highlightsSince, JABISU_HIGHLIGHTS } from "./jabisu-highlights"
+import { highlightsOf, highlightsSince, JABISU_HIGHLIGHTS } from "./jabisu-highlights"
 
 const item = (title: string) => ({ title, description: title })
 const LIST = [
@@ -22,6 +22,13 @@ describe("자비수 highlights after an update", () => {
     expect(highlightsSince("1.5.10", "1.5.10", LIST)).toEqual([])
     expect(highlightsSince("1.6.0", "1.5.9", LIST)).toEqual([])
     expect(highlightsSince("local", "1.6.0", LIST)).toEqual([])
+  })
+
+  test("reads again the pages of the running release, or of the newest one before it", () => {
+    expect(highlightsOf("1.6.0-2", LIST).map((x) => x.title)).toEqual(["a", "b"])
+    expect(highlightsOf("1.5.11", LIST).map((x) => x.title)).toEqual(["c"])
+    expect(highlightsOf("1.5.8", LIST)).toEqual([])
+    expect(highlightsOf("local", LIST)).toEqual([])
   })
 
   test("keeps at most five pages", () => {

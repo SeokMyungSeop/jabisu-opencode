@@ -90,19 +90,24 @@ export function showHighlights(
 ) {
   if (input.highlights.length === 0) return input.markSeen()
 
-  const timer = setTimeout(() => open(ctx, [...input.highlights], input.markSeen), 500)
+  const timer = setTimeout(() => open(ctx, input.highlights, input.markSeen), 500)
 
   ctx.signal.addEventListener("abort", () => clearTimeout(timer))
 }
 
-function open(ctx: SetupContext<typeof definition>, highlights: Highlight[], markSeen: () => void) {
+/** Opens the pages at once, as the settings do for someone who asked to read them again. */
+export function open(
+  ctx: SetupContext<typeof definition>,
+  highlights: readonly Highlight[],
+  markSeen: () => void = () => {},
+) {
   markSeen()
   const hideFuture = () =>
     ctx.stores.releaseNotes.update((draft) => {
       draft.enabled = false
     })
   ctx.dialogs.open(
-    (dialog) => <DialogReleaseNotes highlights={highlights} dialog={dialog} t={ctx.t} onHideFuture={hideFuture} />,
+    (dialog) => <DialogReleaseNotes highlights={[...highlights]} dialog={dialog} t={ctx.t} onHideFuture={hideFuture} />,
     { replace: true },
   )
 }

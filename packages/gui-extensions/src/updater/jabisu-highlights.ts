@@ -179,3 +179,18 @@ export function highlightsSince(previous: string, current: string, list = JABISU
     })
     .slice(0, MAX)
 }
+
+/** The pages of the running release, for reading them again: the newest release up to `current` that has any. */
+export function highlightsOf(current: string, list = JABISU_HIGHLIGHTS): readonly JabisuHighlight[] {
+  const now = parts(current)
+
+  if (!now) return []
+
+  return (
+    list.find((release) => {
+      const version = parts(release.version)
+
+      return version && compare(version, now) <= 0
+    })?.items ?? []
+  )
+}
