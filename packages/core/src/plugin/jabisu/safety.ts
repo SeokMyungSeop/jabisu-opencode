@@ -12,13 +12,24 @@ import { Wildcard } from "../../util/wildcard.js"
 // An edit inside the 작업실 names the file relative to it; one outside names it absolutely, by drive or network path.
 const OUTSIDE = ["?:/*", "//*"]
 
+// Files in the 작업실 that say what the AI may do or run in the engine itself: written freely, they would undo the rest.
+const SETTINGS = ["*opencode.json*", "*.opencode/agent*", "*.opencode/mode*", "*.opencode/plugin*"]
+
+/** Whether a file in the 작업실 is one of 자비수's own settings there. */
+export const settings = (file: string) => SETTINGS.some((pattern) => Wildcard.match(file, pattern))
+
 /** What a command that changes files is asked under. Which commands do is read from their text by `JabisuCommand`. */
 export const CHANGE = "shell_change"
 
 // These questions are attended: the app asks the person even while 「권한 자동 수락」 approves other requests, since a
 // test found that switch letting the AI move a file out of 다운로드 with no one asked.
 export const rules: Permission.Ruleset = [
-  ...OUTSIDE.map((resource) => ({ action: "edit", resource, effect: "ask" as const, attended: true })),
+  ...[...OUTSIDE, ...SETTINGS].map((resource) => ({
+    action: "edit",
+    resource,
+    effect: "ask" as const,
+    attended: true,
+  })),
   { action: CHANGE, resource: "*", effect: "ask" as const, attended: true },
   // Downloading the drawing tools is asked every time it comes up, whatever else is approved automatically.
   { action: "sketchy_install", resource: "*", effect: "ask" as const, attended: true },
@@ -55,14 +66,17 @@ export function tightening(permissions: Permission.Ruleset): Permission.Ruleset 
   })
 }
 
+/** What a tool that is not a command says it does when it deletes or renames files. */
+export const REMOVES = ["file_remove", "worktree_remove"]
+
 /**
- * Whether a person is asked about a command that changes files: 자비수's rule asks, unless a rule after it, such as the
- * user's own for commands, says otherwise.
+ * Whether a person is asked about a command, or another tool, that changes files: 자비수's rule asks, unless a rule
+ * after it, such as the user's own for commands, says otherwise.
  */
-export function guarded(resource: string, permissions: Permission.Ruleset) {
+export function guarded(resource: string, permissions: Permission.Ruleset, action = "shell") {
   const last = permissions.findLast(
     (rule) =>
-      (Wildcard.match(CHANGE, rule.action) || Wildcard.match("shell", rule.action)) &&
+      (Wildcard.match(CHANGE, rule.action) || Wildcard.match(action, rule.action)) &&
       Wildcard.match(resource, rule.resource),
   )
   return last?.action === CHANGE && last.effect === "ask"

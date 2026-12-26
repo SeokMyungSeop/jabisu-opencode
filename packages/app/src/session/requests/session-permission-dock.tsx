@@ -4,7 +4,7 @@ import { Button } from "@opencode/ui/button"
 import { DockPrompt } from "@opencode/session-ui/dock-prompt"
 import { Icon } from "@opencode/ui/icon"
 import { useLanguage } from "@/runtime/i18n/language"
-import { permissionKind } from "./permission-kind"
+import { permissionDetails, permissionKind } from "./permission-kind"
 
 export function SessionPermissionDock(props: {
   request: PermissionRequest
@@ -65,12 +65,12 @@ export function SessionPermissionDock(props: {
         </div>
       </Show>
 
-      <Show when={props.request.resources.length > 0}>
+      <Show when={permissionDetails(props.request).length > 0}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={props.request.resources}>
-              {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
+            <For each={permissionDetails(props.request)}>
+              {(pattern) => <code class="text-12-regular text-text-base break-all whitespace-pre-wrap">{pattern}</code>}
             </For>
           </div>
         </div>

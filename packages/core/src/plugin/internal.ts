@@ -264,6 +264,8 @@ const post = [
   ConfigInstructionPlugin.Plugin,
   ConfigReferencePlugin.Plugin,
   ConfigAgentPlugin.Plugin,
+  // After configured agents, which start without the rules the built-in ones were given.
+  JabisuPlugin.AgentPlugin,
   BrowserPlugin,
   ConfigCommandPlugin.Plugin,
   ConfigCompactionPlugin.Plugin,

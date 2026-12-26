@@ -41,13 +41,14 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { testEffect } from "../lib/effect"
 import { tmpdirScoped } from "../fixture/tmpdir"
-import { host } from "./host"
+import { agentHost, host } from "./host"
 
 // The plugin adds the work profile to instruction discovery and watches it, so both are part of the graph.
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Skill.node, FSUtil.node, InstructionDiscovery.node, Watcher.node]), [
-    Watcher.node.replace(Watcher.testLayer),
-  ]),
+  AppNodeBuilder.build(
+    LayerNode.group([Agent.node, Skill.node, FSUtil.node, InstructionDiscovery.node, Watcher.node]),
+    [Watcher.node.replace(Watcher.testLayer)],
+  ),
 )
 
 // The plugin only hands the HTTP client to the law tools, which these tests do not call.
@@ -923,10 +924,63 @@ describe("JabisuPlugin work assistant", () => {
       )
       // The user's own rules for commands come after these and keep the last word.
       const mine = (effect: Permission.Rule["effect"], resource = "*") => [{ action: "shell", resource, effect }]
+      // Written freely, these would let the AI give itself every permission or run its own code in the engine.
+      expect(yield* shell("build", "'{}' > opencode.json")).toBe("ask a person")
+      for (const file of ["opencode.json", "하위/opencode.jsonc", ".opencode/agents/a.md", ".opencode/plugin/a.ts"])
+        expect(decide(agents, "build", "edit", file)).toMatchObject({ effect: "ask", attended: true })
+      expect(effect(agents, "build", "edit", ".opencode/launch.json")).toBe("allow")
       expect(yield* shell("build", "del a.txt", mine("allow"))).toBe("allow")
       expect(yield* shell("build", "del a.txt", mine("allow", "git *"))).toBe("ask a person")
       expect(yield* shell("build", "del a.txt", mine("deny"))).toBe("deny")
     }),
+  )
+
+  it.live("asks before another tool deletes or renames files, in the 작업실 too", () =>
+    Effect.gen(function* () {
+      const { agents, evaluate } = yield* run("jabisu", {})
+      const removes = (id: string, kind: string | undefined, added: Permission.Ruleset = []) =>
+        Effect.gen(function* () {
+          const rules = [...(agents.find((agent) => agent.id === id)?.permissions ?? []), ...added]
+          const event: PermissionEvaluation = {
+            sessionID: Session.ID.make("ses_safety"),
+            action: "edit",
+            resources: ["a.txt"],
+            metadata: { kind },
+            rules,
+            effect: Permission.evaluate("edit", "a.txt", rules).effect,
+            attended: false,
+          }
+          for (const callback of evaluate) yield* callback(event)
+          return `${event.effect}${event.attended ? " a person" : ""}`
+        })
+      expect(yield* removes("build", undefined)).toBe("allow")
+      expect(yield* removes("build", "file_remove")).toBe("ask a person")
+      expect(yield* removes("build", "worktree_remove")).toBe("ask a person")
+      expect(yield* removes("plan", "file_remove")).toBe("deny")
+      expect(yield* removes("build", "file_remove", [{ action: "edit", resource: "*", effect: "allow" }])).toBe("allow")
+    }),
+  )
+
+  it.live("gives an agent the user made the same questions, before the rules written for it", () =>
+    Effect.gen(function* () {
+      const agents = yield* Agent.Service
+      const base = host({ agent: agentHost(agents) })
+      yield* agents.transform((editor) => {
+        editor.update(Agent.ID.make("helper"), () => {})
+        editor.update(Agent.ID.make("trusted"), (item) => {
+          item.permissions.push({ action: "shell", resource: "*", effect: "allow" })
+        })
+      })
+      yield* JabisuPlugin.AgentPlugin.effect({ ...base, app: { ...base.app, channel: "jabisu" } })
+      const rules = (id: string) => agents.get(Agent.ID.make(id)).pipe(Effect.map((agent) => agent?.permissions ?? []))
+      const helper = yield* rules("helper")
+      expect(JabisuSafety.guarded("del a.txt", helper)).toBe(true)
+      expect(Permission.evaluate("edit", "C:/a.txt", helper)).toMatchObject({ effect: "ask", attended: true })
+      expect(Permission.evaluate("read", "a.env", helper).effect).toBe("ask")
+      const trusted = yield* rules("trusted")
+      expect(JabisuSafety.guarded("del a.txt", trusted)).toBe(false)
+      expect(Permission.evaluate("edit", "C:/a.txt", trusted).effect).toBe("ask")
+    }).pipe(Effect.scoped),
   )
 
   test("makes a question an agent already asks attended, and leaves a denial alone", () => {

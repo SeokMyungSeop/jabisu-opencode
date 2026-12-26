@@ -544,8 +544,27 @@ describe("PatchTool", () => {
           {
             action: "edit",
             resources: ["old/name.txt", "renamed/dir/name.txt"],
+            // The question says which files would be gone from where they are.
+            metadata: { kind: "file_remove", removed: ["old/name.txt"] },
           },
         ])
+      }),
+    ),
+  )
+
+  it.live("says which files a patch deletes, and nothing of the kind for one that only changes them", () =>
+    withTempTool((directory, registry) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, "gone.txt"), "a\n"))
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, "kept.txt"), "a\n"))
+        const change = "*** Update File: kept.txt\n@@\n-a\n+b\n"
+        yield* executeTool(registry, call(`*** Begin Patch\n*** Delete File: gone.txt\n${change}*** End Patch`))
+        yield* executeTool(registry, call(`*** Begin Patch\n${change.replace("-a\n+b", "-b\n+c")}*** End Patch`))
+        expect(assertions).toMatchObject([
+          { resources: ["gone.txt", "kept.txt"], metadata: { kind: "file_remove", removed: ["gone.txt"] } },
+          { resources: ["kept.txt"] },
+        ])
+        expect(assertions[1]?.metadata?.kind).toBeUndefined()
       }),
     ),
   )

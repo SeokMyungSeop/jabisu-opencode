@@ -12,6 +12,7 @@ import { Hash } from "@opencode/util/hash"
 import { Effect, Option, Stream } from "effect"
 import { HttpClient } from "effect/http"
 import path from "path"
+import { Agent } from "../agent.js"
 import { SkillFile } from "../config/plugin/skill-file.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
@@ -120,16 +121,25 @@ export const Plugin = define({
     // Which commands change files is read from the whole command, since its parts do not say which folder it went to.
     yield* ctx.permission.hook("evaluate", (event) =>
       Effect.sync(() => {
-        if (event.action !== "shell" || event.effect === "deny") return
+        if (event.effect === "deny") return
+        const { kind } = event.metadata ?? {}
+        if (typeof kind === "string" && JabisuSafety.REMOVES.includes(kind)) {
+          if (!event.resources.some((resource) => JabisuSafety.guarded(resource, event.rules, event.action))) return
+          event.effect = "ask"
+          event.attended = true
+          return
+        }
+        if (event.action !== "shell") return
         if (!event.resources.some((resource) => JabisuSafety.guarded(resource, event.rules))) return
         const { command, workdir, shell } = event.metadata ?? {}
         const change = JabisuCommand.changes(typeof command === "string" ? command : event.resources.join("\n"), {
           powershell: typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32",
           directory: typeof workdir === "string" ? workdir : ctx.location.directory,
           inside: (file) =>
-            FSUtil.contains(ctx.location.directory, file) ||
-            (path.dirname(ctx.location.project.directory) !== ctx.location.project.directory &&
-              FSUtil.contains(ctx.location.project.directory, file)),
+            !JabisuSafety.settings(file) &&
+            (FSUtil.contains(ctx.location.directory, file) ||
+              (path.dirname(ctx.location.project.directory) !== ctx.location.project.directory &&
+                FSUtil.contains(ctx.location.project.directory, file))),
         })
         if (!change) return
         event.effect = "ask"
@@ -514,5 +524,23 @@ export const Plugin = define({
         }),
       ),
     )
+  }),
+})
+
+/** Gives agents the user made the same questions as the built-in ones, before the rules written for them. */
+export const AgentPlugin = define({
+  id: "jabisu.agents",
+  effect: Effect.fn(function* (ctx) {
+    if (ctx.app.channel !== "jabisu") return
+    yield* ctx.agent.transform((editor) => {
+      for (const agent of editor.list()) {
+        if (agent.permissions.some((rule) => rule.action === JabisuSafety.CHANGE)) continue
+        // Every agent starts with these rules; what was said of this one comes after them and keeps the last word.
+        const start = Agent.Info.default(agent.id).permissions
+        editor.update(agent.id, (item) => {
+          item.permissions.splice(start.length, 0, ...JabisuSafety.tightening(start).map((rule) => ({ ...rule })))
+        })
+      }
+    })
   }),
 })

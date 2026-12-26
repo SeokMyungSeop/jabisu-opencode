@@ -193,11 +193,15 @@ export const Plugin = {
                 change.target,
                 ...(change.type === "update" && change.moveTarget ? [change.moveTarget] : []),
               ])
+              const removed = prepared
+                .filter((change) => change.type === "delete" || (change.type === "update" && change.moveTarget))
+                .map((change) => change.target.resource)
               yield* permission.assert({
                 action: "edit",
                 resources: [...new Set(targets.map((target) => target.resource))],
                 save: ["*"],
                 metadata: {
+                  ...(removed.length > 0 ? { kind: "file_remove", removed } : {}),
                   filepath: targets.map((target) => target.resource).join(", "),
                   diff: patchFiles.map((file) => `${file.patch}\n`).join(""),
                   files: patchFiles,

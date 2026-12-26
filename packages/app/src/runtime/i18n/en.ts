@@ -976,8 +976,12 @@ export const dict = {
   "settings.permissions.tool.bash.description": "Run shell commands",
   "settings.permissions.tool.shell.description": "Run a command on this PC",
   "settings.permissions.tool.shell_change.description":
-    "This command deletes, moves or writes files. Check what it does before you allow it.",
+    "This command deletes, moves or writes files. Read it below before you allow it.",
   "settings.permissions.tool.edit_outside.description": "Change or make a file outside this project's folder",
+  "settings.permissions.tool.edit_settings.description":
+    "Change a settings file that says what the AI may do. Deny this if you are not sure.",
+  "settings.permissions.tool.file_remove.description": "Delete the files below, or move them to another name",
+  "settings.permissions.tool.worktree_remove.description": "Delete the folder below with everything in it",
   "settings.permissions.tool.session_move.description":
     "Move this conversation to the folder below. Files there can then be changed without asking.",
   "settings.permissions.tool.task.title": "Task",

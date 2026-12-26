@@ -424,8 +424,12 @@ export const dict = {
   "settings.permissions.tool.bash.description": "셸 명령어 실행",
   "settings.permissions.tool.shell.description": "이 PC에서 명령을 실행해요",
   "settings.permissions.tool.shell_change.description":
-    "파일을 지우거나 옮기거나 쓰는 명령이에요. 어떤 파일인지 아래에서 확인하고 골라 주세요.",
+    "파일을 지우거나 옮기거나 쓰는 명령이에요. 아래 명령을 읽어 보고 골라 주세요.",
   "settings.permissions.tool.edit_outside.description": "작업실 밖에 있는 파일을 고치거나 새로 만들려고 해요",
+  "settings.permissions.tool.edit_settings.description":
+    "AI가 무엇을 해도 되는지 정하는 자비수 설정 파일을 고치려고 해요. 잘 모르겠으면 거부를 눌러 주세요.",
+  "settings.permissions.tool.file_remove.description": "아래 파일을 지우거나 다른 이름으로 옮기려고 해요",
+  "settings.permissions.tool.worktree_remove.description": "아래 폴더를 안에 든 파일까지 통째로 지우려고 해요",
   "settings.permissions.tool.session_move.description":
     "이 대화를 아래 폴더로 옮기려고 해요. 옮기면 그 폴더의 파일은 묻지 않고 고칠 수 있게 돼요.",
   "settings.permissions.tool.task.title": "작업",

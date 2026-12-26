@@ -216,6 +216,7 @@ export const Plugin = {
                 action: "edit",
                 resources: [target.resource],
                 save: ["*"],
+                metadata: { kind: "worktree_remove" },
                 sessionID: context.sessionID,
                 agent: context.agent,
                 source: { type: "tool", messageID: context.messageID, id: context.id },
