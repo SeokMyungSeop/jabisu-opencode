@@ -5,7 +5,11 @@ import { estimate, finishedRun, projectWorkflow, type Workflow, type WorkflowRun
 const user = (created: number) =>
   ({ id: `u${created}`, type: "user", text: "보고서 만들어 줘", time: { created } }) as SessionMessageInfo
 
-const tool = (name: string, status: "running" | "completed" | "error", input: Record<string, unknown> = {}) =>
+const tool = (
+  name: string,
+  status: "running" | "completed" | "error" | "refused",
+  input: Record<string, unknown> = {},
+) =>
   ({
     type: "tool",
     id: `${name}-${Math.random()}`,
@@ -13,17 +17,22 @@ const tool = (name: string, status: "running" | "completed" | "error", input: Re
     state:
       status === "running"
         ? { status, input, metadata: {} }
-        : status === "error"
-          ? { status, input, error: { type: "unknown", message: "x" } }
+        : status === "error" || status === "refused"
+          ? { status: "error", input, error: { type: status === "refused" ? "aborted" : "unknown", message: "x" } }
           : { status, input, content: [{ type: "text", text: "" }] },
     time: { created: 0 },
   }) as SessionMessageAssistantTool
 
-const assistant = (content: SessionMessageAssistantTool[], completed?: number) =>
+const assistant = (
+  content: SessionMessageAssistantTool[],
+  completed?: number,
+  error?: { type: string; message: string },
+) =>
   ({
     id: `a${Math.random()}`,
     type: "assistant",
     content,
+    error,
     time: { created: 1, completed },
   }) as unknown as SessionMessageInfo
 
@@ -63,6 +72,26 @@ describe("진행 흐름", () => {
       ["write", "failed"],
       ["answer", "active"],
     ])
+  })
+
+  test("a refused step is not a problem, and a request it stopped shows no answer and counts for no estimate", () => {
+    const flow = projectWorkflow(
+      [
+        user(1),
+        assistant([tool("write", "completed"), tool("shell", "refused")], 9, {
+          type: "aborted",
+          message: "Step interrupted",
+        }),
+      ],
+      false,
+    )
+
+    expect(flow?.stopped).toBe(true)
+    expect(flow?.steps.map((step) => [step.kind, step.status])).toEqual([
+      ["write", "done"],
+      ["run", "skipped"],
+    ])
+    expect(finishedRun(flow!)).toBeUndefined()
   })
 
   test("uses the AI's to-do list for the latest request when it wrote one", () => {
@@ -106,12 +135,14 @@ describe("예상 남은 시간", () => {
   const plan = (statuses: Workflow["steps"][number]["status"][]): Workflow => ({
     source: "plan",
     running: true,
+    stopped: false,
     started: 0,
     steps: statuses.map((status, index) => ({ title: `단계 ${index + 1}`, status, count: 0 })),
   })
   const tools = (kinds: Workflow["steps"][number]["kind"][]): Workflow => ({
     source: "tools",
     running: true,
+    stopped: false,
     started: 0,
     steps: kinds.map((kind) => ({ kind, status: "active", count: 1 })),
   })
@@ -139,9 +170,9 @@ describe("예상 남은 시간", () => {
 
   test("says nothing without a basis or once the request has finished", () => {
     expect(estimate(plan(["active", "waiting"]), 10_000, runs(false, [10, 20]))).toBeUndefined()
-    expect(estimate({ ...tools(["read", "law"]), running: false, finished: 9_000 }, 10_000, runs(true, [1, 2, 3]))).toBe(
-      undefined,
-    )
+    expect(
+      estimate({ ...tools(["read", "law"]), running: false, finished: 9_000 }, 10_000, runs(true, [1, 2, 3])),
+    ).toBe(undefined)
   })
 
   test("remembers how long a finished request took and whether it looked up laws", () => {

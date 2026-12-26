@@ -51,6 +51,16 @@ story("shows the whole command, with the folder it goes to first", async ({ page
   await expect(shown.last()).toHaveText("C:\\work")
 })
 
+// Both are the engine's words for the AI; its own tests hold them.
+story("says in Korean that a refused command was not run", async ({ page }) => {
+  await show(page, { type: "refused", error: "The user declined this tool call" })
+  await expect(page.getByText("거부해서 하지 않았어요")).toBeVisible()
+  await show(page, { type: "refused", error: "Tool execution interrupted" })
+  await expect(page.getByText("하다가 멈췄어요")).toBeVisible()
+  await show(page, { type: "refused", error: "exit 1" })
+  await expect(page.getByText("exit 1")).toBeVisible()
+})
+
 story("shows 자비수's own logo wherever OpenCode's would be", async ({ page }) => {
   story.skip(process.env.VITE_OPENCODE_CHANNEL !== "jabisu", "only 자비수 has it")
   await show(page, { type: "logo" })

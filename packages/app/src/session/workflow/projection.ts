@@ -34,6 +34,8 @@ export interface Workflow {
   readonly steps: readonly WorkflowStep[]
   /** The request is still being worked on. */
   readonly running: boolean
+  /** It ended without its answer: the person refused a step or stopped it, or it broke off. */
+  readonly stopped: boolean
   /** When the request was sent, and when its last reply finished (absent while running). */
   readonly started: number
   readonly finished?: number
@@ -93,9 +95,9 @@ const GENEROUS = { factor: 1.5, extra: 20 } as const
 /** Seconds left of a generous estimate for work expected to take `total` seconds, `elapsed` seconds in. */
 const generous = (total: number, elapsed: number) => Math.ceil(total * GENEROUS.factor + GENEROUS.extra - elapsed)
 
-/** The run to remember once a request has finished. */
+/** The run to remember once a request has finished. One that stopped part-way says nothing about how long work takes. */
 export function finishedRun(flow: Workflow): WorkflowRun | undefined {
-  if (flow.running || flow.finished === undefined) return
+  if (flow.running || flow.stopped || flow.finished === undefined) return
 
   return {
     started: flow.started,
@@ -109,11 +111,7 @@ export function finishedRun(flow: Workflow): WorkflowRun | undefined {
  * far when the AI wrote a to-do list; otherwise, or before a step is done, from the middle length of earlier requests
  * on this PC that did the same kind of work. Nothing while there is no basis.
  */
-export function estimate(
-  flow: Workflow,
-  now: number,
-  history: readonly WorkflowRun[],
-): WorkflowEstimate | undefined {
+export function estimate(flow: Workflow, now: number, history: readonly WorkflowRun[]): WorkflowEstimate | undefined {
   if (!flow.running) return
 
   const elapsed = Math.max(0, (now - flow.started) / 1000)
@@ -160,7 +158,10 @@ function readTodos(tool: SessionMessageAssistantTool) {
 function toolStatus(tool: SessionMessageAssistantTool): WorkflowStatus {
   if (tool.state.status === "streaming" || tool.state.status === "running") return "active"
 
-  return tool.state.status === "error" ? "failed" : "done"
+  if (tool.state.status !== "error") return "done"
+
+  // Refused by the person, or cut off when they stopped the request: nothing went wrong with it.
+  return tool.state.error.type === "aborted" ? "skipped" : "failed"
 }
 
 /** The latest request's steps, or nothing when it has fewer than two (a plain answer needs no flow). */
@@ -179,6 +180,7 @@ export function projectWorkflow(messages: readonly SessionMessageInfo[], running
 
   const started = messages[last]!.time.created
   const finished = running ? undefined : assistants.at(-1)?.time.completed
+  const stopped = !running && assistants.at(-1)?.error !== undefined
 
   const plan = tools.findLast((tool) => tool.name === "todowrite")
   const todos = plan ? readTodos(plan) : undefined
@@ -187,6 +189,7 @@ export function projectWorkflow(messages: readonly SessionMessageInfo[], running
     return {
       source: "plan",
       running,
+      stopped,
       started,
       finished,
       steps: todos.map((todo) => ({
@@ -220,7 +223,8 @@ export function projectWorkflow(messages: readonly SessionMessageInfo[], running
   // After the tools comes the answer: still being written, or written.
   const answering = running && steps.every((step) => step.status !== "active")
 
-  if (answering || !running) steps.push({ kind: "answer", status: answering ? "active" : "done", count: 0 })
+  if (answering || (!running && !stopped))
+    steps.push({ kind: "answer", status: answering ? "active" : "done", count: 0 })
 
-  return { source: "tools", running, started, finished, steps }
+  return { source: "tools", running, stopped, started, finished, steps }
 }

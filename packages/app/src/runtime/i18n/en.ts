@@ -1100,6 +1100,7 @@ export const dict = {
   "jabisu.workflow.title": "Progress",
   "jabisu.workflow.progress": "Step {{current}} of {{total}}",
   "jabisu.workflow.done": "Done",
+  "jabisu.workflow.stopped": "Stopped",
   "jabisu.workflow.elapsed": "{{minutes}}m {{seconds}}s",
   "jabisu.workflow.elapsed.seconds": "{{seconds}}s",
   "jabisu.workflow.eta": "About {{time}} left",

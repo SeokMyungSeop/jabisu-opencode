@@ -190,6 +190,8 @@ export const dict = {
   "ui.tool.skill": "일머리 (스킬)",
   "ui.basicTool.called": "`{{tool}}` 호출됨",
   "ui.toolErrorCard.failed": "실패",
+  "ui.toolErrorCard.declined": "거부해서 하지 않았어요",
+  "ui.toolErrorCard.interrupted": "하다가 멈췄어요",
   "ui.toolErrorCard.copyError": "오류 복사",
   "ui.message.duration.seconds": "{{count}}초",
   "ui.message.duration.minutesSeconds": "{{minutes}}분 {{seconds}}초",

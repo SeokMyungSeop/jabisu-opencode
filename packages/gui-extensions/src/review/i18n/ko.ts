@@ -11,5 +11,5 @@ export default {
   loadingChanges: "변경 사항 로드 중…",
   noChanges: "변경 없음",
   "settings.wrapLines.title": "줄 바꿈",
-  "settings.wrapLines.description": "가로로 스크롤하는 대신 모바일 diff에 긴 줄을 넣습니다.",
+  "settings.wrapLines.description": "바뀐 파일을 볼 때 긴 줄을 옆으로 미는 대신 다음 줄로 넘겨 보여 줘요.",
 }

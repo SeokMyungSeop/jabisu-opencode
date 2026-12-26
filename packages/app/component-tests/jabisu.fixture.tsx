@@ -1,4 +1,6 @@
 import type { PermissionRequest } from "@opencode/client/promise"
+import { DataProvider } from "@opencode/session-ui/context"
+import { ToolDisplay } from "@opencode/session-ui/message-part"
 import { Checkbox } from "@opencode/ui/checkbox"
 import { DialogProvider, useDialog } from "@opencode/ui/context/dialog"
 import { Logo, Mark, Splash } from "@opencode/ui/logo"
@@ -28,6 +30,7 @@ export type Shown =
   | { type: "notes" }
   | { type: "logo" }
   | { type: "choices" }
+  | { type: "refused"; error: string }
 
 /** The pages of what changed, passed in by the spec, as another package's source is outside this project. */
 type Notes = Component<{
@@ -111,6 +114,19 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
           </div>
         </div>
       </main>
+    )
+  if (shown.type === "refused")
+    return (
+      <DataProvider data={{ session: [], session_status: {}, session_diff: {} }} directory="C:\\work">
+        <ToolDisplay
+          id="tool_1"
+          tool="shell"
+          status="error"
+          input={{ command: "del 사본.txt" }}
+          metadata={{}}
+          error={shown.error}
+        />
+      </DataProvider>
     )
   if (shown.type !== "permission") return null
   return (

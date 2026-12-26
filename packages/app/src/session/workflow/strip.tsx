@@ -111,7 +111,7 @@ export function SessionWorkflow(props: {
 
     if (running) setGreeted(false)
 
-    if (wasRunning && !running && flow() && doneMoment()) setGreeted(true)
+    if (wasRunning && !running && flow()?.stopped === false && doneMoment()) setGreeted(true)
     wasRunning = running
   })
 
@@ -135,7 +135,7 @@ export function SessionWorkflow(props: {
             <span class="text-[13px] font-[600]">
               {value().running
                 ? language.t("jabisu.workflow.progress", { current: current(), total: value().steps.length })
-                : language.t("jabisu.workflow.done")}
+                : language.t(value().stopped ? "jabisu.workflow.stopped" : "jabisu.workflow.done")}
             </span>
             <Show when={eta()}>
               {(value) => (

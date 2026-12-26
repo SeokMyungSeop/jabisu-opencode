@@ -213,6 +213,8 @@ const source = {
 
   "ui.basicTool.called": "Called `{{tool}}`",
   "ui.toolErrorCard.failed": "Failed",
+  "ui.toolErrorCard.declined": "Not run: you refused it",
+  "ui.toolErrorCard.interrupted": "Stopped part-way",
   "ui.toolErrorCard.copyError": "Copy error",
 
   "ui.common.file.one": "file",

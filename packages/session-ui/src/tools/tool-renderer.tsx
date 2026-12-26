@@ -25,7 +25,7 @@ import { createTwoFilesPatch, diffLines } from "diff"
 import { Dynamic } from "solid-js/web"
 import { type SessionSummary, useData } from "../context"
 import { useFileComponent } from "@opencode/ui/context/file"
-import { type UiI18n, useI18n } from "@opencode/ui/context/i18n"
+import { type UiI18n, type UiI18nOrdinaryKey, useI18n } from "@opencode/ui/context/i18n"
 import { BasicTool, GenericTool } from "../components/basic-tool"
 import { FileIcon } from "@opencode/ui/file-icon"
 import { DoneCheck, doneMoment } from "@opencode/ui/done-check"
@@ -1370,7 +1370,7 @@ export function ToolDisplay(
   })
 
   const errorSubtitle = createMemo(() => toolErrorSubtitle(props, i18n))
-  const error = createMemo(() => toolDisplayError(props, i18n.t("ui.toolErrorCard.failed")))
+  const error = createMemo(() => toolDisplayError(props, i18n))
   const render = createMemo(() => ToolRegistry.render(props.tool) ?? GenericTool)
 
   return (
@@ -1468,14 +1468,24 @@ function toolErrorSubtitle(props: ToolProps, i18n: UiI18n) {
   return undefined
 }
 
-function toolDisplayError(props: ToolProps & { error?: string }, fallback: string) {
-  if (props.status === "error") return props.error
+// What the engine writes for the AI when the person refuses a call or stops the request, in the person's own words.
+const STOPPED_CALLS: Record<string, UiI18nOrdinaryKey> = {
+  "The user declined this tool call": "ui.toolErrorCard.declined",
+  "Tool execution interrupted": "ui.toolErrorCard.interrupted",
+}
+
+function toolDisplayError(props: ToolProps & { error?: string }, i18n: UiI18n) {
+  if (props.status === "error") {
+    const known = props.error ? STOPPED_CALLS[props.error] : undefined
+
+    return known ? i18n.t(known) : props.error
+  }
 
   if (props.tool !== "execute") return undefined
 
   if (!executeToolFailed(props.metadata)) return undefined
 
-  return props.output || fallback
+  return props.output || i18n.t("ui.toolErrorCard.failed")
 }
 
 ToolRegistry.register({

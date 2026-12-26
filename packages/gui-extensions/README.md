@@ -709,6 +709,8 @@ export const builtins = Extension.compose(
   { ...browser, renderer: eager(browserRenderer) },
   { ...pairing, renderer: eager(pairingRenderer) },
   { ...updater, renderer: eager(updaterRenderer) },
+  // Its settings come before the longer sections below, where the update notes send people.
+  { ...quickCall, renderer: eager(quickCallRenderer) },
   { ...ssh, renderer: eager(sshRenderer) },
   { ...wsl, renderer: eager(wslRenderer) },
   { ...microsoftOffice, renderer: eager(microsoftOfficeRenderer) },
@@ -721,7 +723,6 @@ export const builtins = Extension.compose(
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },
   { ...bring, renderer: eager(bringRenderer) },
-  { ...quickCall, renderer: eager(quickCallRenderer) },
   { ...sync, renderer: eager(syncRenderer) },
 )
 ```
