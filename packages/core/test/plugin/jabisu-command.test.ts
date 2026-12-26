@@ -61,7 +61,7 @@ describe.skipIf(process.platform !== "win32")("commands that change files", () =
     changes(Array.from({ length: 1_000 }, () => "$a = $b + $c; $b = $a + $c; $c = $a + $b; mkdir $a").join("\n"))
     changes("gci | % { mkdir $_ }\n".repeat(2_000))
     changes(`python -c "${"open(".repeat(5_000)}"`)
-    changes("powershell -c (".repeat(40))
+    changes(`${"powershell -c (".repeat(40)}dir${")".repeat(40)}`)
     changes(`cmd /c "${"if exist a ".repeat(40)} dir"`)
     changes("find . -exec ".repeat(40), { powershell: false })
     changes(`mkdir ("${"QUJD".repeat(8_000)}")`)
