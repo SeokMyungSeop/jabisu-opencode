@@ -684,6 +684,7 @@ export const builtins = Extension.compose(
   work,
   law,
   bring,
+  { ...quickCall, main: () => import("./quick-call/main") },
   sync,
 )
 ```
@@ -720,6 +721,7 @@ export const builtins = Extension.compose(
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },
   { ...bring, renderer: eager(bringRenderer) },
+  { ...quickCall, renderer: eager(quickCallRenderer) },
   { ...sync, renderer: eager(syncRenderer) },
 )
 ```
