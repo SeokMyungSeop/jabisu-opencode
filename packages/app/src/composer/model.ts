@@ -11,7 +11,7 @@ import { selectionFromLines, type SelectedLineRange, useFile } from "@/workspace
 import { useComments } from "@/composer/comments"
 import { useCommand } from "@/shell/commands/command"
 import { useProviders } from "@/providers/catalog/providers"
-import { useFirstStart } from "@/providers/connect/first-start"
+import { asksHowToStart, useFirstStart } from "@/providers/connect/first-start"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useExtensionHost } from "@/runtime/extension/host"
 import { useExtensionAttachment } from "@/runtime/extension/host-apis"
@@ -282,7 +282,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     notify: {
       missingSelection: () => {
         // With nothing connected there is no model to pick, so 자비수 asks how to start instead of naming one.
-        if (JABISU && providers.anyConnection() === false)
+        if (asksHowToStart({ jabisu: JABISU, connected: providers.anyConnection() }))
           return start.choose({
             selection: adapter.controls().model.selection,
             onDone: () => controller.restoreFocus(),

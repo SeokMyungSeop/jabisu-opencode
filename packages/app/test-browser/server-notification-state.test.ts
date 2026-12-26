@@ -59,7 +59,11 @@ beforeAll(async () => {
     useSettings: () => ({
       sounds: { agentEnabled: () => false, errorsEnabled: () => false, permissionsEnabled: () => false },
       notifications: { agent: () => true, errors: () => true, permissions: () => true },
-      permissions: { autoApproves: () => autoApprove },
+      permissions: {
+        // As in the settings: a request the engine marks attended waits for a person whatever the switch says.
+        autoApprovesRequest: (_project: string | undefined, request: { readonly attended?: boolean }) =>
+          request.attended !== true && autoApprove,
+      },
     }),
   }))
   mock.module("@/runtime/i18n/language", () => ({
@@ -251,10 +255,10 @@ test("permission requests alert for the root session tab unless they are auto-ap
   const listeners = new Array<(event: OpenCodeEvent) => void>()
   const child = { id: "child-1", parentID: session.id, title: "Subagent", projectID: "project" }
 
-  const emit = (id: string) =>
+  const emit = (id: string, attended?: boolean) =>
     listeners.forEach((listener) =>
-      // SAFETY: the notification state reads only the type, id and session of permission events.
-      listener({ type: "permission.asked", id, data: { sessionID: child.id } } as never),
+      // SAFETY: the notification state reads only the type, id, session and attended mark of permission events.
+      listener({ type: "permission.asked", id, data: { sessionID: child.id, attended } } as never),
     )
 
   const dispose = createRoot((dispose) => {
@@ -295,6 +299,11 @@ test("permission requests alert for the root session tab unless they are auto-ap
   emit("permission-2")
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(alerts).toHaveLength(1)
+
+  // Deleting a file still asks the person, so it alerts with auto-approve on.
+  emit("permission-3", true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(alerts).toHaveLength(2)
   autoApprove = false
   dispose()
 })

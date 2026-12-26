@@ -23,6 +23,14 @@ const PROVIDER: Record<FirstStart, string | undefined> = {
 }
 
 /**
+ * Whether a message sent with no model should ask how to start instead of naming a model to pick: only when nothing is
+ * connected. `undefined` means the providers are still loading, which is not a first start.
+ */
+export function asksHowToStart(input: { jabisu: boolean; connected: boolean | undefined }) {
+  return input.jabisu && input.connected === false
+}
+
+/**
  * Opens the choice of how to start, or the connect dialog itself on one provider's sign-in or, with none named, on the
  * list of every provider.
  */

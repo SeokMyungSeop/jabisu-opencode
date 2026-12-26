@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
-import { createRoot } from "solid-js"
-import { Panel, type StoreDeclaration } from "@opencode/gui-extensions/sdk"
+import { createRoot, getOwner } from "solid-js"
+import { ExtensionContext, Panel, type StoreDeclaration } from "@opencode/gui-extensions/sdk"
 import type { Platform } from "@/runtime/platform/platform"
 import { persisted, removePersisted } from "@/runtime/persistence/storage"
 import { legacyKeys } from "@/runtime/extension/panel-keys"
@@ -154,10 +154,15 @@ function contextPanels() {
 
       return () => undefined
     },
+    provide: () => undefined,
   }
 
   createRoot((dispose) => {
-    // SAFETY: this setup reads only `t` and `add`, and contributes its Panel in the reactive form, a function returning
+    const owner = getOwner()
+
+    // The host runs setup under the extension's context, which the summary it provides is bound to.
+    if (owner) owner.context = { ...owner.context, [ExtensionContext.id]: fake }
+    // SAFETY: this setup reads only `t`, `add` and `provide`, and contributes its Panel in the reactive form, a function returning
     // it, which `add` calls for the Panel registry only.
     // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- see SAFETY above
     contextSetup(fake as unknown as Parameters<typeof contextSetup>[0])
