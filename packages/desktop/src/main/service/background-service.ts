@@ -4,6 +4,7 @@ import { redistributionServiceFile } from "../constants"
 import { BackgroundServiceState } from "./background-service-state"
 import { cleanStages } from "./cli-stages"
 import { DesktopCli } from "./desktop-cli"
+import { adoptable } from "./replaced-service"
 import { SidecarCredentials } from "./sidecar-credentials"
 import { sidecarProbe } from "./sidecar-probe"
 
@@ -42,16 +43,18 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
   if (isolated) process.env.XDG_STATE_HOME = app.getPath("userData")
   const client = yield* Effect.promise(() => import("@opencode/client/service"))
 
+  const file =
+    process.env.OPENCODE_DESKTOP_SERVER_CHANNEL === "local"
+      ? path.join(
+          process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
+          "opencode",
+          "service-local.json",
+        )
+      : redistributionServiceFile()
+
   const ensure = () =>
     client.Service.ensure({
-      file:
-        process.env.OPENCODE_DESKTOP_SERVER_CHANNEL === "local"
-          ? path.join(
-              process.env.XDG_STATE_HOME ?? path.join(app.getPath("home"), ".local", "state"),
-              "opencode",
-              "service-local.json",
-            )
-          : redistributionServiceFile(),
+      file,
       version,
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.
@@ -67,7 +70,11 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
 
   // A compatible service the entry module already found is adopted at once; ensure() still runs
   // afterwards for its side effects (terminal handoff completion), off the renderer's path.
-  const early = mode === "initial" && !isolated ? yield* Effect.promise(sidecarProbe) : undefined
+  const early = yield* adoptable({
+    found: mode === "initial" && !isolated ? yield* Effect.promise(sidecarProbe) : undefined,
+    replaces: mode === "initial" && cli.replaces === true,
+    stop: () => client.Service.stop({ file, pty: "handoff" }),
+  })
 
   if (early) yield* Effect.sync(() => void ensure().catch(() => undefined))
   const service = early ?? (yield* Effect.tryPromise(ensure))
