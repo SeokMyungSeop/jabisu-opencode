@@ -1,7 +1,7 @@
 import { app, globalShortcut, Menu, nativeImage, Tray, type BrowserWindow } from "electron"
 import path from "node:path"
 import type { MainSetup } from "../sdk/main"
-import { BACKGROUND_ARGUMENT, called, staysBehind } from "./call"
+import { BACKGROUND_ARGUMENT, called, putAway, staysBehind } from "./call"
 import { QuickCall, type Shortcut } from "./contract"
 import type definition from "./index"
 
@@ -33,7 +33,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
 
     if (action === "show") return show()
 
-    if (action === "hide") return win.hide()
+    if (action === "hide") return putAway(win)
     win.minimize()
   }
 
@@ -69,7 +69,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
       if (!staysBehind({ background: background.value, ending: status.ending, windows: ctx.windows.list().length }))
         return
       event.preventDefault()
-      win.hide()
+      putAway(win)
     }
 
     win.on("close", close)

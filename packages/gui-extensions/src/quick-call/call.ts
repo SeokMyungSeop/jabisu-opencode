@@ -16,6 +16,15 @@ export function called(window: Shown, background: boolean): "show" | "hide" | "m
   return background ? "hide" : "minimize"
 }
 
+/**
+ * Hides a window and gives the keys back to the program the person came from. Windows keeps a window that was hidden
+ * while in use as the one that gets the keys, so without the blur what they type next goes nowhere.
+ */
+export function putAway(window: { blur(): void; hide(): void }) {
+  window.blur()
+  window.hide()
+}
+
 /** Whether closing a window should hide it instead: only the last one, and never while the app is ending. */
 export function staysBehind(input: { background: boolean; ending: boolean; windows: number }) {
   return input.background && !input.ending && input.windows <= 1

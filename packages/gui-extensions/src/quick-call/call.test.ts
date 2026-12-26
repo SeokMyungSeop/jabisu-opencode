@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { called, staysBehind, type Shown } from "./call"
+import { called, staysBehind, type Shown, putAway } from "./call"
 
 const window = (state: { visible?: boolean; minimized?: boolean; focused?: boolean }): Shown => ({
   isVisible: () => state.visible ?? true,
@@ -26,4 +26,10 @@ describe("자비수 바로 부르기", () => {
     expect(staysBehind({ background: false, ending: false, windows: 1 })).toBe(false)
     expect(staysBehind({ background: true, ending: true, windows: 1 })).toBe(false)
   })
+})
+
+test("gives the keys back before it hides the window", () => {
+  const did: string[] = []
+  putAway({ blur: () => did.push("blur"), hide: () => did.push("hide") })
+  expect(did).toEqual(["blur", "hide"])
 })
