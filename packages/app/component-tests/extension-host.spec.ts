@@ -522,6 +522,36 @@ story(
   },
 )
 
+// Each extension loads its texts before it starts, so the settings and the home screen changed places between starts.
+story("what extensions add to a screen stands in their listed order, whichever starts first", async ({ page }) => {
+  const result = await page.evaluate(async (fixture) => {
+    const { mountExtensions, until, Slot } = await import(fixture)
+    const add = (text: string) => (ctx: Context) =>
+      void ctx.add(Slot, {
+        at: "window.bottom",
+        render: () => Object.assign(document.createElement("p"), { textContent: text }),
+      })
+    const late = Promise.withResolvers<{ default: (ctx: Context) => void }>()
+
+    const host = mountExtensions({
+      definitions: [
+        { id: "first", renderer: () => late.promise },
+        { id: "second", renderer: async () => ({ default: add("second") }) },
+      ],
+    })
+
+    await until(() => host.status("second") === "active")
+    late.resolve({ default: add("first") })
+    await until(() => !!host.container.textContent)
+    const text = host.container.textContent
+    host.unmount()
+
+    return text
+  }, fixture)
+
+  expect(result).toBe("firstsecond")
+})
+
 story("a contribution that throws renders nothing and records the error; the others stay", async ({ page }) => {
   const result = await page.evaluate(async (fixture) => {
     const { mountExtensions, until, Slot } = await import(fixture)
@@ -1003,7 +1033,9 @@ story("startup enable state does not wait for the manager, and live updates beat
 
       const failed = mountExtensions({
         bridge: { ...bridge, manager: { ...bridge.manager, initial, list: () => reply.promise } },
-        definitions: [{ id: "disabled", renderer: async () => ({ default: () => void setups.push("wrongly enabled") }) }],
+        definitions: [
+          { id: "disabled", renderer: async () => ({ default: () => void setups.push("wrongly enabled") }) },
+        ],
       })
 
       await new Promise((resolve) => setTimeout(resolve, 50))

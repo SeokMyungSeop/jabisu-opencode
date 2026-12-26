@@ -76,9 +76,10 @@ export const builtins = Extension.compose(
   // The 따라하기 card shows above the 집현전 on the home screen, for someone using 자비수 the first time.
   { ...support, renderer: eager(supportRenderer) },
   { ...jiphyeonjeon, renderer: eager(jiphyeonjeonRenderer) },
-  { ...bundledSkills, renderer: eager(bundledSkillsRenderer) },
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },
   { ...bring, renderer: eager(bringRenderer) },
+  // A long list, so it stands below the shorter settings.
+  { ...bundledSkills, renderer: eager(bundledSkillsRenderer) },
   { ...sync, renderer: eager(syncRenderer) },
 )

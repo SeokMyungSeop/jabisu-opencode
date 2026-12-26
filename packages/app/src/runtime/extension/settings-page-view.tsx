@@ -29,7 +29,7 @@ export function ExtensionSettingsPages() {
 }
 
 /**
- * Extension sections on a host settings page, in contribution order; with `section`, the extension rows placed in
+ * Extension sections on a host settings page, in the order their extensions are listed; with `section`, the extension rows placed in
  * that host section, rendered where the host lists them.
  */
 export function ExtensionSettingsSections(props: { page: "general" | "servers"; section?: "general" }) {

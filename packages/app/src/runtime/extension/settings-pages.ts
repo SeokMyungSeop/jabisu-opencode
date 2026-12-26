@@ -13,7 +13,7 @@ export function createSettingsPages() {
   const mobile = createMediaQuery("(max-width: 767px)")
 
   const items = createMemo(() =>
-    host.items(SettingsPage).filter((item) => {
+    host.placed(SettingsPage).filter((item) => {
       if (item.value.available === "desktop") return platform.platform === "desktop"
 
       if (item.value.available === "mobile") return mobile()
@@ -27,7 +27,7 @@ export function createSettingsPages() {
 
   return {
     items,
-    /** Settings pages without a host page, in contribution order. */
+    /** Settings pages without a host page, in the order their extensions are listed. */
     pages,
     /** Their tab values. */
     tabs,

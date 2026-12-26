@@ -35,7 +35,7 @@ export function ExtensionSlot<At extends keyof SlotMap>(props: { at: At; input: 
 
   const items = createMemo(() =>
     host
-      .items(Slot)
+      .placed(Slot)
       .filter((item) => item.value.at === props.at)
       .toSorted((a, b) => (a.value.order ?? 0) - (b.value.order ?? 0)),
   )

@@ -299,6 +299,17 @@ function createHost(input: HostInput) {
 
   const list = <T,>(registry: Registry<T>) => items(registry).map((item) => item.value)
 
+  /**
+   * The items in the order their extensions are listed, for places people learn by heart. `items` follows the order
+   * they arrived in, which changes from one start to the next, as each extension first loads its own texts.
+   */
+  const placed = <T,>(registry: Registry<T>) => {
+    const rank = new Map(input.definitions.map((definition, index) => [definition.id, index]))
+    const of = (item: Item<T>) => rank.get(item.extension) ?? rank.size
+
+    return items(registry).toSorted((a, b) => of(a) - of(b))
+  }
+
   const pickLinkHandler = (link: Link) =>
     list(LinkHandler)
       .filter((item) => item.match(link))
@@ -891,6 +902,7 @@ function createHost(input: HostInput) {
     ready,
     list,
     items,
+    placed,
     links,
     definitions: () => input.definitions.map(latest),
     context: (id: string): Context | undefined => instances.get(id)?.context,
