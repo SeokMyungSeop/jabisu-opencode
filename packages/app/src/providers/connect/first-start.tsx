@@ -1,7 +1,10 @@
 import { Button } from "@opencode/ui/button"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { For } from "solid-js"
+import type { ModelSelection } from "@/providers/models/selection"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useWorkspaceLocation } from "@/workspaces/location"
 
 /** How a person starts 자비수: with their account, with the free console and no sign-in, or with a key of their own. */
 export type FirstStart = "account" | "free" | "key"
@@ -12,11 +15,48 @@ const WAYS = [
   { way: "key", variant: "ghost", title: "jabisu.start.key", note: "jabisu.start.key.note" },
 ] as const satisfies readonly { way: FirstStart; variant: string; title: string; note: string }[]
 
+/** Where the connect dialog opens for each way to start; a key of the person's own starts at the list. */
+const PROVIDER: Record<FirstStart, string | undefined> = {
+  account: "jabisu-account",
+  free: "jabisu-free",
+  key: undefined,
+}
+
+/**
+ * Opens the choice of how to start, or the connect dialog itself on one provider's sign-in or, with none named, on the
+ * list of every provider.
+ */
+export function useFirstStart() {
+  const dialog = useDialog()
+  const sdk = useWorkspaceLocation()
+
+  const connect = (input: { selection: ModelSelection; onDone?: () => void; provider?: string }) =>
+    void import("./dialog").then(({ DialogConnectProvider, useProviderConnectController }) => {
+      const controller = useProviderConnectController()
+
+      controller.select(input.provider)
+      void dialog.show(() => (
+        <DialogConnectProvider
+          directory={sdk().directory}
+          controller={controller}
+          selection={input.selection}
+          onDone={input.onDone}
+        />
+      ))
+    })
+
+  return {
+    connect,
+    choose: (input: { selection: ModelSelection; onDone?: () => void }) =>
+      void dialog.show(() => <FirstStartDialog onChoose={(way) => connect({ ...input, provider: PROVIDER[way] })} />),
+  }
+}
+
 /**
  * 자비수's first screen with nothing connected (명상's decision, 2026-12-13): signing in comes first, as in other apps,
  * and nobody has to. Each choice opens the connect dialog where that way starts.
  */
-export function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
+function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
   const language = useLanguage()
 
   return (

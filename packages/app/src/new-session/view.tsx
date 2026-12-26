@@ -1,4 +1,3 @@
-import { useDialog } from "@opencode/ui/context/dialog"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { Icon } from "@opencode/ui/icon"
 import { JABISU } from "@opencode/ui/logo"
@@ -23,14 +22,7 @@ import { Persistence } from "@/runtime/persistence/schema"
 import type { NewSessionWorkspaceController } from "./workspace/controller"
 import { NewSessionWordmark } from "./wordmark"
 import { NewSessionStarters } from "./starters"
-import { FirstStartDialog, type FirstStart } from "./first-start"
-
-/** Where the connect dialog opens for each way to start; a key of the person's own starts at the list. */
-const FIRST_START_PROVIDER: Record<FirstStart, string | undefined> = {
-  account: "jabisu-account",
-  free: "jabisu-free",
-  key: undefined,
-}
+import { useFirstStart } from "@/providers/connect/first-start"
 import type { ComposerStateTarget } from "@/composer/submission-state"
 
 const providerTipDismissalDuration = 30 * 24 * 60 * 60 * 1000
@@ -172,7 +164,7 @@ function NewSessionTips(props: {
   onWorkspace: () => void
 }) {
   const language = useLanguage()
-  const dialog = useDialog()
+  const start = useFirstStart()
   const sdk = useWorkspaceLocation()
   const providers = useProviders(() => sdk().directory)
 
@@ -231,28 +223,12 @@ function NewSessionTips(props: {
     openConnect()
   }
 
-  // The connect dialog, on one provider's sign-in or, with none named, on the list of every provider.
-  const connect = (provider?: string) =>
-    void import("@/providers/connect/dialog").then(({ DialogConnectProvider, useProviderConnectController }) => {
-      const controller = useProviderConnectController()
-
-      controller.select(provider)
-      void dialog.show(() => (
-        <DialogConnectProvider
-          directory={sdk().directory}
-          controller={controller}
-          selection={props.selection}
-          onDone={props.onDone}
-        />
-      ))
-    })
-
   // 자비수 asks how to start first: its account, its free console with no sign-in, or a key of the person's own. The
   // connect dialog's back button still lists every provider.
   const openConnect = () => {
-    if (!JABISU) return connect()
+    const input = { selection: props.selection, onDone: props.onDone }
 
-    void dialog.show(() => <FirstStartDialog onChoose={(way) => connect(FIRST_START_PROVIDER[way])} />)
+    return JABISU ? start.choose(input) : start.connect(input)
   }
 
   // On 자비수's first start with no provider connected, the connect dialog opens by itself, once.

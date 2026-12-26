@@ -1,5 +1,6 @@
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { JABISU } from "@opencode/ui/logo"
 import type { ReferenceInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/gui-extensions/sdk"
 import { createComponent, createEffect, createMemo, on } from "solid-js"
@@ -9,6 +10,8 @@ import { createComposerEditor, createComposerEditorState, type ComposerEditorMod
 import { selectionFromLines, type SelectedLineRange, useFile } from "@/workspaces/files/model"
 import { useComments } from "@/composer/comments"
 import { useCommand } from "@/shell/commands/command"
+import { useProviders } from "@/providers/catalog/providers"
+import { useFirstStart } from "@/providers/connect/first-start"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useExtensionHost } from "@/runtime/extension/host"
 import { useExtensionAttachment } from "@/runtime/extension/host-apis"
@@ -53,6 +56,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const command = useCommand()
   const language = useLanguage()
   const platform = usePlatform()
+  const providers = useProviders(() => sdk().directory)
+  const start = useFirstStart()
   const prompt = adapter.state
   let editor: HTMLDivElement | undefined
 
@@ -275,11 +280,18 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       return (alternate ? queue.alternate() : queue.delivery()) ?? "steer"
     },
     notify: {
-      missingSelection: () =>
+      missingSelection: () => {
+        // With nothing connected there is no model to pick, so 자비수 asks how to start instead of naming one.
+        if (JABISU && providers.anyConnection() === false)
+          return start.choose({
+            selection: adapter.controls().model.selection,
+            onDone: () => controller.restoreFocus(),
+          })
         showToast({
           title: language.t("prompt.toast.modelAgentRequired.title"),
           description: language.t("prompt.toast.modelAgentRequired.description"),
-        }),
+        })
+      },
       unqueueable: () => showToast({ title: language.t("prompt.toast.unqueueable.title") }),
       failed: (kind, error) =>
         showToast({

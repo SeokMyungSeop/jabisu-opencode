@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
 import { DateTime, Effect, Layer } from "effect"
+import { App } from "@opencode/core/app"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
@@ -16,10 +17,12 @@ import { location } from "./fixture/location"
 import { it } from "./lib/effect"
 
 const ref = location({ directory: AbsolutePath.make("test") })
-const layer = AppNodeBuilder.build(
-  LayerNode.group([Provider.node, Model.node, ModelResolver.node, SessionRunnerModel.node]),
-  [Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(ref)))],
-)
+const build = (channel: string) =>
+  AppNodeBuilder.build(LayerNode.group([Provider.node, Model.node, ModelResolver.node, SessionRunnerModel.node]), [
+    Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(ref))),
+    App.node.replace(App.layer({ channel })),
+  ])
+const layer = build("test")
 const free = Model.ID.make("big-pickle")
 const paid = Model.ID.make("paid")
 const local = Model.ID.make("local")
@@ -88,3 +91,20 @@ for (const flag of [undefined, "0", "1", "true"]) {
       ),
     )
 }
+
+it.effect("자비수 leaves out OpenCode's free models with no setting, and keeps another provider's", () =>
+  withEnv({ OPENCODE_DISABLE_FREE_MODELS: undefined }, () =>
+    Effect.gen(function* () {
+      const providers = yield* Provider.Service
+      const models = yield* Model.Service
+      yield* providers.transform((editor) => {
+        editor.update(Provider.ID.opencode, () => {})
+        editor.models.update(Provider.ID.opencode, free, () => {})
+        editor.update(other, () => {})
+        editor.models.update(other, local, () => {})
+      })
+      expect((yield* models.all()).map((model) => model.id)).toEqual([local])
+      expect((yield* models.default())?.id).toBe(local)
+    }).pipe(Effect.provide(build("jabisu"))),
+  ),
+)
