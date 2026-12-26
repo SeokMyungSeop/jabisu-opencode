@@ -18,7 +18,7 @@ export type Shown =
         attended?: boolean
         save?: string[]
         resources?: string[]
-        metadata?: { command: string }
+        metadata?: { command: string; workdir: string }
       }
     }
   | { type: "toast" }

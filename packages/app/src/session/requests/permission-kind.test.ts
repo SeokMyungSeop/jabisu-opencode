@@ -21,12 +21,27 @@ test("explains a request a person must answer by what is at stake", () => {
 
 test("shows a person the whole command, with the folder it goes to first", () => {
   const command = "cd C:\\Users\\me\\Desktop; mkdir 새폴더"
-  const request = { resources: ["mkdir 새폴더"], metadata: { command } }
-  expect(permissionDetails({ ...request, attended: true })).toEqual([command])
-  expect(permissionDetails(request)).toEqual(["mkdir 새폴더"])
+  const request = { resources: ["mkdir 새폴더"], metadata: { command, workdir: "C:\\work" } }
+  expect(permissionDetails({ ...request, attended: true })).toEqual([
+    { text: command },
+    { text: "C:\\work", label: "folder" },
+  ])
+  expect(permissionDetails(request)).toEqual([{ text: "mkdir 새폴더" }])
+})
+
+test("names where a moved file goes, and what else is changed with a deletion", () => {
+  const desktop = "C:/Users/me/Desktop"
   expect(
-    permissionDetails({ attended: true, resources: ["a.txt", "b.txt"], metadata: { removed: ["b.txt"] } }),
-  ).toEqual(["b.txt"])
+    permissionDetails({
+      attended: true,
+      resources: ["보고서.txt", `${desktop}/보고서.txt`, "a.txt", `${desktop}/b.txt`],
+      metadata: { removed: [{ file: "보고서.txt", to: `${desktop}/보고서.txt` }, { file: "a.txt" }] },
+    }),
+  ).toEqual([
+    { text: `보고서.txt → ${desktop}/보고서.txt` },
+    { text: "a.txt" },
+    { text: `${desktop}/b.txt`, label: "changed" },
+  ])
 })
 
 test("has the words for each in Korean and English", () => {

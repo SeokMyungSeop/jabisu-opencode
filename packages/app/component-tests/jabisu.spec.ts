@@ -37,11 +37,18 @@ story("shows the whole command, with the folder it goes to first", async ({ page
   const command = "cd C:\\Users\\me\\Desktop\nmkdir 새폴더"
   await show(page, {
     type: "permission",
-    request: { action: "shell", attended: true, resources: ["mkdir 새폴더"], metadata: { command } },
+    request: {
+      action: "shell",
+      attended: true,
+      resources: ["mkdir 새폴더"],
+      metadata: { command, workdir: "C:\\work" },
+    },
   })
   const shown = page.locator('[data-slot="permission-patterns"] code')
-  await expect(shown).toHaveCount(1)
-  expect(await shown.evaluate((element) => (element as HTMLElement).innerText)).toBe(command)
+  await expect(shown).toHaveCount(2)
+  expect(await shown.first().evaluate((element) => (element as HTMLElement).innerText)).toBe(command)
+  await expect(page.getByText("명령을 실행하는 폴더")).toBeVisible()
+  await expect(shown.last()).toHaveText("C:\\work")
 })
 
 story("shows 자비수's own logo wherever OpenCode's would be", async ({ page }) => {

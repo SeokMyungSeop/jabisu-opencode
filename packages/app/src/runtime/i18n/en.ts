@@ -978,6 +978,8 @@ export const dict = {
   "settings.permissions.tool.shell_change.description":
     "This command deletes, moves or writes files. Read it below before you allow it.",
   "settings.permissions.tool.edit_outside.description": "Change or make a file outside this project's folder",
+  "permission.detail.folder": "Folder it runs in",
+  "permission.detail.changed": "Also changes",
   "settings.permissions.tool.edit_settings.description":
     "Change a settings file that says what the AI may do. Deny this if you are not sure.",
   "settings.permissions.tool.file_remove.description": "Delete the files below, or move them to another name",

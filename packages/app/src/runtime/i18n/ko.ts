@@ -426,6 +426,8 @@ export const dict = {
   "settings.permissions.tool.shell_change.description":
     "파일을 지우거나 옮기거나 쓰는 명령이에요. 아래 명령을 읽어 보고 골라 주세요.",
   "settings.permissions.tool.edit_outside.description": "작업실 밖에 있는 파일을 고치거나 새로 만들려고 해요",
+  "permission.detail.folder": "명령을 실행하는 폴더",
+  "permission.detail.changed": "함께 고치는 파일",
   "settings.permissions.tool.edit_settings.description":
     "AI가 무엇을 해도 되는지 정하는 자비수 설정 파일을 고치려고 해요. 잘 모르겠으면 거부를 눌러 주세요.",
   "settings.permissions.tool.file_remove.description": "아래 파일을 지우거나 다른 이름으로 옮기려고 해요",

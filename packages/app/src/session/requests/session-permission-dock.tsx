@@ -70,7 +70,16 @@ export function SessionPermissionDock(props: {
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
             <For each={permissionDetails(props.request)}>
-              {(pattern) => <code class="text-12-regular text-text-base break-all whitespace-pre-wrap">{pattern}</code>}
+              {(detail) => (
+                <div class="flex flex-col gap-0.5">
+                  <Show when={detail.label}>
+                    {(label) => (
+                      <span class="text-12-regular text-text-weak">{language.t(`permission.detail.${label()}`)}</span>
+                    )}
+                  </Show>
+                  <code class="text-12-regular text-text-base break-all whitespace-pre-wrap">{detail.text}</code>
+                </div>
+              )}
             </For>
           </div>
         </div>
