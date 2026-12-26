@@ -19,7 +19,7 @@ describe("adoptable", () => {
     expect(await start(true)).toEqual({ adopted: undefined, stops: 1 })
   })
 
-  test("still starts the new copy when the old service would not stop", async () => {
+  test("does not adopt the old service even when it would not stop", async () => {
     expect(await start(true, () => Promise.reject(new Error("busy")))).toEqual({ adopted: undefined, stops: 1 })
   })
 })

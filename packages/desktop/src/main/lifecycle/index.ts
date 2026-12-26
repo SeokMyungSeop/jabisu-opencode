@@ -3,6 +3,7 @@ export * as ApplicationLifecycle from "./index"
 import { app, BrowserWindow } from "electron"
 import type { Event } from "electron"
 import { Context, Effect, Layer } from "effect"
+import { bringBack } from "@opencode/gui-extensions/quick-call"
 import { DeepLinksOpened } from "../../shared/ipc-rpc/events"
 import { emitIpcEvent } from "../ipc-events"
 import { DesktopLogging, scoped } from "../native/logging"
@@ -10,6 +11,7 @@ import { DesktopStorage } from "../storage"
 import { safeWebContentsURL } from "../windows/state"
 import {
   getLastFocusedWindow,
+  getMainWindows,
   getWindowByID,
   makeMainWindows,
   relaunchArguments,
@@ -45,11 +47,7 @@ const runtime = Layer.effect(
     const prepareToRestart = shutdown.run.pipe(Effect.ensuring(Effect.sync(() => (shutdownReady = true))))
 
     const focusWindow = (win: BrowserWindow | null) => {
-      if (!win) return
-
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
+      if (win) bringBack(win, getMainWindows())
     }
 
     const emitDeepLinks = (urls: string[]) => {

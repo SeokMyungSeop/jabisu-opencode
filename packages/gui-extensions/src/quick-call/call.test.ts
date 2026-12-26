@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { called, staysBehind, type Shown, putAway } from "./call"
+import { bringBack, called, putAway, staysBehind, type Shown } from "./call"
 
 const window = (state: { visible?: boolean; minimized?: boolean; focused?: boolean }): Shown => ({
   isVisible: () => state.visible ?? true,
@@ -32,4 +32,25 @@ test("gives the keys back before it hides the window", () => {
   const did: string[] = []
   putAway({ blur: () => did.push("blur"), hide: () => did.push("hide") })
   expect(did).toEqual(["blur", "hide"])
+})
+
+test("brings every hidden window back, and the called one to the front", () => {
+  const did: string[] = []
+
+  const shown = (name: string, state: Parameters<typeof window>[0]) => ({
+    ...window(state),
+    restore: () => did.push(`${name} restore`),
+    show: () => did.push(`${name} show`),
+    showInactive: () => did.push(`${name} showInactive`),
+    focus: () => did.push(`${name} focus`),
+  })
+
+  const first = shown("first", { visible: false })
+  bringBack(first, [first, shown("second", { visible: false }), shown("open", {})])
+  expect(did).toEqual(["second showInactive", "first show", "first focus"])
+
+  did.length = 0
+  const small = shown("small", { minimized: true })
+  bringBack(small, [small])
+  expect(did).toEqual(["small restore", "small show", "small focus"])
 })

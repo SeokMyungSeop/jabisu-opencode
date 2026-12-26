@@ -899,7 +899,51 @@ describe("JabisuPlugin work assistant", () => {
       expect(effect(agents, "build", "shell", "[IO.File]::WriteAllText('C:/b.txt', $x)")).toBe("ask")
       expect(effect(agents, "build", "shell", "'x' > C:/work/a.txt")).toBe("ask")
       expect(effect(agents, "build", "shell", "[Math]::Round(3.7); [Console]::WriteLine('끝')")).toBe("allow")
-      // Common commands that only read or report stay free.
+      // Ways to delete, move or overwrite that an examiner found going unasked on 2026-12-26.
+      for (const command of [
+        `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('C:/a.txt','OnlyErrorDialogs','SendToRecycleBin')`,
+        "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('C:/a','DeleteAllContents')",
+        "Get-ChildItem *.txt | ForEach-Object Delete",
+        "Get-ChildItem *.txt | % Delete",
+        "$f.DeleteFile('C:/a.txt')",
+        "Clear-RecycleBin -Force",
+        "iex 'del a.txt'",
+        `cmd /c "del a.txt"`,
+        "bash -c 'rm -rf 자료'",
+        "bash -c 'cd 자료;rm a.txt'",
+        "/bin/rm a.txt",
+        "find . -name '*.tmp' -delete",
+        "unlink a.txt",
+        "truncate -s 0 a.txt",
+        `node -e "require('fs').rmSync('a.txt')"`,
+        "git clean -fdx",
+        "copy a.txt C:/Users/me/Desktop/a.txt",
+        "cp a.txt ../a.txt",
+        "robocopy a b /MIR",
+        "Rename-Item a.txt b.txt",
+        "[IO.File]::Create('C:/a.txt')",
+        "(Get-Item a.txt).CopyTo('C:/b.txt', $true)",
+        "New-Item -ItemType File -Path a.txt -Force",
+        String.raw`'x' > $HOME\a.txt`,
+        String.raw`'x' > "$env:USERPROFILE\Desktop\a.txt"`,
+        String.raw`'x' > ..\a.txt`,
+        "echo x >> ~/a.txt",
+        String.raw`'x' >\\server\share\a.txt`,
+      ])
+        expect(`${effect(agents, "build", "shell", command)} ${command}`).toBe(`ask ${command}`)
+      // Common commands that only read, report or write inside the 작업실 stay free.
+      for (const command of [
+        "Get-Content a.txt 2>$null",
+        "Get-ChildItem .. | Select-Object Name, Length",
+        "dir > 목록.txt",
+        "New-Item -ItemType Directory -Force -Path 결과",
+        "npm run form build",
+        "python alarm.py --confirm yes",
+        "Get-Command | Where-Object Name -like 'Delete*'",
+        "[System.Net.WebRequest]::Create('https://www.law.go.kr')",
+        "git log --oneline -3",
+      ])
+        expect(`${effect(agents, "build", "shell", command)} ${command}`).toBe(`allow ${command}`)
       expect(effect(agents, "build", "shell", "ls -la C:/Users/me 2>&1")).toBe("allow")
       expect(effect(agents, "build", "shell", `git commit -m "fix typo"`)).toBe("allow")
       // A planning agent keeps denying edits, and an exploring one only gains questions for deleting commands.

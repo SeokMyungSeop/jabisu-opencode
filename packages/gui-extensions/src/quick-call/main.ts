@@ -1,7 +1,7 @@
 import { app, globalShortcut, Menu, nativeImage, Tray, type BrowserWindow } from "electron"
 import path from "node:path"
 import type { MainSetup } from "../sdk/main"
-import { BACKGROUND_ARGUMENT, called, putAway, staysBehind } from "./call"
+import { BACKGROUND_ARGUMENT, bringBack, called, putAway, staysBehind } from "./call"
 import { QuickCall, type Shortcut } from "./contract"
 import type definition from "./index"
 
@@ -18,11 +18,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
   const show = () => {
     const win = window()
 
-    if (!win) return
-
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+    if (win) bringBack(win, ctx.windows.list())
   }
 
   const call = () => {

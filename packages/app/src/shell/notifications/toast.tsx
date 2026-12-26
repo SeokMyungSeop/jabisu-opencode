@@ -1,4 +1,5 @@
 import { Icon, type IconProps } from "@opencode/ui/icon"
+import { JABISU } from "@opencode/ui/logo"
 import { Toast, showToast, toaster, type ToastOptions } from "@opencode/ui/toast"
 import type { JSX } from "solid-js"
 
@@ -7,7 +8,8 @@ type AppToastOptions = Omit<ToastOptions, "icon"> & {
 }
 
 export function ToastRegion() {
-  return <Toast.Region />
+  // 자비수: above the message box, so a notice never covers the button that sends.
+  return <Toast.Region {...(JABISU ? { offset: { right: 32, bottom: 136 } } : {})} />
 }
 
 function showAppToast(options: AppToastOptions | string) {

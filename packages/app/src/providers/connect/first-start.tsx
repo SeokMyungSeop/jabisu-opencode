@@ -75,7 +75,8 @@ function FirstStartDialog(props: { onChoose: (way: FirstStart) => void }) {
           description={language.t("jabisu.start.description")}
         />
       </DialogHeader>
-      <DialogBody class="flex w-[420px] max-w-full flex-col gap-3 px-6 pb-6">
+      {/* The body scrolls, so the first button needs room above it for its focus line. */}
+      <DialogBody class="flex w-[420px] max-w-full flex-col gap-3 px-6 pt-1 pb-6">
         <For each={WAYS}>
           {(item) => (
             <div class="flex flex-col gap-1">

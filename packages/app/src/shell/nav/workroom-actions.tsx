@@ -370,7 +370,7 @@ export function useWorkroomActions(input: {
   }
 
   function RetitleDialog(props: { session: SessionInfo }) {
-    const [title, setTitle] = createSignal(sessionLabel(props.session))
+    const [title, setTitle] = createSignal(sessionLabel(props.session, language.t("jabisu.nav.newConversation")))
     const [saving, setSaving] = createSignal(false)
 
     const save = async (event?: SubmitEvent) => {
@@ -379,7 +379,8 @@ export function useWorkroomActions(input: {
       const conn = input.server()
       const next = title().trim()
 
-      if (!ctx || !conn || !next || next === sessionLabel(props.session)) return dialog.close()
+      if (!ctx || !conn || !next || next === sessionLabel(props.session, language.t("jabisu.nav.newConversation")))
+        return dialog.close()
       setSaving(true)
       await ctx.sdk.api.session
         .update({ sessionID: props.session.id, title: next })
@@ -410,12 +411,7 @@ export function useWorkroomActions(input: {
         </DialogHeader>
         <form class="contents" onSubmit={(event) => void save(event)}>
           <DialogBody class="px-5 pb-2">
-            <TextField
-              autofocus
-              label={language.t("jabisu.room.rename.label")}
-              value={title()}
-              onChange={setTitle}
-            />
+            <TextField autofocus label={language.t("jabisu.room.rename.label")} value={title()} onChange={setTitle} />
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => dialog.close()}>
@@ -462,7 +458,9 @@ export function useWorkroomActions(input: {
       <Dialog fit>
         <DialogHeader hideClose>
           <DialogTitleGroup
-            title={language.t("jabisu.conversation.delete.title", { name: sessionLabel(props.session) })}
+            title={language.t("jabisu.conversation.delete.title", {
+              name: sessionLabel(props.session, language.t("jabisu.nav.newConversation")),
+            })}
             description={language.t("jabisu.conversation.delete.description")}
           />
         </DialogHeader>

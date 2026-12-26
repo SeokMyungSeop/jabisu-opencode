@@ -1,9 +1,12 @@
 import type { SessionInfo } from "@opencode/client/promise"
-import { displayLabel } from "@opencode/util/session-title-fallback"
+import { displayLabel, isFallbackTitle } from "@opencode/util/session-title-fallback"
 
 const pattern = /^(New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
-export function sessionLabel(session: Pick<SessionInfo, "title" | "parentID">) {
+/** A conversation's name in a list. `untitled` names one the AI has not named yet, in the app's language. */
+export function sessionLabel(session: Pick<SessionInfo, "title" | "parentID">, untitled?: string) {
+  if (untitled && !session.parentID && (!session.title || isFallbackTitle(session.title))) return untitled
+
   return displayLabel(session)
 }
 

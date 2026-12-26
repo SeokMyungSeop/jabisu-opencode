@@ -139,10 +139,13 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
 
     if (usable && !list.includes(usable.id)) usable.win.destroy()
 
-    return list.map((id) => create(id, usable?.id === id ? usable : undefined))
+    // Started with Windows: none of them shows until the person calls 자비수.
+    const behind = process.argv.includes(BACKGROUND_ARGUMENT)
+
+    return list.map((id) => create(id, usable?.id === id ? usable : undefined, undefined, behind))
   }
 
-  const create = (id: string = randomUUID(), early?: EarlyWindow, route?: string) => {
+  const create = (id: string = randomUUID(), early?: EarlyWindow, route?: string, behind = false) => {
     const stateFile = path.join(app.getPath("userData"), windowStateFile(id))
     const state = early?.state ?? resolveWindowState(readWindowState(stateFile), { width: 1280, height: 800 }, displays)
     const appearance = windowAppearance(path, paths)
@@ -182,7 +185,7 @@ export const makeMainWindows = Effect.fn("Window.make")(function* () {
     wireZoom(win)
     let contentReady = false
     let appliedTheme = false
-    let revealed = !!early
+    let revealed = !!early || behind
 
     const focusForTests = () => {
       if (app.isPackaged || process.env.OPENCODE_TEST_ONBOARDING !== "1") return

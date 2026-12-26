@@ -25,6 +25,20 @@ export function putAway(window: { blur(): void; hide(): void }) {
   window.hide()
 }
 
+/**
+ * Brings a window to the front, with every other hidden window behind it. Nothing else shows a hidden one again: a start
+ * with Windows hides them all, and the call key can put them away one after another.
+ */
+export function bringBack<
+  Window extends Shown & { restore(): void; show(): void; showInactive(): void; focus(): void },
+>(window: Window, all: readonly Window[]) {
+  all.filter((other) => other !== window && !other.isVisible()).forEach((other) => other.showInactive())
+
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
 /** Whether closing a window should hide it instead: only the last one, and never while the app is ending. */
 export function staysBehind(input: { background: boolean; ending: boolean; windows: number }) {
   return input.background && !input.ending && input.windows <= 1

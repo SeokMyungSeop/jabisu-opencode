@@ -714,7 +714,9 @@ export function WorkroomNav() {
                       aria-current={active() ? "page" : undefined}
                       onClick={() => openSession(props.room, session)}
                     >
-                      <span class="min-w-0 truncate">{sessionLabel(session)}</span>
+                      <span class="min-w-0 truncate">
+                        {sessionLabel(session, language.t("jabisu.nav.newConversation"))}
+                      </span>
                       {/* The row's end: the AI's light or the new-answer dot, then where the conversation is. */}
                       <span class="ms-auto flex shrink-0 items-center gap-1.5">
                         <Show

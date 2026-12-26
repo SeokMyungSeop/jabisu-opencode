@@ -11,48 +11,102 @@ import { Permission } from "../../permission.js"
 // An edit inside the 작업실 names the file relative to it; one outside names it absolutely, by drive or network path.
 const OUTSIDE = ["?:/*", "//*"]
 
-// Short commands that delete or move files, asked for at the start of a command or after a space, as in
-// `cmd /c del …` or `… && rm …`. Where a command points is not known reliably, so these ask wherever they point.
-const COMMANDS = ["rm", "rmdir", "rd", "del", "erase", "mv", "move", "ri", "mi", "clc"]
+// Short commands that delete, move, rename or copy files, and `iex`, which runs a text. Where a command points is not
+// known reliably, so these ask wherever they point.
+const COMMANDS = [
+  ...["rm", "rmdir", "rd", "del", "erase", "ri", "clc", "unlink", "shred", "truncate"],
+  ...["mv", "move", "mi", "ren", "rni", "cp", "copy", "cpi", "xcopy", "robocopy", "iex"],
+]
+
+// What stands before a command inside another command's text, as in `cmd /c "del …"`, `bash -c 'cd x;rm …'` or
+// `/bin/rm …`. A name inside a longer word, as in `form`, is not one.
+const BEFORE = [" ", '"', "'", "(", "{", ";", "&", "|", "/", "\n"]
 
 // Commands and calls that delete, move, empty or write files, asked for anywhere in a command, so one wrapped in
 // another, as in `powershell -Command "Remove-Item …"` or `python -c "os.remove(…)"`, asks too.
 const CALLS = [
   "Remove-Item",
   "Move-Item",
+  "Rename-Item",
   "Clear-Content",
   "Clear-Item",
+  "Clear-RecycleBin",
   "Set-Content",
   "Add-Content",
   "Out-File",
+  "Tee-Object",
+  "Export-Csv",
+  "Export-Clixml",
   "Copy-Item",
+  "Invoke-Expression",
   "::Delete(",
+  "::DeleteFile(",
+  "::DeleteDirectory(",
   "::Move(",
+  "::MoveFile(",
+  "::MoveDirectory(",
   "::Copy(",
+  "::CopyFile(",
+  "::CopyDirectory(",
   "::WriteAll",
   "::AppendAll",
+  "::AppendText(",
   "::CreateText(",
   "::OpenWrite(",
+  "File]::Create(",
+  "File]::Replace(",
   "StreamWriter",
   ".Delete(",
+  ".DeleteFile(",
+  ".DeleteFolder(",
   ".MoveTo(",
+  ".MoveFile(",
+  ".MoveFolder(",
+  ".CopyTo(",
+  ".CopyFile(",
+  ".CopyFolder(",
+  // `Get-ChildItem … | ForEach-Object Delete` calls the method with no parentheses.
+  "ForEach-Object Delete",
+  "ForEach Delete",
+  "-MemberName Delete",
+  "% Delete",
   "os.remove(",
   "os.unlink(",
+  "os.rmdir(",
+  "os.removedirs(",
+  "os.rename(",
+  "os.replace(",
   "shutil.rmtree(",
   "shutil.move(",
   ".unlink(",
+  "send2trash",
+  "rmSync(",
+  "unlinkSync(",
+  "rmdirSync(",
+  "renameSync(",
+  "fs.rm(",
+  " -delete",
+  "git clean",
+  "reset --hard",
 ]
 
-// A shell redirect into a file named by drive, which is how a command writes outside the 작업실.
-const REDIRECTS = ["*> ?:/*", '*> "?:/*', "*> '?:/*", "*>?:/*", '*>"?:/*']
+// `New-Item -Force` empties a file that is already there. A folder is left as it was, so making one stays free.
+const EMPTYING = ["*New-Item*-ItemType File*-Force*", "*New-Item*-Force*-ItemType File*"]
+
+// A shell redirect into a file named by drive, network path, home folder or parent folder, which is how a command writes
+// outside the 작업실. `> $null` and a file named inside the 작업실 stay free.
+const REDIRECTS = ["?:/", "//", "~/", "../", "$HOME", "${HOME", "$env:", "${env:"].flatMap((target) =>
+  ["", '"', "'"].flatMap((quote) => ["*>", "*> "].map((redirect) => `${redirect}${quote}${target}*`)),
+)
 
 // These questions are attended: the app asks the person even while 「권한 자동 수락」 approves other requests, since a
 // test found that switch letting the AI move a file out of 다운로드 with no one asked.
 export const rules: Permission.Ruleset = [
   ...OUTSIDE.map((resource) => ({ action: "edit", resource, effect: "ask" as const, attended: true })),
   ...[
-    ...COMMANDS.flatMap((command) => [`${command} *`, `* ${command} *`]),
+    ...COMMANDS.flatMap((command) => [`${command} *`, ...BEFORE.map((before) => `*${before}${command} *`)]),
     ...CALLS.map((call) => `*${call}*`),
+    ...EMPTYING,
     ...REDIRECTS,
   ].map((resource) => ({ action: "shell", resource, effect: "ask" as const, attended: true })),
   // Downloading the drawing tools is asked every time it comes up, whatever else is approved automatically.
