@@ -47,6 +47,13 @@ describe("자비수 highlights after an update", () => {
     expect(highlightsSince("1.6.0", "1.6.1")).toHaveLength(4)
   })
 
+  test("1.6.2 shows its own pages after 1.6.1, and only them", () => {
+    expect(highlightsSince("1.6.1", "1.6.2").map((item) => item.title)).toEqual([
+      "어디서나 자비수를 불러요",
+      "막아 둔 주소는 어떤 길로도 열지 않아요",
+    ])
+  })
+
   test("a test build such as 1.6.0-1 shows the pages of 1.6.0, also over the earlier test build 1.5.11-1", () => {
     expect(highlightsSince("1.5.10", "1.6.0-1")[0]?.title).toBe("자비수 계정으로 로그인")
     expect(highlightsSince("1.5.11-1", "1.6.0-1")).toHaveLength(5)

@@ -5,6 +5,21 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    version: "1.6.2",
+    items: [
+      {
+        title: "어디서나 자비수를 불러요",
+        description:
+          "다른 프로그램을 쓰다가 Ctrl+Alt+J를 누르면 자비수가 바로 앞에 나와요. 한 번 더 누르면 다시 들어가요. 시계 옆 아이콘으로도 열 수 있어요. 창을 닫아도 뒤에서 기다리기, 윈도우를 켤 때 준비하기는 「설정 › 환경 설정 › 자비수 바로 부르기」에서 켜요.",
+      },
+      {
+        title: "막아 둔 주소는 어떤 길로도 열지 않아요",
+        description:
+          "웹 주소를 막는 규칙을 정해 두었다면, AI가 짠 코드가 인터넷에 접속할 때와 다른 주소로 넘어갈 때도 같은 규칙을 지켜요. 규칙을 정한 적이 없으면 전처럼 쓰면 돼요.",
+      },
+    ],
+  },
+  {
     version: "1.6.1",
     items: [
       {
