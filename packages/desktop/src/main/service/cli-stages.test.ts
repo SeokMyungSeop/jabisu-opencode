@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
@@ -75,10 +84,35 @@ describe("stageCli", () => {
     expect(second).toMatchObject({ copied: true, replaces: true })
     expect(second.path).not.toBe(first.path)
     expect(readFileSync(second.path, "utf8")).toBe("again")
-    // Only the start that made the copy stops the old service, so a later start leaves the new one working.
+    // Nothing runs from the old copy, so a later start leaves the new service working.
     expect(await app.stage()).toEqual({ path: second.path, copied: false, replaces: false })
     await Effect.runPromise(cleanStages(second.path).pipe(Effect.provide(platform)))
     expect(readdirSync(app.root)).toEqual([path.basename(path.dirname(second.path))])
+  })
+
+  // Only Windows keeps a running executable from being deleted.
+  test.skipIf(process.platform !== "win32")("keeps saying so while the old copy still runs", async () => {
+    using app = setup()
+    app.install("first", 26)
+    const old = path.join(app.root, "1.6.2-x64-old")
+    mkdirSync(old, { recursive: true })
+    copyFileSync(
+      path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "ping.exe"),
+      path.join(old, "opencode-cli.exe"),
+    )
+    const running = Bun.spawn([path.join(old, "opencode-cli.exe"), "-n", "60", "127.0.0.1"], { stdout: "ignore" })
+
+    try {
+      expect(await app.stage()).toMatchObject({ copied: true, replaces: true })
+      // The first start could not stop it, so the next one tries again.
+      expect(await app.stage()).toMatchObject({ copied: false, replaces: true })
+    } finally {
+      running.kill()
+      await running.exited
+    }
+
+    expect(await app.stage()).toMatchObject({ copied: false, replaces: false })
+    expect(readdirSync(app.root)).not.toContain("1.6.2-x64-old")
   })
 
   test("knows the copy an earlier 자비수 named only after its version, and leaves other versions to theirs", async () => {

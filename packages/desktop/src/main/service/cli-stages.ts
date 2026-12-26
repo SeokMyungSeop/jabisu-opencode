@@ -5,7 +5,7 @@ export type Staged = {
   readonly path: string
   /** Whether this call made the copy, rather than finding it. */
   readonly copied: boolean
-  /** Whether the copy just made takes over from another of the same version: 자비수 was installed again over it. */
+  /** Whether the service of another copy of this version may still run: 자비수 was installed again over it. */
   readonly replaces: boolean
 }
 
@@ -33,12 +33,23 @@ export const stageCli = Effect.fn("DesktopCli.stage")(function* (input: {
   const directory = path.join(input.root, stage)
   const destination = path.join(directory, path.basename(input.source))
 
-  if (existsSync(destination)) return { path: destination, copied: false, replaces: false } satisfies Staged
-
   // 1.6.1 and before named the copy after its version alone.
-  const replaces =
-    existsSync(input.root) &&
-    readdirSync(input.root).some((name) => name !== stage && (name === release || name.startsWith(`${release}-`)))
+  const others = existsSync(input.root)
+    ? readdirSync(input.root).filter((name) => name !== stage && (name === release || name.startsWith(`${release}-`)))
+    : []
+
+  if (existsSync(destination)) {
+    // Windows refuses to delete a running executable, so an older copy that stays is the one still serving: the start
+    // that made this copy could not stop it.
+    const kept = yield* Effect.forEach(others, (name) =>
+      fs.remove(path.join(input.root, name), { recursive: true, force: true }).pipe(
+        Effect.as(false),
+        Effect.orElseSucceed(() => true),
+      ),
+    )
+
+    return { path: destination, copied: false, replaces: kept.includes(true) } satisfies Staged
+  }
 
   const temp = destination + `.${process.pid}.tmp`
   yield* fs.makeDirectory(directory, { recursive: true })
@@ -49,7 +60,7 @@ export const stageCli = Effect.fn("DesktopCli.stage")(function* (input: {
     .rename(temp, destination)
     .pipe(Effect.catch((error) => fs.remove(temp, { force: true }).pipe(Effect.andThen(Effect.fail(error)))))
 
-  return { path: destination, copied: true, replaces } satisfies Staged
+  return { path: destination, copied: true, replaces: others.length > 0 } satisfies Staged
 })
 
 // Each bundled file stages its own copy of the CLI, and only the current one is ever started
