@@ -116,6 +116,8 @@ const getBase = (appId: string): Configuration => {
         to: "",
         filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"],
       },
+      // The window and the icon by the clock read these beside the app, not from inside its archive.
+      { from: "resources/icons/", to: "icons", filter: ["icon.ico", "icon.png", "dock.png"] },
     ],
     afterPack: async (context) => {
       const arch = Arch[context.arch]
@@ -136,6 +138,9 @@ const getBase = (appId: string): Configuration => {
       if ((await stat(version)).size === 0) throw new Error(`Bundled CLI version must be a non-empty file: ${version}`)
 
       if (context.electronPlatformName !== "win32") return
+      const icon = path.join(resources, "icons", "icon.ico")
+
+      if ((await stat(icon)).size === 0) throw new Error(`Bundled icon must be a non-empty file: ${icon}`)
 
       const prebuilds = path.join(
         resources,

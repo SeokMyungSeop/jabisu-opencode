@@ -100,6 +100,7 @@ test("shared packaging defaults", async () => {
   expect(config.files).toContain("!resources/opencode-cli*")
   expect(config.extraResources).toEqual([
     { from: "resources/", to: "", filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"] },
+    { from: "resources/icons/", to: "icons", filter: ["icon.ico", "icon.png", "dock.png"] },
   ])
 })
 
@@ -194,5 +195,35 @@ test("the trimmed Zip.js package can still export compressed logs", async () => 
     await zip.terminateWorkers()
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+// A development build finds these in the source folder, so a packaged app without them went unnoticed: the icon by the
+// clock was blank.
+test("the icon the app reads while it runs is packaged beside it", () => {
+  const packaged = [load("jabisu").extraResources ?? []]
+    .flat()
+    .flatMap((entry) =>
+      typeof entry === "object" && entry.to === "icons"
+        ? [entry.filter ?? []].flat().map((file) => path.join(import.meta.dirname, entry.from ?? "", file))
+        : [],
+    )
+  expect(packaged.map((file) => path.basename(file))).toContain("icon.ico")
+  // `scripts/copy-icons.ts` fills `resources/icons` from the channel's own folder.
+  for (const file of packaged)
+    expect(statSync(path.join(import.meta.dirname, "icons", "jabisu", path.basename(file))).size).toBeGreaterThan(0)
+})
+
+// 명상 settled on these pictures on 2026-12-26. One that changes is changed on purpose, with its line here.
+test("자비수 carries the logo that was settled on", async () => {
+  const settled = {
+    "icons/jabisu/icon.ico": "cf81773cfbf7",
+    "icons/jabisu/icon.png": "6b398bfb0d5d",
+    "../ui/src/assets/jabisu-mark.svg": "af1a97ed318e",
+    "resources/windows/installerSidebar.bmp": "08b9b81dc95b",
+  }
+  for (const [file, digest] of Object.entries(settled)) {
+    const bytes = await Bun.file(path.join(import.meta.dirname, file)).bytes()
+    expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 12), file).toBe(digest)
   }
 })

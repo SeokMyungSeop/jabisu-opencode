@@ -1,8 +1,12 @@
 import { beforeEach, expect, mock, test } from "bun:test"
 import { EventEmitter } from "node:events"
 
-const keys = new Map<string, () => void>()
-const taken = new Set<string>()
+// What the fake system below holds, emptied before each test.
+const system = {
+  keys: new Map<string, () => void>(),
+  taken: new Set<string>(),
+}
+const { keys, taken } = system
 const login = { settings: undefined as { openAtLogin: boolean; path: string; args: string[] } | undefined }
 const trays: (EventEmitter & { icon: string; tip?: string; gone?: boolean; menu?: { label?: string }[] })[] = []
 

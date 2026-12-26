@@ -30,7 +30,7 @@
 
     !macro customWelcomePage
       !define MUI_WELCOMEPAGE_TITLE "자비수 ${VERSION} 설치를 시작합니다"
-      !define MUI_WELCOMEPAGE_TEXT "자비수(諮備秀)는 대화로 일을 맡기는 AI 참모입니다. 한글 보고서와 회의록을 만들고, 법령을 원문으로 찾아 답하고, 내 업무 파일을 찾아 줍니다.$\r$\n$\r$\n이번 판부터 자비수 계정으로 로그인하면 키 없이 AI 모델을 쓰고, 다른 PC에서 대화를 이어 갈 수 있습니다. 로그인하지 않아도 그대로 쓸 수 있습니다.$\r$\n$\r$\n내 사용자 폴더에 설치되어 관리자 권한이 필요 없습니다. 「다음」을 누르세요."
+      !define MUI_WELCOMEPAGE_TEXT "자비수(諮備秀)는 대화로 일을 맡기는 AI 참모입니다. 한글 보고서와 회의록을 만들고, 법령을 원문으로 찾아 답하고, 내 업무 파일을 찾아 줍니다.$\r$\n$\r$\n자비수 계정으로 로그인하면 키 없이 AI 모델을 쓰고, 다른 PC에서 대화를 이어 갈 수 있습니다. 로그인하지 않아도 그대로 쓸 수 있습니다.$\r$\n$\r$\n내 사용자 폴더에 설치되어 관리자 권한이 필요 없습니다. 「다음」을 누르세요."
       !insertmacro skipPageIfUpdated
       !insertmacro MUI_PAGE_WELCOME
     !macroend
