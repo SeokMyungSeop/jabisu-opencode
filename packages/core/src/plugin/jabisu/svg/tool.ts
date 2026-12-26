@@ -11,14 +11,17 @@ import { SvgPng } from "./png.js"
 
 export const name = "svg_png"
 
-/** The largest SVG drawn; a drawing for a document is far smaller. */
-const MAX_SVG = 5 * 1024 * 1024
+/** The largest SVG drawn, in bytes; a drawing for a document is far smaller. */
+export const MAX_SVG = 5 * 1024 * 1024
 
 type Context = Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
 
 export interface Dependencies {
-  /** Reads a file the user may let this session read, with the same approval as the read tool. */
-  readonly read: (file: string, context: Context) => Effect.Effect<string, ToolFailure>
+  /** Opens a file the user may let this session read, with the same approval as the read tool. */
+  readonly open: (
+    file: string,
+    context: Context,
+  ) => Effect.Effect<{ readonly size: number; readonly text: Effect.Effect<string, ToolFailure> }, ToolFailure>
   readonly save: LawTools.Save
 }
 
@@ -56,9 +59,10 @@ export function tool(deps: Dependencies) {
         if (input.width !== undefined && !(input.width >= 16))
           return yield* new ToolFailure({ message: "width must be at least 16 pixels" })
 
-        const svg = yield* deps.read(input.svg, context)
-        if (svg.length > MAX_SVG)
+        const opened = yield* deps.open(input.svg, context)
+        if (opened.size > MAX_SVG)
           return yield* new ToolFailure({ message: "The SVG is larger than 5 MB; split the drawing." })
+        const svg = yield* opened.text
         const drawn = yield* Effect.tryPromise({
           try: () => SvgPng.draw(svg, input.width ?? SvgPng.WIDTH),
           catch: (error) =>

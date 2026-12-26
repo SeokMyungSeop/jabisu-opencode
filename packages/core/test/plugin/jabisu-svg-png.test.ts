@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { SvgPng } from "@opencode/core/plugin/jabisu/svg/png"
+import { SvgTool } from "@opencode/core/plugin/jabisu/svg/tool"
+import { Tool } from "@opencode/core/tool"
+import { Agent } from "@opencode/schema/agent"
+import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { Effect, Exit } from "effect"
 
 const FONT = "font-family=\"'Malgun Gothic', '맑은 고딕', sans-serif\""
 const BOX = (text: string, width = 400) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 120" ${FONT}>
@@ -45,5 +51,48 @@ describe("drawing an SVG as a PNG for 한글 documents", () => {
   test("leaves bytes that are not a PNG alone", () => {
     const bytes = new Uint8Array([1, 2, 3])
     expect(SvgPng.withDpi(bytes, 300)).toBe(bytes)
+  })
+})
+
+describe("svg_png", () => {
+  const context = {
+    sessionID: Session.ID.make("ses_svg"),
+    agent: Agent.ID.make("build"),
+    messageID: SessionMessage.ID.make("msg_svg"),
+    id: Tool.CallID.make("call_svg"),
+  }
+
+  const run = async (size: number) => {
+    const did: string[] = []
+    const tool = SvgTool.tool({
+      open: () =>
+        Effect.succeed({
+          size,
+          text: Effect.sync(() => {
+            did.push("read")
+            return BOX("접수")
+          }),
+        }),
+      save: (file) =>
+        Effect.sync(() => {
+          did.push("saved")
+          return file
+        }),
+    })
+    const exit = await Effect.runPromiseExit(tool.execute({ svg: "절차.svg", width: 400 }, context))
+    return { did, exit }
+  }
+
+  test("refuses an SVG over 5 MB before reading it", async () => {
+    const { did, exit } = await run(SvgTool.MAX_SVG + 1)
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(String(exit)).toContain("larger than 5 MB")
+    expect(did).toEqual([])
+  })
+
+  test("reads, draws and saves one at the limit", async () => {
+    const { did, exit } = await run(SvgTool.MAX_SVG)
+    expect(exit).toMatchObject({ value: { output: { file: "절차.png", width: 400 } } })
+    expect(did).toEqual(["read", "saved"])
   })
 })

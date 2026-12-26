@@ -350,12 +350,18 @@ export const Plugin = define({
 
     // 「행정 그림 그리기」: an SVG the model wrote in the 작업실 is drawn as a PNG for 한글 and slides, read and saved with
     // the same approvals as the read and edit tools.
-    const read: SvgTool.Dependencies["read"] = (file, context) =>
-      access.authorizeRead(file, context).pipe(
-        Effect.flatMap((target) => fs.readFileString(target.absolute)),
-        Effect.mapError((error) => new ToolFailure({ message: `Unable to read ${file}`, error })),
-      )
-    yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ read, save })))
+    const open: SvgTool.Dependencies["open"] = (file, context) => {
+      const failure = (error: unknown) => new ToolFailure({ message: `Unable to read ${file}`, error })
+      return Effect.gen(function* () {
+        const target = yield* access.authorizeRead(file, context)
+        const info = yield* fs.stat(target.absolute)
+        return {
+          size: Number(info.size),
+          text: fs.readFileString(target.absolute).pipe(Effect.mapError(failure)),
+        }
+      }).pipe(Effect.mapError(failure))
+    }
+    yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ open, save })))
 
     // The work folder is there from the start, so the user can open it and keep the duty assignment table in it.
     yield* fs
