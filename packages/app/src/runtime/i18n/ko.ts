@@ -926,6 +926,7 @@ export const dict = {
     "할 일을 평소 말투로 적거나 파일을 끌어다 놓으세요. 첫 메시지를 보내면 작업실 이름이 저절로 정해지고, 만든 파일은 그 작업실 폴더에 저장됩니다.",
   "jabisu.thinking.default": "생각: 기본",
   "jabisu.thinking.none": "생각: 안 함",
+  "jabisu.thinking.on": "생각: 함",
   "jabisu.thinking.minimal": "생각: 아주 짧게",
   "jabisu.thinking.low": "생각: 짧게",
   "jabisu.thinking.medium": "생각: 보통",

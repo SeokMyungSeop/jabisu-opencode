@@ -17,16 +17,20 @@ export type PersonalKind = (typeof PERSONAL_KINDS)[number]
 
 export type PersonalDetail = { readonly kind: PersonalKind; readonly start: number; readonly end: number }
 
-const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–]\s?[1-8]\d{6}(?!\d)/
+const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?: ?[-–] ?| )[1-8]\d{6}(?!\d)/
 const RRN_BARE = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/
-const MOBILE = /(?<![\d-])01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?![\d-])/
+// 「010-1234-5678」, 「010 - 1234 - 5678」 and 「+82 10-1234-5678」, but no decimals such as 0.0171428571.
+const MOBILE =
+  /(?<!\d[-.]?|-)(?:\+82[-. ]?(?:\(0\)|0)?|0)1[016789](?: ?[-–.] ?| )?\d{3,4}(?: ?[-–.] ?| )?\d{4}(?![\d-])/
 const LANDLINE = /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/
-const CARD = /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])/g
+const CARD =
+  /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])|(?<![\d-])[3-69]\d{15}(?![\d-])/g
 const ACCOUNT = /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g
 const LICENSE =
   /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/
 const PASSPORT = /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/
-const UNIT = /\d+\s*동\s*\d+\s*호(?![가-힣])/
+// 「1203호로」 and 「1203호에」 are the same home; 「2호선」 and 「3호기」 are something else.
+const UNIT = /\d+\s*동\s*\d+\s*호(?![선기차관점텔봉수])/
 const SECRET = new RegExp(
   [
     /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}/,
@@ -39,17 +43,24 @@ const SECRET = new RegExp(
     /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/,
     /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/,
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*\S{4,}/i,
+    // A type or an empty value in code, such as `password: string;`, is no password.
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*(?!(?:string|undefined|null|boolean|true|false)\b)\S{4,}/i,
+    // 「비번」 is a day off as well.
+    /(?:비번|패스워드)\s*[:=]\s*(?=\S*[0-9A-Za-z])\S{4,}/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
   "i",
 )
 
-/** Where a detail may be, what must be near it, and what its value must pass. */
+/** Where a detail may be, what must be near it, and what its value must pass in its text. */
 const RULES: Record<
   PersonalKind,
-  { readonly shapes: readonly RegExp[]; readonly near?: RegExp; readonly real?: (value: string) => boolean }
+  {
+    readonly shapes: readonly RegExp[]
+    readonly near?: RegExp
+    readonly real?: (value: string, text: string) => boolean
+  }
 > = {
   "resident-number": { shapes: [RRN, RRN_BARE] },
   phone: { shapes: [MOBILE, LANDLINE] },
@@ -57,9 +68,12 @@ const RULES: Record<
   account: {
     shapes: [ACCOUNT],
     near: /계좌|입금|송금|이체|예금주|은행/,
-    real: (value) => value.replace(/\D/g, "").length >= 10,
+    // 「123-45-67890」 beside 「사업자」 is a business number, which is public.
+    real: (value, text) =>
+      value.replace(/\D/g, "").length >= 10 && !(/^\d{3}-\d{2}-\d{5}$/.test(value) && /사업자/.test(text)),
   },
-  license: { shapes: [LICENSE] },
+  // 「2026-000123-01」 is a contract or document number unless the text is about a licence.
+  license: { shapes: [LICENSE], real: (value, text) => !/^\d{4}/.test(value) || /면허/.test(text) },
   passport: { shapes: [PASSPORT], near: /여권/ },
   address: { shapes: [UNIT] },
   secret: { shapes: [SECRET] },
@@ -73,7 +87,7 @@ function* matches(kind: PersonalKind, text: string): Generator<PersonalDetail> {
   for (const shape of shapes)
     for (const match of text.matchAll(new RegExp(shape.source, `${shape.flags.replace("g", "")}g`))) {
       // A value already covered over is no detail any more.
-      if ((real && !real(match[0])) || covered(match[0], kind) === match[0]) continue
+      if ((real && !real(match[0], text)) || covered(match[0], kind) === match[0]) continue
       yield { kind, start: match.index, end: match.index + match[0].length }
     }
 }
@@ -91,6 +105,13 @@ export function personalDetails(text: string): PersonalDetail[] {
 
   return found.sort((a, b) => a.start - b.start)
 }
+
+/**
+ * Whether a detail is worth stopping a message for: a landline alone is not, since every 공문 carries its office's. It is
+ * still covered along with the rest.
+ */
+export const stops = (text: string, detail: PersonalDetail) =>
+  detail.kind !== "phone" || !LANDLINE.test(text.slice(detail.start, detail.end))
 
 /** One detail's text with its value covered; separators and the word naming it stay, and so does its length. */
 function covered(value: string, kind: PersonalKind) {

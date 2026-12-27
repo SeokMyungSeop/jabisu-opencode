@@ -21,7 +21,7 @@ export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly it
       {
         title: "말로 시켜 포스터와 삽화를 만들어요",
         description:
-          "「주민 설명회 포스터를 그려 줘」처럼 말하면 그림을 만들어 작업실에 저장해요. 내 OpenRouter 키가 있어야 하고, 한 장에 약 60원이 들어서 처음에 먼저 물어요. 숫자와 긴 글이 정확해야 하는 도표는 전처럼 돈 없이 그려요.",
+          "「주민 설명회 포스터를 그려 줘」처럼 말하면 그림을 만들어 작업실에 저장해요. 내 OpenRouter 키가 있어야 하고, 한 장에 약 60원이 들어서 만들 때마다 먼저 물어요. 숫자와 긴 글이 정확해야 하는 도표는 전처럼 돈 없이 그려요.",
       },
       {
         title: "업무마다 한 장, 업무 카드",

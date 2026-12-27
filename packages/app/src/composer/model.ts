@@ -1,7 +1,6 @@
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { JABISU } from "@opencode/ui/logo"
-import { useSettings } from "@/settings/model"
 import type { ReferenceInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/gui-extensions/sdk"
 import { createComponent, createEffect, createMemo, on } from "solid-js"
@@ -27,7 +26,7 @@ import type { ComposerAdapter, ComposerControls, ComposerQueue } from "./adapter
 import { isAttachment } from "./prompt-parts"
 import type { PromptHistoryComment } from "./history/entry"
 import { createComposerHistory } from "./history/store"
-import { coverPrompt, usePersonalCheck } from "./personal-check"
+import { coverWritten, usePersonalCheck, wordsOf } from "./personal-check"
 import { createComposerSubmit } from "./submit"
 import { thinkingLabel } from "./thinking"
 import { useAttachmentDestination } from "./attachments/destination"
@@ -56,7 +55,6 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const extensions = useExtensionAttachment()
   const comments = useComments()
   const dialog = useDialog()
-  const settings = useSettings()
   const askPersonal = usePersonalCheck()
   const command = useCommand()
   const language = useLanguage()
@@ -277,12 +275,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     resetHistory: () => controller.resetHistory(),
     setMode: (next) => controller.dispatch({ type: next === "shell" ? "mode.shell" : "mode.normal" }),
     closePopover: () => controller.dispatch({ type: "popover.close" }),
-    examine: (prompt) => {
-      if (!JABISU || !settings.general.personalCheck()) return
-      const asking = askPersonal(prompt)
-
-      return asking?.then((answer) => (answer === "cover" ? coverPrompt(prompt) : answer && prompt))
-    },
+    examine: (written) =>
+      askPersonal(wordsOf(written))?.then((answer) => (answer === "cover" ? coverWritten(written) : answer && written)),
     delivery: (alternate) => {
       const queue = options?.queue
 
@@ -444,7 +438,9 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           // the composer value as a new prompt. Enter keeps it queued in
           // place; the alternate action sends it as a steer.
           if (queue?.editing()) {
-            queue.confirmEdit(submitOptions?.alternate ? "steer" : "queue")
+            void submission.release().then((prompt) => {
+              if (prompt && queue.editing()) queue.confirmEdit(submitOptions?.alternate ? "steer" : "queue")
+            })
 
             return
           }

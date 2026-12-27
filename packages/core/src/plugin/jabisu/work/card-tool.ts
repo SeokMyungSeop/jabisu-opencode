@@ -26,6 +26,7 @@ export const Output = Schema.Struct({
       kind: Schema.Literals(["main", "cover", "related"]),
       name: Schema.String,
       files: Schema.Number,
+      more: Schema.optional(Schema.Boolean),
       recent: Schema.Array(File),
     }),
   ),
@@ -55,7 +56,7 @@ const STATE = {
 
 export function toModelContent(result: typeof Output.Type) {
   const duties = result.duties.flatMap((duty) => [
-    `- [${KIND[duty.kind]}] ${duty.name}: ${duty.files} files`,
+    `- [${KIND[duty.kind]}] ${duty.name}: ${duty.more ? "at least " : ""}${duty.files} files`,
     ...duty.recent.map((file) => `  - ${file.modified} ${file.path}`),
   ])
 
@@ -130,10 +131,11 @@ export function tool(deps: {
 
           return {
             state: "ready",
-            duties: traces.map(({ duty, files }) => ({
+            duties: traces.map(({ duty, files, more }) => ({
               kind: duty.kind,
               name: duty.name,
               files: files.length,
+              ...(more ? { more } : {}),
               recent: shown(files, wanted ? 25 : 3),
             })),
             repeats: WorkDuties.repeats(traces.flatMap((trace) => trace.files)),

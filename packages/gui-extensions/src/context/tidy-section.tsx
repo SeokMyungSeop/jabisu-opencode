@@ -1,8 +1,9 @@
 import { Switch } from "@opencode/ui/switch"
 import { showToast } from "@opencode/ui/toast"
-import { createResource, type JSX } from "solid-js"
-import { builtin, locationOf } from "../builtin-server"
+import type { JSX } from "solid-js"
+import { builtin } from "../builtin-server"
 import { useExtension } from "../sdk"
+import { createAutoTidy } from "./auto-tidy"
 import type definition from "./index"
 
 /**
@@ -13,16 +14,7 @@ export default function TidySection() {
   const ctx = useExtension<typeof definition>()
   const tidy = ctx.stores.tidy
 
-  // The engine's own setting, kept in the person's configuration file: on unless a file says otherwise.
-  const [auto, { mutate }] = createResource(
-    () => builtin(ctx.servers),
-    async (server) => {
-      const entries = await server.client.config.get({ location: locationOf(server) })
-
-      return entries.reduce((on, entry) => (entry.type === "document" ? (entry.info.compaction?.auto ?? on) : on), true)
-    },
-    { initialValue: true },
-  )
+  const [auto, { mutate }] = createAutoTidy()
 
   const setAuto = (on: boolean) => {
     const server = builtin(ctx.servers)

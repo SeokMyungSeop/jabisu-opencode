@@ -1,18 +1,17 @@
 export * as ImageTool from "./tool.js"
 
 import { ToolFailure } from "@opencode/ai"
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Schema, Semaphore } from "effect"
 import { HttpClient } from "effect/http"
 import type { Tool } from "../../../tool.js"
 import { OpenRouter } from "../../../tool/openrouter.js"
-import type { LawTools } from "../law/tools.js"
 
 // 「말로 시켜 그림 만들기」 (명상, 2026-12-14): an image model paints what words describe, for posters, covers and cards;
 // drawings whose words and numbers must be exact stay with 「행정 그림 그리기」. It runs on the person's own OpenRouter key.
 
 export const name = "make_image"
 
-/** What the picture is asked under, so the person sees that it costs money before the first one. */
+/** What the picture is asked under, each time: it costs the person money, so no saved or automatic yes answers it. */
 export const ACTION = "make_image"
 
 // Tried on 2026-12-27 against google/gemini-nano-banana-3 with two Korean posters: both spelled every word right, and
@@ -22,7 +21,7 @@ const QUALITY = "medium"
 
 const ASPECT = { landscape: "3:2", portrait: "2:3", square: "1:1" } as const
 
-/** The most pictures one conversation gets in an hour, so a model that keeps trying cannot run up a bill. */
+/** The most tries one conversation gets in an hour, so a model that keeps trying cannot run up a bill. */
 export const HOURLY = 10
 const HOUR = 60 * 60 * 1000
 
@@ -32,9 +31,11 @@ export interface Dependencies {
   readonly http: HttpClient.HttpClient
   /** The person's OpenRouter key; undefined without a connection. */
   readonly key: Effect.Effect<string | undefined>
-  /** Asks the person, unless they already always allow it. */
+  /** Asks the person whether to pay for one. */
   readonly ask: (context: Context) => Effect.Effect<void, ToolFailure>
-  readonly save: LawTools.Save
+  /** Settles that the file may be written, so no picture is paid for that cannot be kept. */
+  readonly approve: (file: string, context: Context) => Effect.Effect<void, ToolFailure>
+  readonly write: (file: string, bytes: Uint8Array) => Effect.Effect<string, ToolFailure>
   /** Whether a file is already there, so an earlier picture is never written over. */
   readonly exists: (file: string) => Effect.Effect<boolean>
 }
@@ -82,7 +83,17 @@ const free = Effect.fnUntraced(function* (file: string, exists: Dependencies["ex
 })
 
 export function tool(deps: Dependencies) {
-  const made = new Map<string, number[]>()
+  const tries = new Map<string, number[]>()
+  // Pictures finished together look for a free name one after another.
+  const saving = Semaphore.makeUnsafe(1)
+
+  const recent = (session: string, now: number) => (tries.get(session) ?? []).filter((at) => now - at < HOUR)
+  const full = (session: string, now: number) =>
+    recent(session, now).length < HOURLY
+      ? Effect.void
+      : new ToolFailure({
+          message: `돈이 많이 나가지 않게, 한 대화에서 1시간에 ${HOURLY}장까지만 만들어요. (Stop here and tell the user.)`,
+        })
 
   return {
     name,
@@ -101,14 +112,13 @@ export function tool(deps: Dependencies) {
             message:
               "그림을 만들려면 내 OpenRouter 키가 있어야 해요. 「설정 › 공급자」에서 OpenRouter를 연결해 주세요. (No OpenRouter connection; an SVG drawing needs none.)",
           })
-        const now = yield* Clock.currentTimeMillis
-        const recent = (made.get(context.sessionID) ?? []).filter((at) => now - at < HOUR)
-        if (recent.length >= HOURLY)
-          return yield* new ToolFailure({
-            message: `돈이 많이 나가지 않게, 한 대화에서 1시간에 ${HOURLY}장까지만 만들어요. (Stop here and tell the user.)`,
-          })
-
+        yield* full(context.sessionID, yield* Clock.currentTimeMillis)
+        yield* deps.approve(input.file, context)
         yield* deps.ask(context)
+        // Counted before it is sent, so pictures asked for together cannot all pass under the limit.
+        const now = yield* Clock.currentTimeMillis
+        yield* full(context.sessionID, now)
+        tries.set(context.sessionID, [...recent(context.sessionID, now), now])
         const picture = yield* OpenRouter.picture(deps.http, {
           key,
           model: MODEL,
@@ -119,10 +129,11 @@ export function tool(deps: Dependencies) {
         }).pipe(
           Effect.mapError((error) => new ToolFailure({ message: `그림을 만들지 못했어요: ${error.message}`, error })),
         )
-        made.set(context.sessionID, [...recent, now])
-        const file = yield* free(input.file, deps.exists)
         // The bytes are kept as they came: the provider's mark that an AI made it is inside them.
-        const saved = yield* deps.save(file, picture.bytes, context)
+        const saved = yield* free(input.file, deps.exists).pipe(
+          Effect.flatMap((file) => deps.write(file, picture.bytes)),
+          saving.withPermit,
+        )
 
         return {
           output: { file: saved, cost: picture.cost },

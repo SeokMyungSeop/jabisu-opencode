@@ -6,7 +6,7 @@ const korean: Record<string, string> = dict
 const language = { t: (key: string) => korean[key] ?? key }
 
 test("reads a model's thinking levels in Korean, and keeps a name the person gave one", () => {
-  const levels = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+  const levels = ["default", "none", "thinking", "minimal", "low", "medium", "high", "xhigh", "max"]
   const shown = levels.map((id) => thinkingLabel(id, language))
 
   expect(shown[0]).toBe("생각: 기본")

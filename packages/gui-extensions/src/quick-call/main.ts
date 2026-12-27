@@ -176,11 +176,13 @@ const setup: MainSetup<typeof definition> = (ctx) => {
 
 const run = promisify(execFile)
 
-/** What a path names now; nothing when it has gone since the person clicked it. */
+/** What a path names now; nothing when it has gone since the person clicked it, or its network drive has. */
 function described(file: string): HandedOver[] {
-  const stat = statSync(file, { throwIfNoEntry: false })
-
-  return stat ? [{ path: file, name: path.basename(file), folder: stat.isDirectory() }] : []
+  try {
+    return [{ path: file, name: path.basename(file), folder: statSync(file).isDirectory() }]
+  } catch {
+    return []
+  }
 }
 
 export default setup

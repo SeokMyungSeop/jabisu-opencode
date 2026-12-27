@@ -16,10 +16,11 @@ const context = {
 }
 const PNG = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
 
-function setup(options: { key?: string; status?: number; refuse?: boolean; there?: string[] } = {}) {
+function setup(options: { key?: string; status?: number; refuse?: boolean; outside?: boolean; there?: string[] } = {}) {
   const sent: { url: string; body: Record<string, unknown>; authorization?: string }[] = []
   const saved: { file: string; bytes: Uint8Array }[] = []
   const asked: string[] = []
+  const there = new Set(options.there)
   const http = HttpClient.make((request, url) => {
     const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}"
     sent.push({ url: url.href, body: JSON.parse(body), authorization: request.headers.authorization })
@@ -38,12 +39,18 @@ function setup(options: { key?: string; status?: number; refuse?: boolean; there
         asked.push("asked")
         return options.refuse ? Effect.fail(new ToolFailure({ message: "The user did not approve." })) : Effect.void
       }),
-    save: (file, bytes) =>
+    approve: (file) =>
+      Effect.suspend(() => {
+        asked.push(file)
+        return options.outside ? Effect.fail(new ToolFailure({ message: `Unable to save ${file}` })) : Effect.void
+      }),
+    write: (file, bytes) =>
       Effect.sync(() => {
         saved.push({ file, bytes })
+        there.add(file)
         return file
-      }),
-    exists: (file) => Effect.succeed(options.there?.includes(file) ?? false),
+      }).pipe(Effect.delay("1 millis")),
+    exists: (file) => Effect.sync(() => there.has(file)),
   })
   const run = (input: typeof ImageTool.Input.Type) => Effect.runPromiseExit(tool.execute(input, context))
   return { sent, saved, asked, run }
@@ -59,7 +66,8 @@ describe("make_image", () => {
       file: "그림/포스터.png",
     })
     expect(exit).toMatchObject({ value: { output: { file: "그림/포스터.png", cost: 0.0407 } } })
-    expect(asked).toEqual(["asked"])
+    // Where it goes is settled first, so nothing is paid for that cannot be kept.
+    expect(asked).toEqual(["그림/포스터.png", "asked"])
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({
       url: "https://openrouter.ai/api/v1/images",
@@ -87,6 +95,24 @@ describe("make_image", () => {
     const refused = setup({ refuse: true })
     expect(Exit.isFailure(await refused.run({ prompt: "A tree", file: "나무.png" }))).toBe(true)
     expect([refused.sent, refused.saved]).toEqual([[], []])
+
+    const outside = setup({ outside: true })
+    expect(Exit.isFailure(await outside.run({ prompt: "A tree", file: "C:/바탕화면/나무.png" }))).toBe(true)
+    expect([outside.asked, outside.sent]).toEqual([["C:/바탕화면/나무.png"], []])
+  })
+
+  test("never says the key, even one a header cannot carry", async () => {
+    for (const key of ["sk-or-v1-secret\nsecret", "sk-or-v1-secret 한글", "sk-or-v1-secret\u200b"]) {
+      const { sent, run } = setup({ key })
+      const said = String(await run({ prompt: "A tree", file: "나무.png" }))
+      expect(said).toContain("broken copy")
+      expect(said).not.toContain("secret")
+      expect(sent).toEqual([])
+    }
+
+    const spaced = setup({ key: " sk-test\n" })
+    await spaced.run({ prompt: "A tree", file: "나무.png" })
+    expect(spaced.sent[0]?.authorization).toBe("Bearer sk-test")
   })
 
   test("asks once and tells why when OpenRouter refuses", async () => {
@@ -103,5 +129,13 @@ describe("make_image", () => {
     for (let index = 0; index < ImageTool.HOURLY; index++) await run({ prompt: "A tree", file: `나무${index}.png` })
     expect(String(await run({ prompt: "A tree", file: "나무 끝.png" }))).toContain("1시간에")
     expect(sent).toHaveLength(ImageTool.HOURLY)
+  })
+
+  test("holds the limit, and every picture, when many are asked for together", async () => {
+    const { sent, saved, run } = setup()
+    const all = await Promise.all(Array.from({ length: 25 }, () => run({ prompt: "A tree", file: "나무.png" })))
+    expect(all.filter(Exit.isSuccess)).toHaveLength(ImageTool.HOURLY)
+    expect(sent).toHaveLength(ImageTool.HOURLY)
+    expect(new Set(saved.map((item) => item.file)).size).toBe(ImageTool.HOURLY)
   })
 })

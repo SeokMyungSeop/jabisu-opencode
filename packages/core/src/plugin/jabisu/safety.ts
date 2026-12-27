@@ -33,8 +33,8 @@ export const rules: Permission.Ruleset = [
   { action: CHANGE, resource: "*", effect: "ask" as const, attended: true },
   // Downloading the drawing tools is asked every time it comes up, whatever else is approved automatically.
   { action: "sketchy_install", resource: "*", effect: "ask" as const, attended: true },
-  // A picture costs the person a little on their own key: asked at first, then as they choose.
-  { action: "make_image", resource: "*", effect: "ask" as const },
+  // A picture costs the person money on their own key, so each one is asked for.
+  { action: "make_image", resource: "*", effect: "ask" as const, attended: true },
 ]
 
 /** The rules every chat gets in words, for what a command can do that no rule above can see. */

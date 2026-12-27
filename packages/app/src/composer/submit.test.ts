@@ -10,7 +10,7 @@ import type {
   NewSessionComposerAdapter,
 } from "./adapter"
 import { createMemoryComposerState, type Prompt } from "./state"
-import { coverPrompt, personalIn } from "./personal-check"
+import { coverWritten, personalIn, wordsOf, type Written } from "./personal-check"
 import { createComposerSubmit } from "./submit"
 import type { ComposerStateTarget } from "./submission-state"
 
@@ -251,13 +251,20 @@ describe("Composer submission", () => {
   test("sends personal details covered, as they are, or not at all, as the person answers", async () => {
     const written = "연락처 010-1234-5678로 답장 써 줘"
     const cases = [
-      { answer: (prompt: Prompt) => coverPrompt(prompt), sent: "연락처 ○○○-○○○○-○○○○로 답장 써 줘" },
-      { answer: (prompt: Prompt) => prompt, sent: written },
-      { answer: () => undefined, sent: undefined },
+      { answer: coverWritten, sent: "연락처 ○○○-○○○○-○○○○로 답장 써 줘", note: "주민번호 ○○○○○○-○○○○○○○ 확인" },
+      { answer: (own: Written) => own, sent: written, note: "주민번호 900101-1234567 확인" },
+      { answer: () => undefined, sent: undefined, note: undefined },
     ]
 
-    for (const { answer, sent } of cases) {
+    for (const { answer, sent, note } of cases) {
       const state = createMemoryComposerState({ prompt: written }).capture()
+      state.context.add({
+        type: "file",
+        path: "명단.md",
+        selection: { startLine: 1, startChar: 0, endLine: 2, endChar: 0 },
+        comment: "주민번호 900101-1234567 확인",
+        commentID: "note",
+      })
       const texts: string[] = []
       const target = session({ calls: [], prompt: async (value) => void texts.push(value.text) })
       const asked = Promise.withResolvers<void>()
@@ -269,7 +276,11 @@ describe("Composer submission", () => {
         undefined,
         undefined,
         undefined,
-        (prompt) => asked.promise.then(() => answer(prompt)),
+        (own) => {
+          expect(wordsOf(own)).toEqual([written, "주민번호 900101-1234567 확인"])
+
+          return asked.promise.then(() => answer(own))
+        },
       )
       const first = submit.submit(new Event("submit"))
       // Enter again while the question is open sends nothing of its own.
@@ -278,11 +289,14 @@ describe("Composer submission", () => {
       await Promise.all([first, second])
       await Bun.sleep(0)
 
-      expect(texts).toEqual(sent === undefined ? [] : [sent])
+      expect(texts).toHaveLength(sent === undefined ? 0 : 1)
+      if (sent) expect(texts[0]).toStartWith(sent)
+      if (note) expect(texts[0]).toContain(note)
       if (sent === undefined) expect(state.current()).toMatchObject([{ type: "text", content: written }])
     }
 
-    expect(personalIn([{ type: "text", content: "회의록 요약해 줘", start: 0, end: 9 }])).toEqual([])
+    expect(personalIn(["회의록 요약해 줘", "문의 044-300-1234"])).toEqual([])
+    expect(personalIn(["문의 044-300-1234", "010-1234-5678"])).toEqual([{ kind: "phone", count: 2 }])
   })
 
   test("keeps what the message brought in its 작업실, files dropped from disk too", async () => {

@@ -12,6 +12,7 @@ import { buildPromptRequest, noteComment } from "./request"
 import { setCursorPosition } from "./editor/dom"
 import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
 import { isAttachment } from "./prompt-parts"
+import type { Written } from "./personal-check"
 import type { ModelSelection } from "@/providers/models/selection"
 import { parseSlashCommand } from "./client-slash-command"
 
@@ -43,8 +44,8 @@ type ComposerSubmitInput = {
   closePopover: () => void
   delivery?: (alternate: boolean) => ComposerDelivery
   clientCommand?: (text: string) => (() => void | Promise<void>) | undefined
-  /** The prompt to send instead, undefined to send nothing; no promise when there is nothing to ask about. */
-  examine?: (prompt: Prompt) => Promise<Prompt | undefined> | undefined
+  /** What to send instead, undefined to send nothing; no promise when there is nothing to ask about. */
+  examine?: (written: Written) => Promise<Written | undefined> | undefined
   notify: {
     missingSelection: () => void
     unqueueable: () => void
@@ -59,20 +60,26 @@ type ComposerSubmitInput = {
 }
 
 export function createComposerSubmit(input: ComposerSubmitInput) {
-  // The prompt as the person lets it go: what they covered shows covered in the composer too, should sending fail.
-  const released = async () => {
-    const written = clonePrompt(input.adapter.state.current())
+  // The prompt as the person lets it go. What they covered, in the message and in its notes, is covered in the composer
+  // too, which is where everything sent is read from. Undefined while it is asked about, and when it must not go.
+  const release = async () => {
+    if (examining.has(input.adapter.state)) return
+    const written = { prompt: clonePrompt(input.adapter.state.current()), context: input.adapter.state.context.items() }
     const asking = input.examine?.(written)
 
-    if (!asking) return written
+    if (!asking) return written.prompt
     examining.add(input.adapter.state)
 
     try {
-      const prompt = await asking
+      const answer = await asking
 
-      if (prompt) input.adapter.state.set(prompt, input.adapter.state.cursor())
+      if (!answer) return
+      if (answer !== written) {
+        input.adapter.state.set(clonePrompt(answer.prompt), input.adapter.state.cursor())
+        input.adapter.state.context.replace([...answer.context])
+      }
 
-      return prompt && clonePrompt(prompt)
+      return clonePrompt(answer.prompt)
     } finally {
       examining.delete(input.adapter.state)
     }
@@ -81,8 +88,7 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
   const submit = async (event: globalThis.Event, options?: { alternate?: boolean }) => {
     event.preventDefault()
 
-    if (examining.has(input.adapter.state)) return
-    const prompt = await released()
+    const prompt = await release()
 
     if (!prompt) return
     const text = submissionText(prompt)
@@ -239,6 +245,7 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
 
   return {
     submit,
+    release,
     stop: () => (input.adapter.kind === "active-session" ? input.adapter.interrupt() : Promise.resolve()),
   }
 }

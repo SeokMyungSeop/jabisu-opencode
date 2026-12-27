@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { coverPersonal, hasPersonal, personalDetails } from "./personal-details.js"
+import { coverPersonal, hasPersonal, personalDetails, stops } from "./personal-details.js"
 
 const kinds = (text: string) => personalDetails(text).map((detail) => detail.kind)
 
@@ -51,5 +51,33 @@ describe("personal details in a message", () => {
     expect(kinds("관리번호 1002-345-678901")).toEqual([])
     expect(kinds("1234-5678-9012-3456")).toEqual([])
     expect(hasPersonal("phone", "010-1234-5678")).toBe(true)
+    expect(kinds("단가 0.0171428571, 계약번호 2026-000123-01, 지하철 3동 2호선, 101동 3호기")).toEqual([])
+    expect(kinds("국민은행에 낼 사업자등록번호 123-45-67890")).toEqual([])
+    expect(kinds("const login = { password: string; token: undefined }\n비번: 김주무관")).toEqual([])
+  })
+
+  test("finds them as people write them in a sentence", () => {
+    const cases = {
+      "101동 1203호로 보내 주세요": "○○○동 ○○○○호로 보내 주세요",
+      "101동 1203호에 살아요": "○○○동 ○○○○호에 살아요",
+      "+82-10-1234-5678": "+○○-○○-○○○○-○○○○",
+      "문의.010 - 1234 - 5678": "문의.○○○ - ○○○○ - ○○○○",
+      "010.1234.5678로 전화": "○○○.○○○○.○○○○로 전화",
+      "주민번호 900101 1234567": "주민번호 ○○○○○○ ○○○○○○○",
+      "카드 4111111111111111": "카드 ○○○○○○○○○○○○○○○○",
+      "비번: hunter2!": "비번: ○○○○○○○○",
+      "운전면허 1126-000123-01": "운전면허 ○○○○-○○○○○○-○○",
+      "010-1234-5678, 101동 1203호로": "○○○-○○○○-○○○○, ○○○동 ○○○○호로",
+    }
+
+    for (const [text, covered] of Object.entries(cases)) expect(coverPersonal(text)).toBe(covered)
+  })
+
+  test("does not stop a message for an office's number alone", () => {
+    const stopping = (text: string) => personalDetails(text).filter((detail) => stops(text, detail)).length
+    expect(stopping("문의: 주민자치과 044-300-1234")).toBe(0)
+    expect(stopping("문의: 044-300-1234, 담당 010-1234-5678")).toBe(1)
+    // Covered with the rest all the same.
+    expect(coverPersonal("044-300-1234, 010-1234-5678")).not.toMatch(/\d/)
   })
 })

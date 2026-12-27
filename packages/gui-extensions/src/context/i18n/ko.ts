@@ -80,8 +80,11 @@ export default {
     "지금 정리하면 답이 빨라지고 질문마다 드는 비용이 줄어요. 앞부분은 요약으로 바뀌고, 최근 대화는 그대로 남아요.",
   "tidy.now": "지금 정리",
   "tidy.later": "가득 차면 알아서",
+  "tidy.later.manual": "나중에 직접",
   "tidy.never": "다시 묻지 않기",
   "tidy.never.done": "이제 묻지 않아요. 대화가 가득 차면 지금처럼 알아서 정리해요.",
+  "tidy.never.done.manual":
+    "이제 묻지 않아요. 대화가 가득 차면 답이 멈추니, 그때 직접 정리하거나 새 대화를 열어 주세요.",
   "tidy.failed": "대화를 정리하지 못했어요",
   "tidy.section": "긴 대화",
   "tidy.ask.title": "대화가 길어지면 정리할지 묻기",

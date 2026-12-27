@@ -1,7 +1,8 @@
 export * as FreeConsole from "./free-console.js"
 import type { IntegrationExternalMethod } from "@opencode/plugin/effect/integration"
 import type { FSUtil } from "@opencode/util/fs-util"
-import { Effect } from "effect"
+import { FREE_CLOSES } from "@opencode/util/jabisu-free"
+import { Clock, Effect } from "effect"
 import { randomUUID } from "node:crypto"
 
 // 자비수 무료 LLM 콘솔: a provider that needs no key, served by 명상's console (packages/jabisu-console) through
@@ -42,6 +43,16 @@ export const CAUTION = [
   "- 사용자가 이름과 연락처를 지운 사본이라고 하면 그 사본만 연다.",
   "- 그런 파일을 하위 일꾼(subagent)에게 맡기지도 않는다.",
 ].join("\n")
+
+/** Ends when the console closes. A timer stops while the PC sleeps, so the clock is read again every hour. */
+export const closed: Effect.Effect<void> = Effect.gen(function* () {
+  while (true) {
+    const left = FREE_CLOSES - (yield* Clock.currentTimeMillis)
+
+    if (left <= 0) return
+    yield* Effect.sleep(Math.min(left, 60 * 60 * 1000))
+  }
+})
 
 /** Connecting is agreeing: a single choice nobody has picked yet, saved with the connection. */
 export const method: IntegrationExternalMethod = {

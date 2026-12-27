@@ -1080,6 +1080,7 @@ export const dict = {
     "Write the task as you would say it, or drop files here. Your first message names the workroom, and what I make is saved in its folder.",
   "jabisu.thinking.default": "Default",
   "jabisu.thinking.none": "None",
+  "jabisu.thinking.on": "On",
   "jabisu.thinking.minimal": "Minimal",
   "jabisu.thinking.low": "Low",
   "jabisu.thinking.medium": "Medium",

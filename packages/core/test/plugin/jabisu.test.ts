@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, type Types } from "effect"
+import { TestClock } from "effect/testing"
 import { HttpClient } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
@@ -685,6 +686,21 @@ describe("JabisuPlugin.Plugin", () => {
     }),
   )
 
+  it.effect("ends the wait for the console's last day at that midnight, not before", () =>
+    Effect.gen(function* () {
+      let closed = false
+      yield* TestClock.setTime(Date.parse("2027-01-31T21:30:00+09:00"))
+      yield* FreeConsole.closed.pipe(
+        Effect.andThen(Effect.sync(() => (closed = true))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* TestClock.adjust("149 minutes")
+      expect(closed).toBe(false)
+      yield* TestClock.adjust("1 minute")
+      expect(closed).toBe(true)
+    }),
+  )
+
   it.live(
     "offers 자비수 무료 LLM 콘솔 behind its notice and sends the install and the agreed version with each request",
     () =>
@@ -1034,6 +1050,11 @@ describe("JabisuPlugin work assistant", () => {
     expect(JabisuSafety.tightening(once)).toEqual([])
     // Every agent carries these rules and clients read them, so they stay few.
     expect(JabisuSafety.rules.length).toBeLessThan(10)
+    // Paid for by the person, so neither 「권한 자동 수락」 nor an earlier 「항상 허용」 answers for them.
+    expect(JabisuSafety.rules.find((rule) => rule.action === "make_image")).toMatchObject({
+      effect: "ask",
+      attended: true,
+    })
   })
 
   it.live("tells every chat not to work around a refusal or search the user's folders", () =>

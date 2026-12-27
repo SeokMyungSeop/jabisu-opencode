@@ -265,6 +265,34 @@ describe("업무 카드", () => {
     expect(WorkDuties.core("2026년 디지털헬스케어 실증사업 지원 계획(안)")).toEqual(["디지털헬스케어", "실증사업"])
   })
 
+  test("reads duties numbered or indented by a tab, as people write them", () => {
+    const main = (name: string, parts: string[] = []) => ({ kind: "main" as const, name, parts })
+    expect(WorkDuties.parse("## 주업무\n\n1. 예산 관리\n가. 본예산\n나. 추경\n2) 주민자치회 운영\n")).toEqual([
+      main("예산 관리", ["본예산", "추경"]),
+      main("주민자치회 운영"),
+    ])
+    expect(WorkDuties.parse("## 주업무\n- 주민자치회 운영\n\t- 위원 위촉\n")).toEqual([
+      main("주민자치회 운영", ["위원 위촉"]),
+    ])
+    expect(WorkDuties.parse("## 주업무\n가. 예산 관리\n나. 홍보 업무\n")).toEqual([
+      main("예산 관리"),
+      main("홍보 업무"),
+    ])
+  })
+
+  it.live("finds files for a duty with only common words in its name, and says when there are more", () =>
+    Effect.gen(function* () {
+      const { folder, db } = yield* setup
+
+      for (let index = 0; index < 61; index++) yield* write(path.join(folder, `홍보 자료 ${index}.txt`), "내용")
+      yield* write(path.join(folder, "예산 편성.txt"), "내용")
+      yield* WorkIndex.scan(db, folder)
+      const duty = (name: string) => ({ kind: "main" as const, name, parts: [] })
+      expect(WorkDuties.trace(db, duty("예산 관리"))).toMatchObject({ files: { length: 1 }, more: false })
+      expect(WorkDuties.trace(db, duty("홍보 업무"))).toMatchObject({ files: { length: 60 }, more: true })
+    }),
+  )
+
   it.live("finds each duty's files, what comes back, and subjects no duty names", () =>
     Effect.gen(function* () {
       const { folder, global, db } = yield* setup

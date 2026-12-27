@@ -27,28 +27,42 @@ const SECTIONS: readonly { readonly title: RegExp; readonly kind: DutyKind }[] =
 const PERIOD = /\s*\(\s*\d{4}[^)]*\)\s*$/
 const EMPTY = /^\((?:아직 없음|확인 필요)|^</
 
+// People write the list as they are used to: 「- 」, 「1. 」, and 「가. 」 under a number.
+const ITEM = /^(\s*)([-*•○]|\d{1,2}[.)]|[가-하][.)])\s+(.+)$/
+
 /** The duties written in the profile, in its order; past duties and notes are left out. */
 export function parse(profile: string): Duty[] {
   const duties: { kind: DutyKind; name: string; parts: string[] }[] = []
   let kind: DutyKind | undefined
+  // The mark the section's own duties carry; a 「가.」 below a number is a project of it, indented or not.
+  let mark: string | undefined
 
-  for (const line of profile.split(/\r?\n/)) {
+  for (const line of profile.replaceAll("\t", "    ").split(/\r?\n/)) {
     const heading = /^##\s+(.+)$/.exec(line)?.[1]
 
     if (heading) {
       kind = SECTIONS.find((section) => section.title.test(heading.trim()))?.kind
+      mark = undefined
       continue
     }
 
-    const item = /^(\s*)[-*]\s+(.+)$/.exec(line)
+    const item = ITEM.exec(line)
 
     if (!kind || !item) continue
-    const name = item[2]!.replace(PERIOD, "").trim()
+    const name = item[3]!.replace(PERIOD, "").trim()
 
     if (!name || EMPTY.test(name)) continue
 
-    if (item[1]!.length >= 2 && duties.length > 0) duties.at(-1)!.parts.push(name)
-    else if (kind !== "cover" || !/^나를 대신/.test(name))
+    const under = item[1]!.length >= 2 || (/^[가-하]/.test(item[2]!) && /^\d/.test(mark ?? ""))
+
+    if (under && mark && duties.length > 0) {
+      duties.at(-1)!.parts.push(name)
+      continue
+    }
+
+    mark = item[2]
+
+    if (kind !== "cover" || !/^나를 대신/.test(name))
       duties.push({ kind, name: name.replace(/^내가 대신하는 업무:\s*/, ""), parts: [] })
   }
 
@@ -71,12 +85,26 @@ export function core(name: string) {
     .toSorted((a, b) => b.length - a.length)
 }
 
+// Words that only frame a duty's name; what is left of 「예산 관리」 is common, yet all there is to look for.
+const FRAME = new Set("업무 관리 지원 추진 운영 사업 계획 관련 협조 총괄 기타 대행 담당".split(" "))
+
+/** The words to look a duty up by: those that tell it apart or, without any, what its name is about. */
+function sought(name: string) {
+  const telling = core(name)
+
+  return telling.length > 0
+    ? telling
+    : name.split(/[^0-9A-Za-z가-힣]+/).filter((word) => word.length >= 2 && !FRAME.has(word))
+}
+
 /** What a duty and the projects under it are called; one covered for another starts with that person's seat. */
 const names = (duty: Duty) => [duty.kind === "cover" ? duty.name.replace(/^[^—]*—\s*/, "") : duty.name, ...duty.parts]
 
 export interface Trace {
   readonly duty: Duty
   readonly files: readonly WorkIndex.Hit[]
+  /** Whether there are more files than were looked at. */
+  readonly more: boolean
 }
 
 const LOOK = 60
@@ -84,15 +112,19 @@ const LOOK = 60
 /** The files whose names or text have a duty's words, newest first; `own` are 자비수's notes, which name every duty. */
 export function trace(db: WorkDatabase, duty: Duty, own: (file: string) => boolean = () => false): Trace {
   const found = new Map<string, WorkIndex.Hit>()
+  let more = false
 
   for (const name of names(duty)) {
-    const words = core(name)
+    const words = sought(name)
     // Two telling words together, or the one that tells most when no file has both.
     const tries = words.length > 1 ? [words.slice(0, 2), words.slice(0, 1)] : [words]
 
     for (const attempt of tries) {
       if (attempt.length === 0) break
-      const hits = WorkIndex.search(db, { words: attempt, where: "all", limit: LOOK }).filter((hit) => !own(hit.path))
+      const all = WorkIndex.search(db, { words: attempt, where: "all", limit: LOOK })
+      const hits = all.filter((hit) => !own(hit.path))
+
+      if (all.length === LOOK) more = true
 
       for (const hit of hits) if (!found.has(hit.path)) found.set(hit.path, hit)
 
@@ -100,7 +132,7 @@ export function trace(db: WorkDatabase, duty: Duty, own: (file: string) => boole
     }
   }
 
-  return { duty, files: [...found.values()].toSorted((a, b) => b.modified - a.modified) }
+  return { duty, files: [...found.values()].toSorted((a, b) => b.modified - a.modified), more }
 }
 
 export interface Subject {

@@ -1,6 +1,7 @@
 import { createResource, For, onCleanup, Show } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
+import { freeOpen } from "@opencode/util/jabisu-free"
 import { builtin, locationOf } from "../builtin-server"
 import { createKeyed, useExtension } from "../sdk"
 import type definition from "./index"
@@ -74,7 +75,12 @@ export default function HomeTutorial(props: { guide: () => void }) {
   // Until the key is saved, the law mission says so and opens the settings where it goes.
   const setup = (mission: Mission) => mission === "law" && !law.latest?.configured
   const text = (mission: Mission, part: "description" | "action") =>
-    ctx.t(setup(mission) ? `mission.${mission}.setup.${part}` : `mission.${mission}.${part}`)
+    [
+      ctx.t(setup(mission) ? `mission.${mission}.setup.${part}` : `mission.${mission}.${part}`),
+      ...(mission === "connect" && part === "description" && freeOpen(Date.now())
+        ? [ctx.t("mission.connect.free")]
+        : []),
+    ].join(" ")
 
   const missions: readonly { id: Mission; run: () => void }[] = [
     { id: "connect", run: () => ctx.layout.settings("providers") },

@@ -16,6 +16,8 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useServerSDK } from "@/runtime/server/client"
 import { ScopedKey } from "@/runtime/server/scope"
 import { useCommand } from "@/shell/commands/command"
+import { usePersonalCheck } from "@/composer/personal-check"
+import { coverPersonal } from "@opencode/util/personal-details"
 
 const cache = new Map<string, { tab: number; answers: string[][]; custom: string[]; customOn: boolean[] }>()
 
@@ -295,9 +297,19 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
   const submitShortcut = () => (IS_MAC ? "⌘⏎" : `${language.t("common.key.ctrl")}+⏎`)
   const backShortcut = () => (IS_MAC ? "⌘[" : `${language.t("common.key.alt")}+←`)
 
-  const reply = (answer: FormAnswer) => {
-    if (sending()) return
-    replyMutation.mutate(answer)
+  const askPersonal = usePersonalCheck()
+  let asking = false
+
+  // What the person typed goes to the AI company as a message does, so it is asked about the same way; the options are
+  // the AI's own words.
+  const reply = async () => {
+    if (sending() || asking) return
+    const typed = questions().flatMap((_, index) => (store.customOn[index] ? [store.custom[index] ?? ""] : []))
+    asking = true
+    const answer = await Promise.resolve(askPersonal(typed) ?? "send").finally(() => (asking = false))
+
+    if (!answer || sending()) return
+    replyMutation.mutate(formAnswer(answer === "cover" ? coverPersonal : (text) => text))
   }
 
   const reject = () => {
@@ -305,18 +317,19 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
     rejectMutation.mutate()
   }
 
-  const submit = () =>
-    reply(
-      Object.fromEntries(
-        questions().flatMap((question, index) => {
-          const answers = store.answers[index] ?? []
+  const formAnswer = (typed: (text: string) => string): FormAnswer =>
+    Object.fromEntries(
+      questions().flatMap((question, index) => {
+        const custom = store.customOn[index] ? store.custom[index]?.trim() : undefined
+        const answers = (store.answers[index] ?? []).map((text) => (text === custom ? typed(text) : text))
 
-          if (answers.length === 0) return []
+        if (answers.length === 0) return []
 
-          return [[question.field.key, question.multiple ? answers : answers[0]]]
-        }),
-      ),
+        return [[question.field.key, question.multiple ? answers : answers[0]]]
+      }),
     )
+
+  const submit = () => void reply()
 
   const answered = (i: number) => {
     if ((store.answers[i]?.length ?? 0) > 0) return true

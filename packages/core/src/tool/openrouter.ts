@@ -98,19 +98,30 @@ export const reasoning = Effect.fn("OpenRouter.reasoning")(function* (http: Http
   return { effort: EFFORTS.find((effort) => info.supported_efforts?.includes(effort)) ?? "low" } satisfies Reasoning
 })
 
-/** Sends one request; a refusal fails with what OpenRouter said and what the user can do about it. */
+/**
+ * Sends one request; a refusal fails with what OpenRouter said and what the user can do about it. Its words may reach a
+ * model and the conversation, so the key is never in them: a broken copy of one, which the HTTP client would quote, is
+ * refused here.
+ */
 const post = Effect.fnUntraced(function* (
   client: HttpClient.HttpClient,
   input: { readonly url: string; readonly key: string; readonly body: string },
 ) {
+  const key = input.key.trim()
+  if (!/^[\x21-\x7e]+$/.test(key))
+    return yield* new OpenRouterError({
+      message:
+        "the saved OpenRouter key is a broken copy: it holds a space, a line break or a letter no key has; connect OpenRouter again in Settings",
+    })
+  const hide = (text: string) => text.replaceAll(key, "[key]")
   const response = yield* HttpClientRequest.post(input.url).pipe(
-    HttpClientRequest.setHeaders({ authorization: `Bearer ${input.key}`, "x-title": "Jabisu" }),
+    HttpClientRequest.setHeaders({ authorization: `Bearer ${key}`, "x-title": "Jabisu" }),
     HttpClientRequest.bodyText(input.body, "application/json"),
     client.execute,
     Effect.mapError(
       (error) =>
         new OpenRouterError({
-          message: `the connection to OpenRouter failed (${error.cause instanceof Error ? error.cause.message : error.message}); check the internet connection and try again`,
+          message: `the connection to OpenRouter failed (${hide(error.cause instanceof Error ? error.cause.message : error.message)}); check the internet connection and try again`,
         }),
     ),
   )
@@ -124,7 +135,7 @@ const post = Effect.fnUntraced(function* (
       ADVICE[response.status] ??
       (response.status >= 500 ? "OpenRouter or the model's provider had a problem; try again later" : undefined)
     return yield* new OpenRouterError({
-      message: [`OpenRouter answered HTTP ${response.status}${said ? ` "${said}"` : ""}`, advice]
+      message: [`OpenRouter answered HTTP ${response.status}${said ? ` "${hide(said)}"` : ""}`, advice]
         .filter(Boolean)
         .join("; "),
     })

@@ -223,6 +223,13 @@ export const Plugin = define({
         model.limit = { context: FreeConsole.CONTEXT, output: FreeConsole.OUTPUT }
       })
     })
+    // An app left on over that midnight drops it too.
+    if (freeOpen(Date.now()))
+      yield* FreeConsole.closed.pipe(
+        Effect.andThen(ctx.integration.reload()),
+        Effect.andThen(ctx.provider.reload()),
+        Effect.forkScoped,
+      )
     yield* ctx.session.hook(
       "model.request",
       (event) =>
@@ -372,7 +379,9 @@ export const Plugin = define({
     // table it is asked to save is written like any edit, with the same approval.
     const access = yield* FileAccess.Service
     const mutation = yield* FileMutation.Service
-    const save: LawTools.Save = (file, bytes, context) =>
+    const unsaved = (file: string) =>
+      Effect.mapError((error: unknown) => new ToolFailure({ message: `Unable to save ${file}`, error }))
+    const approveSaving = (file: string, context: Parameters<LawTools.Save>[2]) =>
       Effect.gen(function* () {
         const target = yield* access.resolve({ path: file, kind: "file" })
 
@@ -385,10 +394,16 @@ export const Plugin = define({
           agent: context.agent,
           source: { type: "tool", messageID: context.messageID, id: context.id },
         })
+      }).pipe(unsaved(file))
+    const write = (file: string, bytes: Uint8Array) =>
+      Effect.gen(function* () {
+        const target = yield* access.resolve({ path: file, kind: "file" })
         yield* mutation.write({ target, content: bytes })
 
         return target.resource
-      }).pipe(Effect.mapError((error) => new ToolFailure({ message: `Unable to save ${file}`, error })))
+      }).pipe(unsaved(file))
+    const save: LawTools.Save = (file, bytes, context) =>
+      approveSaving(file, context).pipe(Effect.andThen(write(file, bytes)))
     const law = LawTools.tools({ fs, global, http, save })
     yield* ctx.tool.transform((editor) => {
       editor.add(law.search)
@@ -414,7 +429,7 @@ export const Plugin = define({
     }
     yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ open, save })))
 
-    // 「말로 시켜 그림 만들기」: painted by an image model on the person's own OpenRouter key, asked before it costs them.
+    // 「말로 시켜 그림 만들기」: painted by an image model on the person's own OpenRouter key, asked each time it costs them.
     yield* ctx.tool.transform((editor) =>
       editor.add(
         ImageTool.tool({
@@ -431,7 +446,6 @@ export const Plugin = define({
               .assert({
                 action: ImageTool.ACTION,
                 resources: [ImageTool.MODEL],
-                save: ["*"],
                 sessionID: context.sessionID,
                 agent: context.agent,
                 source: { type: "tool", messageID: context.messageID, id: context.id },
@@ -441,7 +455,8 @@ export const Plugin = define({
                   (error) => new ToolFailure({ message: "The user did not approve the picture.", error }),
                 ),
               ),
-          save,
+          approve: approveSaving,
+          write,
           exists: (file) =>
             access.resolve({ path: file, kind: "file" }).pipe(
               Effect.flatMap((target) => fs.existsSafe(target.absolute)),

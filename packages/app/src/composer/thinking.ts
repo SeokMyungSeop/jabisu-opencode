@@ -3,6 +3,8 @@ import type { useLanguage } from "@/runtime/i18n/language"
 const LEVEL = {
   default: "jabisu.thinking.default",
   none: "jabisu.thinking.none",
+  // A model that only takes on or off.
+  thinking: "jabisu.thinking.on",
   minimal: "jabisu.thinking.minimal",
   low: "jabisu.thinking.low",
   medium: "jabisu.thinking.medium",

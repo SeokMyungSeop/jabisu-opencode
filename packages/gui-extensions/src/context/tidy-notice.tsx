@@ -3,6 +3,7 @@ import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { showToast } from "@opencode/ui/toast"
 import { useExtension, type MountedSession } from "../sdk"
+import { createAutoTidy } from "./auto-tidy"
 import type definition from "./index"
 import { asks } from "./tidy"
 import { createSessionUsage } from "./usage"
@@ -39,6 +40,9 @@ export function TidyNotice(props: { session: MountedSession; compact: () => Prom
     })
   })
 
+  // With that off, what the notice leaves for later is up to the person.
+  const [auto] = createAutoTidy(show)
+
   const settle = () =>
     answer().update((draft) => {
       draft.answered = true
@@ -68,7 +72,7 @@ export function TidyNotice(props: { session: MountedSession; compact: () => Prom
     ctx.stores.tidy.update((draft) => {
       draft.off = true
     })
-    showToast({ title: ctx.t("tidy.never.done") })
+    showToast({ title: ctx.t(auto.latest ? "tidy.never.done" : "tidy.never.done.manual") })
   }
 
   return (
@@ -96,7 +100,7 @@ export function TidyNotice(props: { session: MountedSession; compact: () => Prom
               {ctx.t("tidy.now")}
             </Button>
             <Button type="button" data-action="context-tidy-later" variant="ghost" size="normal" onClick={settle}>
-              {ctx.t("tidy.later")}
+              {ctx.t(auto.latest ? "tidy.later" : "tidy.later.manual")}
             </Button>
             <Button type="button" data-action="context-tidy-never" variant="ghost-muted" size="normal" onClick={never}>
               {ctx.t("tidy.never")}

@@ -49,7 +49,9 @@ export default {
   "tutorial.hide": "Hide",
   "mission.connect.title": "Connect an AI",
   "mission.connect.description":
-    "Sign in with a Jabisu account to work without a key and continue conversations on your other PCs. To try it without signing in, agree to the notice of the Jabisu free LLM console; if you have your own key, enter it in OpenRouter.",
+    "Sign in with a Jabisu account to work without a key and continue conversations on your other PCs. If you have your own key, enter it in OpenRouter.",
+  "mission.connect.free":
+    "To try it without signing in, agree to the notice of the Jabisu free LLM console (until January 31, 2027).",
   "mission.connect.action": "Connect",
   "mission.folders.title": "Choose your work folders",
   "mission.folders.description":

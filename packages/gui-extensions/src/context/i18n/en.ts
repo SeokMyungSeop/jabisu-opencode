@@ -82,8 +82,11 @@ export default {
     "Tidying it now makes answers faster and each question cheaper. The earlier part becomes a summary; the recent part stays as it is.",
   "tidy.now": "Tidy now",
   "tidy.later": "When it fills up",
+  "tidy.later.manual": "Later, by myself",
   "tidy.never": "Don't ask again",
   "tidy.never.done": "Long conversations no longer ask. They are still tidied when they fill up.",
+  "tidy.never.done.manual":
+    "Long conversations no longer ask. A full one stops answering until you tidy it or start a new conversation.",
   "tidy.failed": "Could not tidy the conversation",
   "tidy.section": "Long conversations",
   "tidy.ask.title": "Ask before a conversation fills up",

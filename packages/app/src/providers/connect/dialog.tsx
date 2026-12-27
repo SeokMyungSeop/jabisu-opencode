@@ -1052,9 +1052,10 @@ function ProviderConnection(props: {
 
       if (!(e.currentTarget instanceof HTMLFormElement)) return
       const value = new FormData(e.currentTarget).get("apiKey")
-      const key = value instanceof File || value === null ? "" : value
+      // A copied key often brings a space or a line break along, which no request header takes.
+      const key = value instanceof File || value === null ? "" : value.trim()
 
-      if (!key.trim()) {
+      if (!key) {
         setFormStore("error", language.t("provider.connect.apiKey.required"))
 
         return
