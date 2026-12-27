@@ -7,6 +7,8 @@ const source = (path: string) => sourceURL(new URL(path, import.meta.url))
 const modules = {
   fixture: source("./jabisu.fixture.tsx"),
   notes: source("../../gui-extensions/src/updater/whats-new.tsx"),
+  updates: source("../../gui-extensions/src/updater/actions.tsx"),
+  updateWords: source("../../gui-extensions/src/updater/i18n/ko.ts"),
 }
 
 async function show(page: Page, shown: Shown) {
@@ -151,6 +153,25 @@ story("shows a notice above the message box", async ({ page }) => {
   await expect
     .poll(() => notice.evaluate((element) => window.innerHeight - element.getBoundingClientRect().bottom))
     .toBeGreaterThanOrEqual(130)
+})
+
+story("names 자비수 when there is no newer version", async ({ page }) => {
+  await show(page, { type: "toast" })
+  await expect(page.locator(".toast-v2").first()).toBeVisible()
+  await page.evaluate(async (modules) => {
+    const [updates, words] = await Promise.all([import(modules.updates), import(modules.updateWords)])
+    await updates.check(
+      {
+        build: { channel: "jabisu", version: "1.7.0" },
+        signal: new AbortController().signal,
+        t: (key: string) => words.default[key],
+      },
+      { check: async () => ({ status: "up-to-date" }) },
+    )
+  }, modules)
+  const notice = page.locator(".toast-v2").filter({ hasText: "최신 상태입니다" })
+  await expect(notice).toContainText("자비수")
+  await expect(notice).not.toContainText("OpenCode")
 })
 
 story("leaves room for the focus line around the first way to start", async ({ page }) => {
