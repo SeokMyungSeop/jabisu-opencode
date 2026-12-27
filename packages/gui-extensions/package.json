@@ -14,7 +14,8 @@
     "./updater": "./src/updater/contract.ts",
     "./support": "./src/support/form.ts",
     "./support/capture": "./src/support/contract.ts",
-    "./quick-call": "./src/quick-call/call.ts"
+    "./quick-call": "./src/quick-call/call.ts",
+    "./account": "./src/sync/account.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",

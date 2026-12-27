@@ -3248,7 +3248,12 @@ describe("SessionRunnerLLM", () => {
     expect(JSON.stringify(s.requests[2].messages)).toContain("recovered-window")
     expect(JSON.stringify(s.requests[2].messages)).not.toContain('"encrypted":"native-window"')
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", status: "completed", credentialID: s.credentialID, native: { messages: expect.any(Array) } },
+      {
+        type: "compaction",
+        status: "completed",
+        credentialID: s.credentialID,
+        native: { messages: expect.any(Array) },
+      },
       { type: "assistant" },
     ])
   })

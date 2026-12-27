@@ -6,8 +6,12 @@ export default {
   "account.signin.description": "구글 계정이나 이메일로 로그인해요. 브라우저가 열리고, 끝나면 이 화면으로 돌아와요.",
   "account.signin.action": "로그인",
   "account.signed-in": "로그인했어요",
-  "account.signed-in.description":
-    "이 계정으로 자비수를 쓰고 있어요. 로그아웃하려면 왼쪽 목록 아래의 내 이메일을 눌러 「로그아웃」을 골라요.",
+  "account.signed-in.description": "이 계정으로 자비수를 쓰고 있어요.",
+  "signout.action": "로그아웃",
+  "signout.title": "자비수 계정에서 로그아웃할까요?",
+  "signout.body": "대화는 이 PC에 그대로 남아요. 계정의 AI 모델과 대화 연동은 다시 로그인할 때까지 멈춰요.",
+  "signout.done": "로그아웃했어요",
+  "signout.failed": "로그아웃하지 못했어요",
   "account.manage": "공급자 열기",
   "sync.title": "대화 연동",
   intro:

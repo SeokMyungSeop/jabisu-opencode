@@ -925,6 +925,23 @@ export const dict = {
   "jabisu.workroom.hero.lead":
     "할 일을 평소 말투로 적거나 파일을 끌어다 놓으세요. 첫 메시지를 보내면 작업실 이름이 저절로 정해지고, 만든 파일은 그 작업실 폴더에 저장됩니다.",
   "jabisu.starter.label": "자주 하는 일",
+  "jabisu.starter.daily": "일상",
+  "jabisu.starter.office": "업무",
+  "jabisu.starter.read.label": "문서 쉽게 읽기",
+  "jabisu.starter.read.frame":
+    "받은 문서를 쉽게 알려 주세요.\n- 문서: (파일을 이 입력창에 끌어다 놓아 주세요. 한글·PDF·워드 모두 돼요)\n- 알고 싶은 것: (예: 언제까지 무엇을 내야 하나요?)\n- 어떤 모양으로: (예: 세 줄 요약과 할 일 목록)",
+  "jabisu.starter.form.label": "신청서 채우기",
+  "jabisu.starter.form.frame":
+    "신청서를 채워 주세요.\n- 양식: (빈 신청서 파일을 이 입력창에 끌어다 놓아 주세요)\n- 채울 내용: (예: 모임 이름, 하려는 일, 쓸 돈. 주민등록번호와 계좌 번호는 빈칸으로 두고 나중에 직접 적으세요)\n- 어떤 모양으로: (예: 양식은 그대로 두고 빈칸만 채운 한글 파일)",
+  "jabisu.starter.write.label": "글 다듬기",
+  "jabisu.starter.write.frame":
+    "글을 다듬어 주세요.\n- 다듬을 글: (여기에 붙여 넣거나 파일을 끌어다 놓아 주세요)\n- 누가 읽나요: (예: 아파트 이웃, 거래처)\n- 어떤 느낌으로: (예: 짧고 정중하게)",
+  "jabisu.starter.table.label": "표로 정리",
+  "jabisu.starter.table.frame":
+    "흩어진 내용을 표로 정리해 주세요.\n- 내용: (예: 영수증 사진이나 메모를 이 입력창에 끌어다 놓아 주세요)\n- 표에 넣을 칸: (예: 날짜, 쓴 곳, 금액)\n- 어떤 모양으로: (예: 합계가 있는 엑셀 파일)",
+  "jabisu.starter.plan.label": "계획 세우기",
+  "jabisu.starter.plan.frame":
+    "계획을 세워 주세요.\n- 무엇을: (예: 부모님과 가는 2박 3일 제주 여행)\n- 조건: (예: 3월 둘째 주, 적게 걷기, 40만 원 안쪽)\n- 어떤 모양으로: (예: 날짜별 일정표와 준비물 목록)",
   "jabisu.starter.report.label": "보고서",
   "jabisu.starter.report.frame":
     "보고서를 써 주세요.\n- 무엇을: (예: 상반기 민원 처리 현황)\n- 누구에게: (예: 과장님께 보고)\n- 무슨 자료로: (파일을 이 입력창에 끌어다 놓거나 폴더 위치를 적어 주세요)\n- 어떤 모양으로: (예: 한글 파일 1쪽, 개요·현황·문제점·개선 방안)",

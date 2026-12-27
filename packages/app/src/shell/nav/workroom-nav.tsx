@@ -10,6 +10,7 @@ import { Icon, type IconProps } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Menu } from "@opencode/ui/menu"
 import { displayName } from "@opencode/ui/project-avatar"
+import { ACCOUNT, signOut as signOutOf } from "@opencode/gui-extensions/account"
 import { homeSessionQuery, homeSessions } from "@/home/sessions/query"
 import { useNewWorkroom } from "@/new-session/workroom"
 import { openProviderConnect } from "@/providers/connect/open"
@@ -42,9 +43,6 @@ const JIPHYEONJEON = "jiphyeonjeon.open"
 // SAFETY: the id of the 「설정 › 계정」 page the sync extension adds on the desktop; without that page settings open
 // on their first tab.
 const SYNC_PAGE = "sync" as SettingsExtensionTab
-
-/** The 자비수 account's integration, whose sign-in the account row opens. */
-const ACCOUNT = "jabisu-account"
 
 const SHOWINGS = ["all", "kept", "here"] as const satisfies readonly Showing[]
 
@@ -398,21 +396,8 @@ export function WorkroomNav() {
     const context = ctx()
 
     if (!context) return
-    const location = { directory: context.data.location.default().directory }
-    const account = await context.sdk.api.integration.get({ integrationID: ACCOUNT, location })
-
-    for (const connection of account.data.connections)
-      if (connection.type === "credential") await context.sdk.api.credential.remove({ credentialID: connection.id })
-    context.data.location.integration.invalidate()
-    context.data.location.provider.invalidate()
-    context.data.location.model.invalidate()
-    await Promise.all([
-      context.data.location.integration.sync(),
-      context.data.location.provider.sync(),
-      context.data.location.model.sync(),
-      who.refetch(),
-      marks.refetch(),
-    ])
+    await signOutOf({ client: context.sdk.api, data: context.data })
+    await Promise.all([who.refetch(), marks.refetch()])
     showToast({ variant: "success", icon: "circle-check", title: language.t("jabisu.nav.account.signOut.done") })
   }
 

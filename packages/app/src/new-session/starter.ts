@@ -1,10 +1,20 @@
 import { isAttachment } from "@/composer/prompt-parts"
 import type { Prompt } from "@/composer/state"
 
-/** 자비수's common office work. A chip fills the composer with that work's question frame. */
-export const STARTERS = ["report", "minutes", "press", "law", "automation", "draw"] as const
+/**
+ * What people often ask 자비수 for, at home and at the office. A chip fills the composer with that work's question
+ * frame.
+ */
+export const STARTERS = {
+  daily: ["read", "form", "write", "table", "plan", "draw"],
+  office: ["report", "minutes", "press", "law", "automation", "draw"],
+} as const
 
-export type Starter = (typeof STARTERS)[number]
+export type StarterKind = keyof typeof STARTERS
+
+export type Starter = (typeof STARTERS)[StarterKind][number]
+
+export const STARTER_KINDS = ["daily", "office"] as const satisfies readonly StarterKind[]
 
 /** The frame as composer parts, keeping files already dropped in, and where the caret goes: after the first blank's label. */
 export function starterPrompt(frame: string, current: Prompt) {

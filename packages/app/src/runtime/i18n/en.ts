@@ -1079,6 +1079,23 @@ export const dict = {
   "jabisu.workroom.hero.lead":
     "Write the task as you would say it, or drop files here. Your first message names the workroom, and what I make is saved in its folder.",
   "jabisu.starter.label": "Common work",
+  "jabisu.starter.daily": "Everyday",
+  "jabisu.starter.office": "Office",
+  "jabisu.starter.read.label": "Read a document",
+  "jabisu.starter.read.frame":
+    "Explain the document I got in plain words.\n- Document: (drop the file here; Hangul, PDF and Word all work)\n- What I want to know: (e.g. what do I have to hand in, and by when?)\n- How to answer: (e.g. three lines and a to-do list)",
+  "jabisu.starter.form.label": "Fill in a form",
+  "jabisu.starter.form.frame":
+    "Fill in this form.\n- Form: (drop the empty form here)\n- What goes in it: (e.g. the group's name, the plan, the budget; leave resident and account numbers empty and write them yourself)\n- How to hand it back: (e.g. the same form with only the blanks filled)",
+  "jabisu.starter.write.label": "Polish my writing",
+  "jabisu.starter.write.frame":
+    "Polish my writing.\n- Text: (paste it here or drop a file)\n- Who reads it: (e.g. my neighbors, a client)\n- Tone: (e.g. short and polite)",
+  "jabisu.starter.table.label": "Make a table",
+  "jabisu.starter.table.frame":
+    "Put scattered things into a table.\n- Contents: (e.g. drop photos of receipts or notes here)\n- Columns: (e.g. date, place, amount)\n- How to hand it back: (e.g. an Excel file with totals)",
+  "jabisu.starter.plan.label": "Make a plan",
+  "jabisu.starter.plan.frame":
+    "Make a plan.\n- What: (e.g. three days on Jeju with my parents)\n- Limits: (e.g. second week of March, little walking, under 400,000 won)\n- How to hand it back: (e.g. a day-by-day schedule and a packing list)",
   "jabisu.starter.report.label": "Report",
   "jabisu.starter.report.frame":
     "Please write a report.\n- About: (e.g. complaints handled in the first half)\n- For: (e.g. my manager)\n- From: (drop files into this box or write the folder)\n- Shape: (e.g. one-page Hangul file: summary, status, problems, fixes)",

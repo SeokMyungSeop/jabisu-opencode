@@ -9,6 +9,7 @@ import type { RpcCallOptions, RpcClient } from "@opencode/client/promise"
 import { JabisuSyncRpc } from "@opencode/schema/jabisu-sync"
 import { builtin, locationOf } from "../builtin-server"
 import { useExtension, type ServerRef } from "../sdk"
+import { ACCOUNT, signOut } from "./account"
 import type definition from "./index"
 
 // The reasons the 자비수 account plugin names, each with its own words here. Another name shows as it is.
@@ -42,9 +43,6 @@ type Reason = (typeof REASONS)[number]
 const isReason = (value: string): value is Reason => REASONS.some((each) => each === value)
 
 type Client = RpcClient<typeof JabisuSyncRpc.Definition>
-
-/** The 자비수 account's integration, whose sign-in the app's connect dialog opens on. */
-const ACCOUNT = "jabisu-account"
 
 // How often the page looks again while signed out: the sign-in happens in the app's own dialog, which tells it nothing.
 const LOOK_EVERY = 3_000
@@ -119,6 +117,23 @@ export default function SyncPage() {
   const turnOn = async (notice: string) => {
     if (!(await ask({ title: ctx.t("turn.confirm.title"), body: notice, action: ctx.t("turn.confirm.action") }))) return
     act.mutate({ run: (rpc, options) => rpc.turn({ on: true }, options) })
+  }
+
+  const leave = useMutation(() => ({
+    mutationFn: async () => {
+      const server = builtin(ctx.servers)
+
+      if (!server) return
+      await signOut(server)
+      await refetch()
+      showToast({ variant: "success", title: ctx.t("signout.done") })
+    },
+    onError: (error) => showToast({ variant: "error", title: ctx.t("signout.failed"), description: error.message }),
+  }))
+
+  const askToLeave = async () => {
+    if (await ask({ title: ctx.t("signout.title"), body: ctx.t("signout.body"), action: ctx.t("signout.action") }))
+      leave.mutate()
   }
 
   const turnOff = () => act.mutate({ run: (rpc, options) => rpc.turn({ on: false }, options) })
@@ -236,6 +251,16 @@ export default function SyncPage() {
                   >
                     <Button type="button" size="small" variant="ghost" onClick={() => ctx.layout.settings("providers")}>
                       {ctx.t("account.manage")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="neutral"
+                      data-action="settings-account-signout"
+                      disabled={leave.isPending}
+                      onClick={() => void askToLeave()}
+                    >
+                      {ctx.t("signout.action")}
                     </Button>
                   </Row>
                 </div>

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { dict as en } from "@/runtime/i18n/en"
 import { dict as ko } from "@/runtime/i18n/ko"
-import { STARTERS, starterPrompt, starterRoom } from "./starter"
+import { STARTER_KINDS, STARTERS, starterPrompt, starterRoom } from "./starter"
 
 const recording = { type: "path", id: "a", filename: "회의.m4a", mime: "audio/mp4", path: "C:/녹음/회의.m4a" } as const
 
@@ -9,11 +9,19 @@ describe("자비수 new-conversation chips", () => {
   test("every chip has a label and a frame of blanks in Korean and English", () => {
     const dicts: Record<string, string>[] = [en, ko]
 
-    for (const starter of STARTERS)
+    for (const starter of Object.values(STARTERS).flat())
       for (const dict of dicts) {
         expect(dict[`jabisu.starter.${starter}.label`]).toBeTruthy()
         expect(dict[`jabisu.starter.${starter}.frame`]).toContain("\n- ")
       }
+  })
+
+  test("names both kinds of work, and asks nobody to type a resident or account number", () => {
+    const dicts: Record<string, string>[] = [en, ko]
+
+    for (const dict of dicts) for (const kind of STARTER_KINDS) expect(dict[`jabisu.starter.${kind}`]).toBeTruthy()
+
+    expect(ko["jabisu.starter.form.frame"]).toContain("주민등록번호와 계좌 번호는 빈칸으로")
   })
 
   test("fills the frame before the files already dropped in, with the caret after the first blank's label", () => {

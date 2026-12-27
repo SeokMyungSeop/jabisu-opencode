@@ -53,12 +53,7 @@ export const estimate = Effect.fn("SessionContextUsage.estimate")(function* (inp
     const mcp = yield* Mcp.Service
     const selection = yield* context.select(input.session.id)
     const model = yield* context.resolveModel(selection.session)
-    const history = yield* SessionHistory.preview(
-      database.db,
-      selection.session.id,
-      selection.instructions,
-      model,
-    )
+    const history = yield* SessionHistory.preview(database.db, selection.session.id, selection.instructions, model)
     const tokens = new Map<Schema.Category, number>(order.map((category) => [category, 0]))
     const add = (category: Schema.Category, count: number) => tokens.set(category, (tokens.get(category) ?? 0) + count)
 

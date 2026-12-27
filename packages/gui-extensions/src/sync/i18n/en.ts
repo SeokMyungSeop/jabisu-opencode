@@ -7,8 +7,13 @@ export default {
     "Sign in with Google or your email. Your browser opens, and you come back here when it is done.",
   "account.signin.action": "Sign in",
   "account.signed-in": "Signed in",
-  "account.signed-in.description":
-    "자비수 is using this account. To sign out, click your email under the workroom list and choose Sign out.",
+  "account.signed-in.description": "자비수 is using this account.",
+  "signout.action": "Sign out",
+  "signout.title": "Sign out of your 자비수 account?",
+  "signout.body":
+    "Your conversations stay on this PC. The account's AI models and conversation sync stop until you sign in again.",
+  "signout.done": "Signed out",
+  "signout.failed": "Couldn't sign out",
   "account.manage": "Open Providers",
   "sync.title": "Conversation sync",
   intro:

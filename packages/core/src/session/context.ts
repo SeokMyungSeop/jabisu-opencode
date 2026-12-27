@@ -167,12 +167,7 @@ const layer = Layer.effect(
 
     const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
       const model = yield* resolveModel(selection.session)
-      const history = yield* SessionHistory.entriesForRunner(
-        db,
-        selection.session.id,
-        selection.instructions,
-        model,
-      )
+      const history = yield* SessionHistory.entriesForRunner(db, selection.session.id, selection.instructions, model)
       return {
         session: selection.session,
         agent: selection.agent,
