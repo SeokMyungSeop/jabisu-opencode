@@ -64,6 +64,19 @@ describe("자비수 highlights after an update", () => {
     ])
   })
 
+  test("1.6.9 tells people coming from 1.6.1 what 1.6.2 changed too", () => {
+    const pages = highlightsSince("1.6.1", "1.6.9")
+    expect(pages.map((item) => item.title)).toEqual([
+      "어디서든 자비수에게 맡겨요",
+      "개인정보를 가려서 보내요",
+      "말로 시켜 포스터와 삽화를 만들어요",
+      "업무마다 한 장, 업무 카드",
+      "로고와 몇 가지가 달라졌어요",
+    ])
+    expect(pages.at(-1)?.description).toContain("무료 모델은 뺐으니")
+    expect(highlightsOf("1.6.9-1")).toEqual(pages)
+  })
+
   test("a test build such as 1.6.0-1 shows the pages of 1.6.0, also over the earlier test build 1.5.11-1", () => {
     expect(highlightsSince("1.5.10", "1.6.0-1")[0]?.title).toBe("자비수 계정으로 로그인")
     expect(highlightsSince("1.5.11-1", "1.6.0-1")).toHaveLength(5)

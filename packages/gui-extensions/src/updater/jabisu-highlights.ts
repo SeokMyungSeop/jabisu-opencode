@@ -5,6 +5,37 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    // People coming from 1.6.1 see these five pages only, so the last one tells what 1.6.2 changed under their hands.
+    version: "1.6.9",
+    items: [
+      {
+        title: "어디서든 자비수에게 맡겨요",
+        description:
+          "탐색기에서 파일이나 폴더를 오른쪽 클릭하고 「자비수에게 맡기기」를 누르면, 그 파일이 붙은 새 작업실이 열려요. 윈도우 11에서는 「더 많은 옵션 표시」 안에 있어요. 다른 프로그램을 쓰다가 Ctrl+Alt+J를 눌러도 자비수가 바로 나와요.",
+      },
+      {
+        title: "개인정보를 가려서 보내요",
+        description:
+          "주민등록번호, 전화번호, 계좌 번호, 비밀 키 같은 것이 보이면 AI에게 보내기 전에 가릴지 물어요. 살피는 일은 이 PC 안에서만 해요. 이름처럼 못 찾는 것도 있고 붙인 파일 속은 살피지 않으니, 중요한 자료는 직접 확인해 주세요.",
+      },
+      {
+        title: "말로 시켜 포스터와 삽화를 만들어요",
+        description:
+          "「주민 설명회 포스터를 그려 줘」처럼 말하면 그림을 만들어 작업실에 저장해요. 내 OpenRouter 키가 있어야 하고, 한 장에 약 60원이 들어서 처음에 먼저 물어요. 숫자와 긴 글이 정확해야 하는 도표는 전처럼 돈 없이 그려요.",
+      },
+      {
+        title: "업무마다 한 장, 업무 카드",
+        description:
+          "「내 업무를 한눈에 보여 줘」라고 하면 업무마다 딸린 파일, 달마다 되풀이되는 문서, 업무분장에 없는데 자꾸 나오는 일을 찾아 줘요. 새 대화 화면의 단추도 「일상」과 「업무」로 나뉘어, 문서 쉽게 읽기나 신청서 채우기도 바로 시작해요.",
+      },
+      {
+        title: "로고와 몇 가지가 달라졌어요",
+        description:
+          "아이콘이 고양이에서 초록 바탕의 붓 그림으로 바뀌었어요. OpenCode가 주던 무료 모델은 뺐으니, 키 없이 쓰려면 「자비수 계정」이나 「자비수 무료 LLM 콘솔」을 고르세요. 파일을 지우거나 작업실 밖에 쓰는 일은 전보다 꼼꼼히 물어요. 로그아웃은 「설정 › 계정」에도 있어요.",
+      },
+    ],
+  },
+  {
     version: "1.6.2",
     items: [
       {
