@@ -26,6 +26,7 @@ import { Exaone } from "./jabisu/exaone.js"
 import { FreeConsole } from "./jabisu/free-console.js"
 import { Jiphyeonjeon } from "./jabisu/jiphyeonjeon.js"
 import { LawTools } from "./jabisu/law/tools.js"
+import { ImageTool } from "./jabisu/image/tool.js"
 import { SvgTool } from "./jabisu/svg/tool.js"
 import { JabisuMcp } from "./jabisu/mcp-switches.js"
 import { McpTurnOn } from "./jabisu/mcp-turn-on.js"
@@ -37,6 +38,7 @@ import { SkillCatalog } from "./jabisu/skill-catalog.js"
 import { SkillTurnOn } from "./jabisu/skill-turn-on.js"
 import { JabisuSkills } from "./jabisu/skills.js"
 import { SourceSearch } from "./jabisu/source-search.js"
+import { OpenRouter } from "../tool/openrouter.js"
 import { Brought } from "./jabisu/work/brought.js"
 import { WorkProfile } from "./jabisu/work/profile.js"
 import { WorkSearch } from "./jabisu/work/search-tool.js"
@@ -403,6 +405,43 @@ export const Plugin = define({
       }).pipe(Effect.mapError(failure))
     }
     yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ open, save })))
+
+    // 「말로 시켜 그림 만들기」: painted by an image model on the person's own OpenRouter key, asked before it costs them.
+    yield* ctx.tool.transform((editor) =>
+      editor.add(
+        ImageTool.tool({
+          http,
+          key: Effect.gen(function* () {
+            const connection = yield* ctx.integration.connection.active(OpenRouter.ID)
+            const credential = connection
+              ? yield* ctx.integration.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined
+            return OpenRouter.keyOf(credential)
+          }),
+          ask: (context) =>
+            permission
+              .assert({
+                action: ImageTool.ACTION,
+                resources: [ImageTool.MODEL],
+                save: ["*"],
+                sessionID: context.sessionID,
+                agent: context.agent,
+                source: { type: "tool", messageID: context.messageID, id: context.id },
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) => new ToolFailure({ message: "The user did not approve the picture.", error }),
+                ),
+              ),
+          save,
+          exists: (file) =>
+            access.resolve({ path: file, kind: "file" }).pipe(
+              Effect.flatMap((target) => fs.existsSafe(target.absolute)),
+              Effect.orElseSucceed(() => false),
+            ),
+        }),
+      ),
+    )
 
     // The work folder is there from the start, so the user can open it and keep the duty assignment table in it.
     yield* fs

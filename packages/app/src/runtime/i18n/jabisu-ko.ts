@@ -199,6 +199,8 @@ const OVERRIDES: Record<string, string> = {
   "settings.permissions.tool.external_directory.description": "작업실 폴더 밖의 파일에 접근",
   "settings.permissions.tool.sketchy_install.description":
     "그림 도구(Sketchy) 내려받기 · 약 28MB, 처음 한 번만 · github.com에서 받아요",
+  "settings.permissions.tool.make_image.description":
+    "AI가 그림을 만들어요 · 한 장에 약 60원이 내 OpenRouter 키에서 나가요 · 그림 설명이 OpenAI로 가요",
   "settings.projects.description": "작업실별 설정 관리",
   "settings.projects.empty.title": "아직 작업실이 없습니다",
   "settings.projects.empty.description": "작업실을 추가해 시작하세요",

@@ -2,6 +2,7 @@ export * as OpenRouter from "./openrouter.js"
 
 import { Cause, Duration, Effect, Option, Schedule, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import type { Credential } from "../credential.js"
 import { Integration } from "../integration.js"
 
 // 자비수 asks OpenRouter directly for work outside a chat, such as transcripts and suggested instructions, with the
@@ -9,6 +10,7 @@ import { Integration } from "../integration.js"
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 const MODELS = "https://openrouter.ai/api/v1/models"
+const IMAGES = "https://openrouter.ai/api/v1/images"
 // Io Net serves some models without audio input; providers that keep request data are left out.
 const PROVIDER = { ignore: ["io-net"], data_collection: "deny" }
 
@@ -45,14 +47,20 @@ export type Content =
       | { readonly type: "input_audio"; readonly input_audio: { readonly data: string; readonly format: string } }
     >
 
-/** The key of the user's OpenRouter connection, else `OPENROUTER_API_KEY`; undefined when there is neither. */
+/** The integration whose key these requests use. */
+export const ID = Integration.ID.make("openrouter")
+
+/** The key a connection resolved to, else `OPENROUTER_API_KEY`; undefined when there is neither. */
+export const keyOf = (value: Credential.Value | undefined) =>
+  value?.type === "key" ? value.key : process.env.OPENROUTER_API_KEY
+
+/** The key of the user's OpenRouter connection. */
 export const key = Effect.fn("OpenRouter.key")(function* (integrations: Integration.Interface) {
-  const connection = yield* integrations.connection.active(Integration.ID.make("openrouter"))
+  const connection = yield* integrations.connection.active(ID)
   const value = connection
     ? yield* integrations.connection.resolve(connection).pipe(Effect.orElseSucceed(() => undefined))
     : undefined
-  if (value?.type === "key") return value.key
-  return process.env.OPENROUTER_API_KEY
+  return keyOf(value)
 })
 
 // OpenRouter's catalogue says which models cannot answer without reasoning and which efforts they take.
@@ -90,6 +98,40 @@ export const reasoning = Effect.fn("OpenRouter.reasoning")(function* (http: Http
   return { effort: EFFORTS.find((effort) => info.supported_efforts?.includes(effort)) ?? "low" } satisfies Reasoning
 })
 
+/** Sends one request; a refusal fails with what OpenRouter said and what the user can do about it. */
+const post = Effect.fnUntraced(function* (
+  client: HttpClient.HttpClient,
+  input: { readonly url: string; readonly key: string; readonly body: string },
+) {
+  const response = yield* HttpClientRequest.post(input.url).pipe(
+    HttpClientRequest.setHeaders({ authorization: `Bearer ${input.key}`, "x-title": "Jabisu" }),
+    HttpClientRequest.bodyText(input.body, "application/json"),
+    client.execute,
+    Effect.mapError(
+      (error) =>
+        new OpenRouterError({
+          message: `the connection to OpenRouter failed (${error.cause instanceof Error ? error.cause.message : error.message}); check the internet connection and try again`,
+        }),
+    ),
+  )
+  if (response.status >= 400) {
+    const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
+    const said = Option.match(Schema.decodeUnknownOption(Refusal)(text), {
+      onNone: () => text.replace(/\s+/g, " ").trim().slice(0, 200),
+      onSome: (refusal) => refusal.error.message,
+    })
+    const advice =
+      ADVICE[response.status] ??
+      (response.status >= 500 ? "OpenRouter or the model's provider had a problem; try again later" : undefined)
+    return yield* new OpenRouterError({
+      message: [`OpenRouter answered HTTP ${response.status}${said ? ` "${said}"` : ""}`, advice]
+        .filter(Boolean)
+        .join("; "),
+    })
+  }
+  return response
+})
+
 /** One reply from a model, with reasoning turned off unless asked for, and what OpenRouter charged for it. */
 export const complete = Effect.fn("OpenRouter.complete")(function* (
   http: HttpClient.HttpClient,
@@ -117,32 +159,7 @@ export const complete = Effect.fn("OpenRouter.complete")(function* (
     }),
   )
   const completion = yield* Effect.gen(function* () {
-    const response = yield* HttpClientRequest.post(ENDPOINT).pipe(
-      HttpClientRequest.setHeaders({ authorization: `Bearer ${input.key}`, "x-title": "Jabisu" }),
-      HttpClientRequest.bodyText(body, "application/json"),
-      client.execute,
-      Effect.mapError(
-        (error) =>
-          new OpenRouterError({
-            message: `the connection to OpenRouter failed (${error.cause instanceof Error ? error.cause.message : error.message}); check the internet connection and try again`,
-          }),
-      ),
-    )
-    if (response.status >= 400) {
-      const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""))
-      const said = Option.match(Schema.decodeUnknownOption(Refusal)(text), {
-        onNone: () => text.replace(/\s+/g, " ").trim().slice(0, 200),
-        onSome: (refusal) => refusal.error.message,
-      })
-      const advice =
-        ADVICE[response.status] ??
-        (response.status >= 500 ? "OpenRouter or the model's provider had a problem; try again later" : undefined)
-      return yield* new OpenRouterError({
-        message: [`OpenRouter answered HTTP ${response.status}${said ? ` "${said}"` : ""}`, advice]
-          .filter(Boolean)
-          .join("; "),
-      })
-    }
+    const response = yield* post(client, { url: ENDPOINT, key: input.key, body })
     return yield* HttpClientResponse.schemaBodyJson(Completion)(response).pipe(
       Effect.mapError(() => new OpenRouterError({ message: "OpenRouter's reply could not be read" })),
     )
@@ -162,5 +179,55 @@ export const complete = Effect.fn("OpenRouter.complete")(function* (
     cost: completion.usage?.cost,
     // Why the model stopped when it did not finish, such as `length` or a provider's `content_filter`.
     stopped: choice?.finish_reason && choice.finish_reason !== "stop" ? choice.finish_reason : undefined,
+  }
+})
+
+const Pictures = Schema.Struct({
+  data: Schema.Array(Schema.Struct({ b64_json: Schema.String, media_type: Schema.optional(Schema.String) })),
+  usage: Schema.optional(Schema.Struct({ cost: Schema.optional(Schema.Number) })),
+})
+
+/**
+ * One picture from an image model, as the bytes the provider made: they carry its marks that an AI drew them. Only a
+ * finished picture is charged, so a request is sent once and never again on its own.
+ */
+export const picture = Effect.fn("OpenRouter.picture")(function* (
+  http: HttpClient.HttpClient,
+  input: {
+    readonly key: string
+    readonly model: string
+    readonly prompt: string
+    readonly aspect: string
+    readonly quality: string
+    readonly timeout: Duration.Input
+  },
+) {
+  const body = JSON.stringify({
+    model: input.model,
+    prompt: input.prompt,
+    aspect_ratio: input.aspect,
+    quality: input.quality,
+    output_format: "png",
+    n: 1,
+  })
+  const pictures = yield* post(http, { url: IMAGES, key: input.key, body }).pipe(
+    Effect.flatMap((response) =>
+      HttpClientResponse.schemaBodyJson(Pictures)(response).pipe(
+        Effect.mapError(() => new OpenRouterError({ message: "OpenRouter's reply could not be read" })),
+      ),
+    ),
+    Effect.timeout(input.timeout),
+    Effect.mapError((error) =>
+      Cause.isTimeoutError(error)
+        ? new OpenRouterError({ message: "OpenRouter did not answer in time; try again later" })
+        : error,
+    ),
+  )
+  const made = pictures.data[0]
+  if (!made) return yield* new OpenRouterError({ message: "OpenRouter made no picture; describe it another way" })
+  return {
+    bytes: new Uint8Array(Buffer.from(made.b64_json, "base64")),
+    type: made.media_type ?? "image/png",
+    cost: pictures.usage?.cost,
   }
 })
