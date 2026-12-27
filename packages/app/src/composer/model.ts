@@ -29,6 +29,7 @@ import type { PromptHistoryComment } from "./history/entry"
 import { createComposerHistory } from "./history/store"
 import { coverPrompt, usePersonalCheck } from "./personal-check"
 import { createComposerSubmit } from "./submit"
+import { thinkingLabel } from "./thinking"
 import { useAttachmentDestination } from "./attachments/destination"
 import { parseClientSlashCommand } from "./client-slash-command"
 
@@ -423,7 +424,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           : undefined
       },
       variant: {
-        options: () => variants().map((value) => ({ id: value, label: value })),
+        options: () => variants().map((value) => ({ id: value, label: thinkingLabel(value, language) })),
         current: () => adapter.controls().model.selection.variant.current() ?? "default",
         onSelect: (value) => adapter.controls().model.selection.variant.set(value === "default" ? undefined : value),
         keybind: () => command.keybindParts("model.variant.cycle"),

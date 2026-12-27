@@ -1078,6 +1078,14 @@ export const dict = {
   "jabisu.workroom.hero.title": "What would you like me to do?",
   "jabisu.workroom.hero.lead":
     "Write the task as you would say it, or drop files here. Your first message names the workroom, and what I make is saved in its folder.",
+  "jabisu.thinking.default": "Default",
+  "jabisu.thinking.none": "None",
+  "jabisu.thinking.minimal": "Minimal",
+  "jabisu.thinking.low": "Low",
+  "jabisu.thinking.medium": "Medium",
+  "jabisu.thinking.high": "High",
+  "jabisu.thinking.xhigh": "Extra high",
+  "jabisu.thinking.max": "Max",
   "jabisu.personal.title": "There are personal details here. Cover them?",
   "jabisu.personal.description":
     "The message goes to the company behind the AI model you chose, most often in another country.",
