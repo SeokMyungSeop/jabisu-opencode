@@ -213,7 +213,7 @@ export const Plugin = define({
         provider.settings = { baseURL: FreeConsole.baseURL(), apiKey: "public", provider: FreeConsole.ID }
       })
       providers.models.update(FreeConsole.ID, FreeConsole.MODEL, (model) => {
-        model.name = FreeConsole.MODEL_NAME
+        model.name = FreeConsole.modelName(Date.now())
         model.capabilities = { tools: true, input: ["text"], output: ["text"] }
         model.limit = { context: FreeConsole.CONTEXT, output: FreeConsole.OUTPUT }
       })

@@ -718,7 +718,10 @@ describe("JabisuPlugin.Plugin", () => {
           provider: FreeConsole.ID,
         })
         const model = free.models.get(`${FreeConsole.ID}/${FreeConsole.MODEL}`)
-        expect(model?.name).toBe("자비수 무료 모델(27년 1월까지 지원)")
+        expect(model?.name).toBe(FreeConsole.modelName(Date.now()))
+        // The promise ends with January in Korea, for an app nobody updated too.
+        expect(FreeConsole.modelName(Date.parse("2027-01-31T23:59:59+09:00"))).toContain("27년 1월까지 지원")
+        expect(FreeConsole.modelName(Date.parse("2027-02-01T00:00:00+09:00"))).toBe("자비수 무료 모델")
         expect(model?.limit).toEqual({ context: 400_000, output: 32_000 })
         // No price, so the app shows no amount for it.
         expect(model?.cost).toEqual([])

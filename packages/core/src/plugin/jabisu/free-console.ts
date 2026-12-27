@@ -11,8 +11,14 @@ import { randomUUID } from "node:crypto"
 export const ID = "jabisu-free"
 export const NAME = "자비수 무료 LLM 콘솔"
 export const MODEL = "jabisu-free"
-// 명상 (2026-12-13): the name says how long the free model is supported, as the account server names its own.
-export const MODEL_NAME = "자비수 무료 모델(27년 1월까지 지원)"
+/** When the support the name promises ends, in Korean time. */
+const PROMISED = Date.parse("2027-02-01T00:00:00+09:00")
+/**
+ * 명상 (2026-12-13): the name says how long the free model is supported, as the account server names its own. Past that
+ * day it names no time, since an app that was not updated must not go on telling an old one; whether the console still
+ * answers is the console's to say.
+ */
+export const modelName = (now: number) => (now < PROMISED ? "자비수 무료 모델(27년 1월까지 지원)" : "자비수 무료 모델")
 export const CONTEXT = 400_000
 export const OUTPUT = 32_000
 /** The notice version below; the console asks people to agree again when it needs a newer one. */
