@@ -195,6 +195,39 @@ export const MISSING: Record<string, string> = {
 // Strings worded for 자비수, which the renaming rules do not reach: some have no upstream Korean, others are worded
 // for developers or for OpenCode.
 const OVERRIDES: Record<string, string> = {
+  // Words from programming, said for people who do not write programs.
+  "command.category.agent": "일하는 방식",
+  "command.category.context": "참고 자료",
+  "command.context.addSelection": "고른 부분을 질문에 붙이기",
+  "command.agent.cycle": "다음 일하는 방식",
+  "command.agent.cycle.description": "일하는 방식(Build, Plan 등)을 다음 것으로 바꿉니다",
+  "command.agent.cycle.reverse": "이전 일하는 방식",
+  "command.agent.cycle.reverse.description": "일하는 방식(Build, Plan 등)을 이전 것으로 바꿉니다",
+  "command.prompt.mode.normal": "질문",
+  "provider.connect.apiKey.description": "{{provider}} API 키를 넣으면 자비수에서 {{provider}} 모델을 쓸 수 있어요.",
+  "model.tooltip.context.label": "한 번에 읽는 양",
+  "model.tooltip.context": "한 번에 읽는 양 {{limit}}",
+  "prompt.mode.normal": "질문",
+  "session.child.promptDisabled": "도우미가 맡은 대화에는 글을 보낼 수 없어요.",
+  "prompt.toast.promptSendFailed.title": "보내지 못했어요",
+  "error.chain.checkConfig": "설정 파일(opencode.json)에 적힌 공급자와 모델 이름을 확인하세요",
+  "session.queue.reorder": "기다리는 질문 순서 바꾸기",
+  "session.websearch.description": "AI가 웹을 찾을 때 쓸 검색 서비스를 고르세요.",
+  "settings.server.preferences.websearch.description": "AI가 웹을 찾을 때 쓸 검색 서비스를 고르세요",
+  "settings.general.row.shell.description":
+    "터미널에서 쓸 셸을 고르세요. AI가 명령을 실행할 때도 맞는 셸이면 함께 써요.",
+  "settings.general.row.showCustomAgents.title": "일하는 방식 고르기 보이기",
+  "settings.general.row.showCustomAgents.description":
+    "입력창에서 일하는 방식을 바꿀 수 있어요. Build는 파일을 만들고 고치고, Plan은 계획만 세워요. 숨기면 Build로 일해요.",
+  "settings.general.notifications.agent.title": "답이 끝났을 때",
+  "settings.general.notifications.agent.description": "AI가 일을 마치거나 내 답을 기다릴 때 윈도우 알림을 띄워요",
+  "settings.general.sounds.agent.title": "답이 끝났을 때",
+  "settings.general.sounds.agent.description": "AI가 일을 마치거나 내 답을 기다릴 때 소리를 내요",
+  "settings.shortcuts.group.modelAndAgent": "모델과 일하는 방식",
+  "settings.shortcuts.group.prompt": "질문 쓰기",
+  "settings.permissions.tool.list.description": "폴더 안의 파일 보기",
+  "settings.permissions.tool.task.description": "도우미에게 일 나눠 맡기기",
+  "settings.permissions.tool.external_directory.title": "작업실 밖의 폴더",
   "project.settings.name.description": "자비수 곳곳에서 이 작업실에 표시되는 이름",
   "settings.permissions.tool.external_directory.description": "작업실 폴더 밖의 파일에 접근",
   "settings.permissions.tool.sketchy_install.description":
