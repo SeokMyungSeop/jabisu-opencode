@@ -109,21 +109,19 @@ export function setZoomFactor(win: BrowserWindow, factor: number) {
   updateZoom(win)
 }
 
+/**
+ * Chromium remembers the zoom chosen for the renderer's host and applies it when the page commits. Nothing resets it
+ * here: a window adopted from early.ts may or may not have committed by now, so a reset only took effect on some starts.
+ */
 export function wireZoom(win: BrowserWindow) {
   pinchZoomEnabled.set(win, getPinchZoomEnabled())
-  win.webContents.setZoomFactor(1)
   win.webContents.on("zoom-changed", (event, direction) => {
     event.preventDefault()
 
-    if (pinchZoomEnabled.get(win)) {
-      const delta = direction === "in" ? 0.2 : -0.2
-      win.webContents.setZoomFactor(clampZoom(win.webContents.getZoomFactor() + delta))
-      updateZoom(win)
-
-      return
-    }
-
-    if (win.webContents.getZoomFactor() !== 1) win.webContents.setZoomFactor(1)
+    // Ctrl+wheel with pinch zoom off changes nothing, and keeps the zoom chosen with the keyboard or the menu.
+    if (!pinchZoomEnabled.get(win)) return
+    const delta = direction === "in" ? 0.2 : -0.2
+    win.webContents.setZoomFactor(clampZoom(win.webContents.getZoomFactor() + delta))
     updateZoom(win)
   })
 }
