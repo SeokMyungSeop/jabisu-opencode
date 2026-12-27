@@ -53,7 +53,7 @@ describe("personal details in a message", () => {
     expect(hasPersonal("phone", "010-1234-5678")).toBe(true)
     expect(kinds("단가 0.0171428571, 계약번호 2026-000123-01, 지하철 3동 2호선, 101동 3호기")).toEqual([])
     expect(kinds("국민은행에 낼 사업자등록번호 123-45-67890")).toEqual([])
-    expect(kinds("const login = { password: string; token: undefined }\n비번: 김주무관")).toEqual([])
+    expect(kinds("const login = { password: string; secret: undefined }\npassword: string\n비번: 김주무관")).toEqual([])
   })
 
   test("finds them as people write them in a sentence", () => {
@@ -71,6 +71,29 @@ describe("personal details in a message", () => {
     }
 
     for (const [text, covered] of Object.entries(cases)) expect(coverPersonal(text)).toBe(covered)
+  })
+
+  // 대화 연동 never uploads these, so what is around them must not hide them. A copy from the web or 한글 brings its own
+  // spaces and dashes along.
+  test("finds what may never leave whatever spaces and signs are around it", () => {
+    const spaces = ["", " ", "\u00a0", "\t", "\n", "\u3000", "\u2009"]
+
+    for (const before of spaces)
+      for (const after of spaces)
+        for (const dash of ["-", "–", "—"])
+          expect(hasPersonal("resident-number", `홍길동 900101${before}${dash}${after}1234567`)).toBe(true)
+
+    for (const space of spaces) expect(hasPersonal("resident-number", `주민번호 900101${space}1234567`)).toBe(true)
+    for (const sign of ["-", " ", "\u00a0"])
+      expect(hasPersonal("card", ["4111", "1111", "1111", "1111"].join(sign))).toBe(true)
+    for (const value of ["true-blue-9", "null!pass77", "string123!", "'string'"])
+      expect(hasPersonal("secret", `password: ${value}`)).toBe(true)
+    for (const start of ["1.", "12.", "1) ", "전화:", "/", "0. "])
+      expect(hasPersonal("phone", `${start}010-1234-5678`)).toBe(true)
+  })
+
+  test("does not hold a conversation back for a date before an amount or a serial number", () => {
+    expect(kinds("261227 1500000\n240315 3500000\n주문번호 5555555555554444")).toEqual([])
   })
 
   test("does not stop a message for an office's number alone", () => {

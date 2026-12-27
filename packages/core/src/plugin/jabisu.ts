@@ -24,6 +24,7 @@ import { Permission } from "../permission.js"
 import { JabisuAnswer } from "./jabisu/answer.js"
 import { FilmCraft } from "./jabisu/filmcraft.js"
 import { Exaone } from "./jabisu/exaone.js"
+import { FileName } from "./jabisu/file-name.js"
 import { FreeConsole } from "./jabisu/free-console.js"
 import { Jiphyeonjeon } from "./jabisu/jiphyeonjeon.js"
 import { LawTools } from "./jabisu/law/tools.js"
@@ -379,11 +380,12 @@ export const Plugin = define({
     // table it is asked to save is written like any edit, with the same approval.
     const access = yield* FileAccess.Service
     const mutation = yield* FileMutation.Service
+    const place = (file: string) => access.resolve({ path: FileName.writable(file), kind: "file" })
     const unsaved = (file: string) =>
       Effect.mapError((error: unknown) => new ToolFailure({ message: `Unable to save ${file}`, error }))
     const approveSaving = (file: string, context: Parameters<LawTools.Save>[2]) =>
       Effect.gen(function* () {
-        const target = yield* access.resolve({ path: file, kind: "file" })
+        const target = yield* place(file)
 
         yield* access.authorizeExternal([target], context)
         yield* permission.assert({
@@ -397,7 +399,7 @@ export const Plugin = define({
       }).pipe(unsaved(file))
     const write = (file: string, bytes: Uint8Array) =>
       Effect.gen(function* () {
-        const target = yield* access.resolve({ path: file, kind: "file" })
+        const target = yield* place(file)
         yield* mutation.write({ target, content: bytes })
 
         return target.resource
@@ -458,7 +460,7 @@ export const Plugin = define({
           approve: approveSaving,
           write,
           exists: (file) =>
-            access.resolve({ path: file, kind: "file" }).pipe(
+            place(file).pipe(
               Effect.flatMap((target) => fs.existsSafe(target.absolute)),
               Effect.orElseSucceed(() => false),
             ),

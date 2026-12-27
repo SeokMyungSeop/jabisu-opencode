@@ -13,7 +13,8 @@ export function createAutoTidy(needed: () => boolean = () => true) {
   return createResource(
     () => (needed() ? builtin(ctx.servers) : undefined),
     async (server) => {
-      const entries = await server.client.config.get({ location: locationOf(server) })
+      // Not known is as it starts: a conversation on screen reads this, so it must not fail with it.
+      const entries = await server.client.config.get({ location: locationOf(server) }).catch(() => [])
 
       return entries.reduce((on, entry) => (entry.type === "document" ? (entry.info.compaction?.auto ?? on) : on), true)
     },

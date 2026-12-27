@@ -27,43 +27,48 @@ const SECTIONS: readonly { readonly title: RegExp; readonly kind: DutyKind }[] =
 const PERIOD = /\s*\(\s*\d{4}[^)]*\)\s*$/
 const EMPTY = /^\((?:아직 없음|확인 필요)|^</
 
-// People write the list as they are used to: 「- 」, 「1. 」, and 「가. 」 under a number.
-const ITEM = /^(\s*)([-*•○]|\d{1,2}[.)]|[가-하][.)])\s+(.+)$/
+// People write the list as they are used to in a 공문 or a memo: 「1. 」 over 「가. 」, 「□」 over 「○」 over 「-」.
+const ITEM = /^(\s*)(?:([-*ㅇo]|\d{1,2}[.)]|[가-하][.)])\s+|([□■○●◦▪•·∙‣①-⑳])\s*)(.+)$/
+const RANKS = [/^[□■]/, /^\d/, /^[가-하]/, /^[○●◦ㅇo①-⑳]/, /^[-*•▪‣]/, /^[·∙]/]
+const rank = (mark: string) => RANKS.findIndex((marks) => marks.test(mark))
 
 /** The duties written in the profile, in its order; past duties and notes are left out. */
 export function parse(profile: string): Duty[] {
   const duties: { kind: DutyKind; name: string; parts: string[] }[] = []
   let kind: DutyKind | undefined
-  // The mark the section's own duties carry; a 「가.」 below a number is a project of it, indented or not.
-  let mark: string | undefined
+  // How the section's own duties are written; an item further in, or with a lesser mark, is a project of the one above.
+  let top: { readonly indent: number; readonly rank: number } | undefined
+  // The projects of the item above; those under a line left out are left out with it.
+  let parts: string[] = []
 
   for (const line of profile.replaceAll("\t", "    ").split(/\r?\n/)) {
     const heading = /^##\s+(.+)$/.exec(line)?.[1]
 
     if (heading) {
       kind = SECTIONS.find((section) => section.title.test(heading.trim()))?.kind
-      mark = undefined
+      top = undefined
       continue
     }
 
     const item = ITEM.exec(line)
 
     if (!kind || !item) continue
-    const name = item[3]!.replace(PERIOD, "").trim()
+    const name = item[4]!.replace(PERIOD, "").trim()
 
     if (!name || EMPTY.test(name)) continue
 
-    const under = item[1]!.length >= 2 || (/^[가-하]/.test(item[2]!) && /^\d/.test(mark ?? ""))
+    const at = { indent: item[1]!.length, rank: rank((item[2] ?? item[3])!) }
 
-    if (under && mark && duties.length > 0) {
-      duties.at(-1)!.parts.push(name)
+    if (top && (at.indent >= top.indent + 2 || (at.rank > top.rank && at.indent >= top.indent))) {
+      parts.push(name)
       continue
     }
 
-    mark = item[2]
+    top = at
+    parts = []
 
     if (kind !== "cover" || !/^나를 대신/.test(name))
-      duties.push({ kind, name: name.replace(/^내가 대신하는 업무:\s*/, ""), parts: [] })
+      duties.push({ kind, name: name.replace(/^내가 대신하는 업무:\s*/, ""), parts })
   }
 
   return duties

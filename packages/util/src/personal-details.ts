@@ -1,5 +1,7 @@
 // What a person would not want to leave this PC by accident, found in plain text by its shape. 대화 연동 keeps such
-// conversations here with these rules, and the composer uses them to ask before a message goes to an AI company.
+// conversations here with these rules, and the composer uses them to ask before a message goes to an AI company. A rule
+// that finds less lets something leave: 대화 연동 promises that some kinds never do, so narrow one only by what its value
+// or its text says, never by the spaces and signs around it.
 
 /** The details found, in the order they are looked for; a later rule leaves what an earlier one took. */
 export const PERSONAL_KINDS = [
@@ -17,14 +19,17 @@ export type PersonalKind = (typeof PERSONAL_KINDS)[number]
 
 export type PersonalDetail = { readonly kind: PersonalKind; readonly start: number; readonly end: number }
 
-const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?: ?[-–] ?| )[1-8]\d{6}(?!\d)/
+const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–—]\s?[1-8]\d{6}(?!\d)/
+// A date before an amount looks the same: 「261227 1500000」.
+const RRN_SPACED = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s[1-8]\d{6}(?!\d)/
 const RRN_BARE = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/
-// 「010-1234-5678」, 「010 - 1234 - 5678」 and 「+82 10-1234-5678」, but no decimals such as 0.0171428571.
+// 「010-1234-5678」, 「010 - 1234 - 5678」 and 「+82 10-1234-5678」, but no decimal such as 0.0171428571.
 const MOBILE =
-  /(?<!\d[-.]?|-)(?:\+82[-. ]?(?:\(0\)|0)?|0)1[016789](?: ?[-–.] ?| )?\d{3,4}(?: ?[-–.] ?| )?\d{4}(?![\d-])/
+  /(?<!(?<!\d)0\.|[\d-])(?:\+82[-.\s]?(?:\(0\)|0)?|0)1[016789](?:\s?[-–.]\s?|\s)?\d{3,4}(?:\s?[-–.]\s?|\s)?\d{4}(?![\d-])/
 const LANDLINE = /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/
-const CARD =
-  /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])|(?<![\d-])[3-69]\d{15}(?![\d-])/g
+const CARD = /(?<![\d-])(?:\d{4}[- \xa0]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- \xa0]\d{6}[- \xa0]\d{5}(?![\d-])/g
+// Sixteen digits in a row are often a serial number.
+const CARD_JOINED = /(?<![\d-])[3-69]\d{15}(?![\d-])/
 const ACCOUNT = /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g
 const LICENSE =
   /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/
@@ -44,7 +49,7 @@ const SECRET = new RegExp(
     /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/,
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
     // A type or an empty value in code, such as `password: string;`, is no password.
-    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*(?!(?:string|undefined|null|boolean|true|false)\b)\S{4,}/i,
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*(?!(?:string|undefined|null|boolean|true|false)(?:[;,)}\s]|$))\S{4,}/i,
     // 「비번」 is a day off as well.
     /(?:비번|패스워드)\s*[:=]\s*(?=\S*[0-9A-Za-z])\S{4,}/,
   ]
@@ -62,9 +67,15 @@ const RULES: Record<
     readonly real?: (value: string, text: string) => boolean
   }
 > = {
-  "resident-number": { shapes: [RRN, RRN_BARE] },
+  "resident-number": {
+    shapes: [RRN, RRN_BARE, RRN_SPACED],
+    real: (value, text) => !/^\d+\s\d+$/.test(value) || /주민/.test(text),
+  },
   phone: { shapes: [MOBILE, LANDLINE] },
-  card: { shapes: [CARD], real: (value) => luhn(value.replace(/\D/g, "")) },
+  card: {
+    shapes: [CARD, CARD_JOINED],
+    real: (value, text) => luhn(value.replace(/\D/g, "")) && (/\D/.test(value) || /카드|card|visa/i.test(text)),
+  },
   account: {
     shapes: [ACCOUNT],
     near: /계좌|입금|송금|이체|예금주|은행/,

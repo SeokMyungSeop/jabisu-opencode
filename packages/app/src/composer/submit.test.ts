@@ -299,6 +299,29 @@ describe("Composer submission", () => {
     expect(personalIn(["문의 044-300-1234", "010-1234-5678"])).toEqual([{ kind: "phone", count: 2 }])
   })
 
+  test("lets a waiting message go only once the person answered, covered where it is read from", async () => {
+    const state = createMemoryComposerState({ prompt: "담당 010-1234-5678" }).capture()
+    const answers: (Written | undefined)[] = [undefined]
+    const { release } = submitInput(
+      active(state, session({ calls: [] })),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (own) => (answers.length > 0 ? answers.pop() : coverWritten(own)),
+    )
+
+    expect(await release()).toBeUndefined()
+    expect(state.current()).toMatchObject([{ content: "담당 010-1234-5678" }])
+    // Asked for twice at once, it is let go once.
+    const [first, second] = await Promise.all([release(), release()])
+    expect(first).toMatchObject([{ content: "담당 ○○○-○○○○-○○○○" }])
+    expect(second).toBeUndefined()
+    expect(state.current()).toMatchObject([{ content: "담당 ○○○-○○○○-○○○○" }])
+  })
+
   test("keeps what the message brought in its 작업실, files dropped from disk too", async () => {
     const state = createMemoryComposerState({ prompt: "이거 내용 확인해줘" }).capture()
     const pdf = {

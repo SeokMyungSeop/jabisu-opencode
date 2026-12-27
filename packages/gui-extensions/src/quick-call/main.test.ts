@@ -1,6 +1,6 @@
 import { beforeEach, expect, mock, test } from "bun:test"
 import { EventEmitter } from "node:events"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -43,6 +43,18 @@ await mock.module("electron", () => ({
   },
 }))
 
+// What `reg import` was given, read while the file is there.
+const imported: string[] = []
+const refuse = { registry: false }
+
+await mock.module("node:child_process", () => ({
+  execFile: (_file: string, args: string[], _options: object, done: (error: Error | null) => void) => {
+    if (refuse.registry) return done(new Error("Access is denied"))
+    imported.push(readFileSync(args[1]!, "utf16le"))
+    done(null)
+  },
+}))
+
 const setup = (await import("./main")).default
 
 class Window extends EventEmitter {
@@ -61,7 +73,7 @@ class Window extends EventEmitter {
   focus = () => void (this.focused = true)
 }
 
-function start(options: { channel?: string; shortcut?: string; background?: boolean } = {}) {
+function start(options: { channel?: string; shortcut?: string; background?: boolean; packaged?: boolean } = {}) {
   const store = <T>(value: T) => ({
     value,
     set(next: T) {
@@ -74,6 +86,7 @@ function start(options: { channel?: string; shortcut?: string; background?: bool
     state(): object
     setShortcut(keys: string): void
     setLogin(on: boolean): void
+    setMenu(on: boolean): Promise<void>
     take(): { path: string; name: string; folder: boolean }[]
   }[] = []
   const emitted: string[] = []
@@ -83,7 +96,7 @@ function start(options: { channel?: string; shortcut?: string; background?: bool
     menu: store(true),
   }
   setup({
-    build: { channel: options.channel ?? "jabisu" },
+    build: { channel: options.channel ?? "jabisu", packaged: options.packaged ?? false },
     stores,
     windows: { focused: () => window, list: () => [window], on: () => () => {} },
     scope: { addFinalizer: (cleanup: () => void) => void cleanups.push(cleanup) },
@@ -206,6 +219,31 @@ windows("opens the files selected in Explorer together, once, in front", async (
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+windows("writes Explorer's entry at each start, and takes it away when it is turned off", async () => {
+  imported.length = 0
+  const { provider, stores } = start({ packaged: true })
+  await Bun.sleep(50)
+  expect(imported[0]).toContain("자비수에게 맡기기")
+  expect(imported[0]).toContain("--hand-over=")
+  expect(provider.state()).toMatchObject({ menu: true })
+
+  await provider.setMenu(false)
+  expect(imported[1]).toContain("[-HKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\Jabisu]")
+  expect(imported[1]).not.toContain("--hand-over=")
+  expect([provider.state(), stores.menu.value]).toMatchObject([{ menu: false }, false])
+
+  // An office that forbids it leaves the switch as it was.
+  refuse.registry = true
+  expect(
+    await provider.setMenu(true).then(
+      () => "written",
+      () => "refused",
+    ),
+  ).toBe("refused")
+  refuse.registry = false
+  expect([provider.state(), stores.menu.value]).toMatchObject([{ menu: false }, false])
 })
 
 // The uninstaller cleans up what `setLogin` and `setMenu` left, except when an update removes the old version.

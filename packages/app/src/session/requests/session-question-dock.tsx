@@ -18,6 +18,7 @@ import { ScopedKey } from "@/runtime/server/scope"
 import { useCommand } from "@/shell/commands/command"
 import { usePersonalCheck } from "@/composer/personal-check"
 import { coverPersonal } from "@opencode/util/personal-details"
+import { questionAnswer, typedAnswers } from "./question-answer"
 
 const cache = new Map<string, { tab: number; answers: string[][]; custom: string[]; customOn: boolean[] }>()
 
@@ -304,30 +305,23 @@ export const SessionQuestionDock: Component<{ request: FormInfo; onSubmit: () =>
   // the AI's own words.
   const reply = async () => {
     if (sending() || asking) return
-    const typed = questions().flatMap((_, index) => (store.customOn[index] ? [store.custom[index] ?? ""] : []))
     asking = true
-    const answer = await Promise.resolve(askPersonal(typed) ?? "send").finally(() => (asking = false))
+    const answer = await Promise.resolve(askPersonal(typedAnswers(store)) ?? "send").finally(() => (asking = false))
 
     if (!answer || sending()) return
-    replyMutation.mutate(formAnswer(answer === "cover" ? coverPersonal : (text) => text))
+    replyMutation.mutate(
+      questionAnswer(
+        questions().map((question) => ({ key: question.field.key, multiple: question.multiple })),
+        store,
+        answer === "cover" ? coverPersonal : (text) => text,
+      ),
+    )
   }
 
   const reject = () => {
     if (sending()) return
     rejectMutation.mutate()
   }
-
-  const formAnswer = (typed: (text: string) => string): FormAnswer =>
-    Object.fromEntries(
-      questions().flatMap((question, index) => {
-        const custom = store.customOn[index] ? store.custom[index]?.trim() : undefined
-        const answers = (store.answers[index] ?? []).map((text) => (text === custom ? typed(text) : text))
-
-        if (answers.length === 0) return []
-
-        return [[question.field.key, question.multiple ? answers : answers[0]]]
-      }),
-    )
 
   const submit = () => void reply()
 

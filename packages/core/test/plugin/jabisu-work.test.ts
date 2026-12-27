@@ -280,6 +280,25 @@ describe("업무 카드", () => {
     ])
   })
 
+  test("reads a list indented as a whole, and the marks of a 공문", () => {
+    const main = (name: string, parts: string[] = []) => ({ kind: "main" as const, name, parts })
+    expect(WorkDuties.parse("## 주업무\n  - 예산 관리\n    - 추경\n  - 홍보 업무\n")).toEqual([
+      main("예산 관리", ["추경"]),
+      main("홍보 업무"),
+    ])
+    expect(WorkDuties.parse("## 주업무\n□ 예산 관리\n ㅇ 본예산\n  - 편성\n□홍보 업무\n")).toEqual([
+      main("예산 관리", ["본예산", "편성"]),
+      main("홍보 업무"),
+    ])
+    expect(WorkDuties.parse("## 주업무\n① 예산 관리\n② 홍보 업무\n")).toEqual([main("예산 관리"), main("홍보 업무")])
+    // Another section starts its own list, and what is left out takes its projects along.
+    expect(
+      WorkDuties.parse(
+        "## 주업무\n1. 예산 관리\n## 대행\n- 나를 대신: 이주무관\n  - 인계 메모\n## 관련 업무\n- 홍보\n",
+      ),
+    ).toEqual([main("예산 관리"), { kind: "related", name: "홍보", parts: [] }])
+  })
+
   it.live("finds files for a duty with only common words in its name, and says when there are more", () =>
     Effect.gen(function* () {
       const { folder, db } = yield* setup
