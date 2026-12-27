@@ -129,6 +129,9 @@ describe("personal details in a message", () => {
     ])
       expect(coverPersonal(long(piece))).toHaveLength(long(piece).length)
 
+    expect(coverPersonal(`password:${" ".repeat(300_000)}`)).toHaveLength(300_009)
+    expect(coverPersonal(long("261227 1500000 "))).toHaveLength(long("261227 1500000 ").length)
+
     expect(performance.now() - started).toBeLessThan(4_000)
   })
 
@@ -157,6 +160,11 @@ describe("personal details in a message", () => {
       "비밀번호: hunter2",
       "api_key: true-blue",
       "sk-or-v1-abcdefghijklmnopqrstuvwxyz",
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "AKIAABCDEFGHIJKLMNOP",
+      "xoxb-1234567890-abcdef",
+      "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM.c2lnbmF0dXJlMTIz",
+      "울산 11-222222-33",
       "Bearer abcdefghijklmnopqrstuvwxyz",
     ]
     const signs = " \u00a0\t\n-–.,:;()'\"=0123456789가호string/"
@@ -211,11 +219,19 @@ const HELD_BY_1_6_1: Record<PersonalKind, (text: string) => boolean> = {
   account: (text) =>
     /계좌|입금|송금|이체|예금주|은행/.test(text) &&
     numbers(text, /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g).some((digits) => digits.length >= 10),
-  license: (text) => /(?<![\d-])(?:\d{2}|서울|부산|경기|강원)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/.test(text),
+  license: (text) =>
+    /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/.test(
+      text,
+    ),
   passport: (text) =>
     /여권/.test(text) && /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/.test(text),
   address: (text) => /\d+\s*동\s*\d+\s*호(?![가-힣])/.test(text),
   secret: (text) =>
-    /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}|\bBearer\s+[A-Za-z0-9._~+/-]{20,}/.test(text) ||
+    /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}|\bBearer\s+[A-Za-z0-9._~+/-]{20,}/i.test(text) ||
+    /\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}/i.test(
+      text,
+    ) ||
+    /\bAIza[0-9A-Za-z_-]{35}\b|\bjb[ar]_[A-Za-z0-9_-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(text) ||
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/i.test(text) ||
     /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*\S{4,}/i.test(text),
 }

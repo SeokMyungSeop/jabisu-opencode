@@ -291,6 +291,10 @@ describe("업무 카드", () => {
       main("홍보 업무"),
     ])
     expect(WorkDuties.parse("## 주업무\n① 예산 관리\n② 홍보 업무\n")).toEqual([main("예산 관리"), main("홍보 업무")])
+    expect(WorkDuties.parse("## 주업무\n(1) 예산 관리\n(가) 본예산\n(2) 홍보 업무\n")).toEqual([
+      main("예산 관리", ["본예산"]),
+      main("홍보 업무"),
+    ])
     // 「1. → 가. → 1)」 without indents, and projects numbered under a dash.
     expect(WorkDuties.parse("## 주업무\n1. 예산 관리\n가. 본예산\n1) 편성\n2. 홍보 업무\n")).toEqual([
       main("예산 관리", ["본예산", "편성"]),

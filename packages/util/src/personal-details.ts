@@ -51,7 +51,7 @@ const SECRET = new RegExp(
     /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]{0,20000}?-----END [A-Z ]*PRIVATE KEY-----)?/,
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
     // A value given after its type in code, 「password: string = "hunter2"」, then any other.
-    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*\??:\s*[\w\s|<>[\].]*=\s*\S{4,}/i,
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*\??:[\w\s|&<>[\].]{0,200}=\s*\S{4,}/i,
     /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)[\"']?\s*[:=]\s*\S{4,}/i,
     // 「비번」 is a day off as well.
     /(?:비번|패스워드)\s*[:=]\s*(?=\S*[0-9A-Za-z])\S{4,}/,
@@ -61,43 +61,60 @@ const SECRET = new RegExp(
   "i",
 )
 
+/** Whether a text speaks of something. A long table asks this for each of its values, so the answer is kept. */
+type About = (words: RegExp) => boolean
+
+const aboutText = (text: string): About => {
+  const known = new Map<RegExp, boolean>()
+
+  return (words) => {
+    const answer = known.get(words) ?? words.test(text)
+    known.set(words, answer)
+
+    return answer
+  }
+}
+
+const RESIDENT = /주민(?:등록)?\s*번호|주민등록|주민\s*[:：]/
+const CARD_NUMBER = /(?:카드|card)\s*(?:번호|number|no\b|[:：]|\d)|신용\s?카드|체크\s?카드/i
+const BUSINESS = /사업자/
+const DRIVING = /면허/
+
 type Rule = {
   readonly shapes: readonly RegExp[]
   /** What the text must speak of. */
   readonly near?: RegExp
   /** What a value must pass, in its text, to be one at all. */
-  readonly real?: (value: string, text: string) => boolean
+  readonly real?: (value: string, about: About) => boolean
   /** What looks like one and plainly is not. */
-  readonly harmless?: (value: string, text: string, start: number) => boolean
+  readonly harmless?: (value: string, about: About, before: string) => boolean
 }
 
 const RULES: Record<PersonalKind, Rule> = {
   "resident-number": {
     shapes: [RRN, RRN_BARE, RRN_SPACED],
-    real: (value, text) => !/^\d+\s\d+$/.test(value) || /주민(?:등록)?\s*번호|주민등록|주민\s*[:：]/.test(text),
+    real: (value, about) => !/^\d+\s\d+$/.test(value) || about(RESIDENT),
   },
   phone: {
     shapes: [MOBILE, LANDLINE],
     // 「0.0171428571」
-    harmless: (value, text, start) => /^\d+$/.test(value) && /(?<!\d)0\.$/.test(text.slice(0, start)),
+    harmless: (value, _, before) => /^\d+$/.test(value) && /(?<!\d)0\.$/.test(before),
   },
   card: {
     shapes: [CARD, CARD_JOINED],
-    real: (value, text) =>
-      luhn(value.replace(/\D/g, "")) &&
-      (/\D/.test(value) || /(?:카드|card)\s*(?:번호|number|no\b|[:：]|\d)|신용\s?카드|체크\s?카드/i.test(text)),
+    real: (value, about) => luhn(value.replace(/\D/g, "")) && (/\D/.test(value) || about(CARD_NUMBER)),
   },
   account: {
     shapes: [ACCOUNT],
     near: /계좌|입금|송금|이체|예금주|은행/,
     real: (value) => value.replace(/\D/g, "").length >= 10,
     // 「123-45-67890」 beside 「사업자」 is a business number, which is public.
-    harmless: (value, text) => /^\d{3}-\d{2}-\d{5}$/.test(value) && /사업자/.test(text),
+    harmless: (value, about) => /^\d{3}-\d{2}-\d{5}$/.test(value) && about(BUSINESS),
   },
   license: {
     shapes: [LICENSE],
     // 「2026-000123-01」 is a contract or document number unless the text is about a licence.
-    harmless: (value, text) => /^\d{4}/.test(value) && !/면허/.test(text),
+    harmless: (value, about) => /^\d{4}/.test(value) && !about(DRIVING),
   },
   passport: { shapes: [PASSPORT], near: /여권/ },
   address: { shapes: [UNIT] },
@@ -108,10 +125,10 @@ const RULES: Record<PersonalKind, Rule> = {
   },
 }
 
-function* matches(kind: PersonalKind, text: string): Generator<PersonalDetail> {
+function* matches(kind: PersonalKind, text: string, about: About): Generator<PersonalDetail> {
   const { shapes, near, real } = RULES[kind]
 
-  if (near && !near.test(text)) return
+  if (near && !about(near)) return
 
   for (const shape of shapes) {
     const search = new RegExp(shape.source, `${shape.flags.replace("g", "")}g`)
@@ -120,24 +137,26 @@ function* matches(kind: PersonalKind, text: string): Generator<PersonalDetail> {
       const value = match[0]
 
       // A value already covered over is no detail any more. What is none may hide the start of one: a year before a card.
-      if ((real && !real(value, text)) || covered(value, kind) === value) search.lastIndex = match.index + 1
+      if ((real && !real(value, about)) || covered(value, kind) === value) search.lastIndex = match.index + 1
       else yield { kind, start: match.index, end: match.index + value.length }
     }
   }
 }
 
 /** Whether a text holds anything that could be a detail of this kind, for 대화 연동. */
-export const hasPersonal = (kind: PersonalKind, text: string) => !matches(kind, text).next().done
+export const hasPersonal = (kind: PersonalKind, text: string) => !matches(kind, text, aboutText(text)).next().done
 
 /** Every detail in a text worth covering, in reading order and never overlapping. */
 export function personalDetails(text: string): PersonalDetail[] {
   const found: PersonalDetail[] = []
   const taken = new Uint8Array(text.length)
+  const about = aboutText(text)
 
   for (const kind of PERSONAL_KINDS)
-    for (const detail of matches(kind, text)) {
+    for (const detail of matches(kind, text, about)) {
       if (taken.subarray(detail.start, detail.end).includes(1)) continue
-      if (RULES[kind].harmless?.(text.slice(detail.start, detail.end), text, detail.start)) continue
+      const before = text.slice(Math.max(0, detail.start - 3), detail.start)
+      if (RULES[kind].harmless?.(text.slice(detail.start, detail.end), about, before)) continue
       taken.fill(1, detail.start, detail.end)
       found.push(detail)
     }

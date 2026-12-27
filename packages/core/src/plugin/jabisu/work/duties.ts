@@ -28,8 +28,20 @@ const PERIOD = /\s*\(\s*\d{4}[^)]*\)\s*$/
 const EMPTY = /^\((?:아직 없음|확인 필요)|^</
 
 // People write the list as they are used to in a 공문 or a memo: 「1. 」 over 「가. 」, 「□」 over 「○」 over 「-」.
-const ITEM = /^(\s*)(?:([-*ㅇo]|\d{1,2}[.)]|[가-하][.)])\s+|([□■○●◦▪•·∙‣①-⑳])\s*)(.+)$/
-const MARKS = [/^[□■]/, /^\d+\./, /^[가-하]\./, /^\d+\)/, /^[가-하]\)/, /^[①-⑳]/, /^[○●◦ㅇo]/, /^[-*•▪‣]/, /^[·∙]/]
+const ITEM = /^(\s*)(?:([-*ㅇo]|\d{1,2}[.)]|[가-하][.)]|\((?:\d{1,2}|[가-하])\))\s+|([□■○●◦▪•·∙‣①-⑳])\s*)(.+)$/
+const MARKS = [
+  /^[□■]/,
+  /^\d+\./,
+  /^[가-하]\./,
+  /^\d+\)/,
+  /^[가-하]\)/,
+  /^\(\d/,
+  /^\([가-하]/,
+  /^[①-⑳]/,
+  /^[○●◦ㅇo]/,
+  /^[-*•▪‣]/,
+  /^[·∙]/,
+]
 const sort = (mark: string) => MARKS.findIndex((marks) => marks.test(mark))
 
 /** The duties written in the profile, in its order; past duties and notes are left out. */
