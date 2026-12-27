@@ -924,6 +924,16 @@ export const dict = {
   "jabisu.workroom.hero.title": "무엇을 맡기시겠어요?",
   "jabisu.workroom.hero.lead":
     "할 일을 평소 말투로 적거나 파일을 끌어다 놓으세요. 첫 메시지를 보내면 작업실 이름이 저절로 정해지고, 만든 파일은 그 작업실 폴더에 저장됩니다.",
+  "jabisu.personal.title": "개인정보가 보여요. 가려서 보낼까요?",
+  "jabisu.personal.description": "보내면 고른 AI 모델을 만든 회사로 가요. 대부분 해외에 있어요.",
+  "jabisu.personal.item": "{{name}} {{count}}개",
+  "jabisu.personal.note":
+    "가리면 숫자와 글자가 별표(*)로 바뀌어요. 자비수가 이 PC 안에서 살펴본 것이라 이름처럼 못 찾는 것도 있고, 붙인 파일 속은 살피지 않아요.",
+  "jabisu.personal.cover": "가려서 보내기",
+  "jabisu.personal.send": "그대로 보내기",
+  "jabisu.personal.setting.title": "보내기 전에 개인정보 살피기",
+  "jabisu.personal.setting.description":
+    "주민등록번호, 전화번호, 계좌 번호, 비밀 키 같은 것이 보이면 보내기 전에 가릴지 물어요. 살피는 일은 이 PC 안에서만 해요.",
   "jabisu.starter.label": "자주 하는 일",
   "jabisu.starter.daily": "일상",
   "jabisu.starter.office": "업무",

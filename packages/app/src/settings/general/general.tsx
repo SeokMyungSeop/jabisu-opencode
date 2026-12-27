@@ -255,6 +255,20 @@ export const SettingsGeneral: Component = () => {
         </Show>
         <AutoApprovePermissionsSetting />
 
+        <Show when={JABISU}>
+          <SettingsRow
+            title={language.t("jabisu.personal.setting.title")}
+            description={language.t("jabisu.personal.setting.description")}
+          >
+            <div data-action="settings-personal-check">
+              <Switch
+                checked={settings.general.personalCheck()}
+                onChange={(checked) => settings.general.setPersonalCheck(checked)}
+              />
+            </div>
+          </SettingsRow>
+        </Show>
+
         <SettingsRow
           title={language.t("settings.general.row.showCustomAgents.title")}
           description={language.t("settings.general.row.showCustomAgents.description")}

@@ -61,6 +61,16 @@ export const clientSettings: Entry<SettingsRootTab>[] = listed<SettingsRootTab>(
     target: "settings-follow-up-behavior",
     keywords: "queue steer follow up",
   },
+  ...(JABISU
+    ? [
+        {
+          tab: "general" as const,
+          label: "jabisu.personal.setting.title" as const,
+          target: "settings-personal-check",
+          keywords: "개인정보 주민등록번호 전화번호 가리기 personal privacy mask",
+        },
+      ]
+    : []),
   {
     tab: "general",
     label: "settings.general.row.pinchZoom.title",

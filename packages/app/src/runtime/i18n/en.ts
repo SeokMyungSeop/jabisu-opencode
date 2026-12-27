@@ -1078,6 +1078,17 @@ export const dict = {
   "jabisu.workroom.hero.title": "What would you like me to do?",
   "jabisu.workroom.hero.lead":
     "Write the task as you would say it, or drop files here. Your first message names the workroom, and what I make is saved in its folder.",
+  "jabisu.personal.title": "There are personal details here. Cover them?",
+  "jabisu.personal.description":
+    "The message goes to the company behind the AI model you chose, most often in another country.",
+  "jabisu.personal.item": "{{name}}: {{count}}",
+  "jabisu.personal.note":
+    "Covering turns numbers and letters into stars (*). 자비수 looked on this PC only; it misses some things, such as names, and does not look inside attached files.",
+  "jabisu.personal.cover": "Cover and send",
+  "jabisu.personal.send": "Send as it is",
+  "jabisu.personal.setting.title": "Look for personal details before sending",
+  "jabisu.personal.setting.description":
+    "Asks whether to cover resident numbers, phone and account numbers, secret keys and the like before a message is sent. The look happens on this PC only.",
   "jabisu.starter.label": "Common work",
   "jabisu.starter.daily": "Everyday",
   "jabisu.starter.office": "Office",

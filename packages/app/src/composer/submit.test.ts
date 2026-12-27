@@ -10,6 +10,7 @@ import type {
   NewSessionComposerAdapter,
 } from "./adapter"
 import { createMemoryComposerState, type Prompt } from "./state"
+import { coverPrompt, personalIn } from "./personal-check"
 import { createComposerSubmit } from "./submit"
 import type { ComposerStateTarget } from "./submission-state"
 
@@ -82,9 +83,11 @@ function submitInput(
   history: string[] = [],
   clientCommand?: (text: string) => (() => void | Promise<void>) | undefined,
   delivery: ComposerDelivery = "steer",
+  examine?: Parameters<typeof createComposerSubmit>[0]["examine"],
 ) {
   return createComposerSubmit({
     adapter,
+    examine,
     mode: () => mode,
     commands,
     clientCommand,
@@ -245,6 +248,43 @@ describe("Composer submission", () => {
     expect(state.context.items()).toEqual([])
   })
 
+  test("sends personal details covered, as they are, or not at all, as the person answers", async () => {
+    const written = "연락처 010-1234-5678로 답장 써 줘"
+    const cases = [
+      { answer: (prompt: Prompt) => coverPrompt(prompt), sent: "연락처 ***-****-****로 답장 써 줘" },
+      { answer: (prompt: Prompt) => prompt, sent: written },
+      { answer: () => undefined, sent: undefined },
+    ]
+
+    for (const { answer, sent } of cases) {
+      const state = createMemoryComposerState({ prompt: written }).capture()
+      const texts: string[] = []
+      const target = session({ calls: [], prompt: async (value) => void texts.push(value.text) })
+      const asked = Promise.withResolvers<void>()
+      const submit = submitInput(
+        active(state, target),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (prompt) => asked.promise.then(() => answer(prompt)),
+      )
+      const first = submit.submit(new Event("submit"))
+      // Enter again while the question is open sends nothing of its own.
+      const second = submit.submit(new Event("submit"))
+      asked.resolve()
+      await Promise.all([first, second])
+      await Bun.sleep(0)
+
+      expect(texts).toEqual(sent === undefined ? [] : [sent])
+      if (sent === undefined) expect(state.current()).toMatchObject([{ type: "text", content: written }])
+    }
+
+    expect(personalIn([{ type: "text", content: "회의록 요약해 줘", start: 0, end: 9 }])).toEqual([])
+  })
+
   test("keeps what the message brought in its 작업실, files dropped from disk too", async () => {
     const state = createMemoryComposerState({ prompt: "이거 내용 확인해줘" }).capture()
     const pdf = {
@@ -258,9 +298,12 @@ describe("Composer submission", () => {
     state.set([{ type: "text", content: "이거 내용 확인해줘", start: 0, end: 10 }, pdf])
     state.context.add({ type: "file", path: "notes.md" })
     const kept = Promise.withResolvers<ReadonlyArray<{ uri: string; name?: string }>>()
-    const target = { ...session({ calls: [] }), keep: async (files: ReadonlyArray<{ uri: string; name?: string }>) => {
-      kept.resolve(files)
-    } }
+    const target = {
+      ...session({ calls: [] }),
+      keep: async (files: ReadonlyArray<{ uri: string; name?: string }>) => {
+        kept.resolve(files)
+      },
+    }
 
     await submitInput(active(state, target)).submit(new Event("submit"))
 

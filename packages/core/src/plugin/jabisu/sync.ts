@@ -3,6 +3,7 @@ export * as JabisuSync from "./sync.js"
 import { Clock, DateTime, Duration, Effect, Exit, Option, Schema, Scope, Semaphore, Stream } from "effect"
 import type { StorageDomain } from "@opencode/plugin/effect/storage"
 import type { Form } from "@opencode/schema/form"
+import { hasPersonal, PERSONAL_KINDS } from "@opencode/util/personal-details"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Bus } from "../../bus.js"
 import { Session } from "../../session.js"
@@ -311,36 +312,7 @@ type Rule = {
 
 const any = (pattern: RegExp) => (text: string) => pattern.test(text)
 const count = (pattern: RegExp, at: number) => (text: string) => (text.match(pattern)?.length ?? 0) >= at
-const near = (keyword: RegExp, test: (text: string) => boolean) => (text: string) => keyword.test(text) && test(text)
 
-const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–]\s?[1-8]\d{6}(?!\d)/
-const RRN_BARE = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/
-const MOBILE = /(?<![\d-])01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?![\d-])/
-const LANDLINE = /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/
-const CARD = /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])/g
-const ACCOUNT = /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g
-const LICENSE =
-  /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/
-const PASSPORT = /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/
-const UNIT = /\d+\s*동\s*\d+\s*호(?![가-힣])/
-const SECRET = new RegExp(
-  [
-    /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}/,
-    /\bAKIA[0-9A-Z]{16}\b/,
-    /\bgh[pousr]_[A-Za-z0-9]{30,}/,
-    /\bgithub_pat_[A-Za-z0-9_]{30,}/,
-    /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
-    /\bAIza[0-9A-Za-z_-]{35}\b/,
-    /\bjb[ar]_[A-Za-z0-9_-]{16,}/,
-    /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*\S{4,}/i,
-  ]
-    .map((pattern) => pattern.source)
-    .join("|"),
-  "i",
-)
 const MARKER = /대외비|비공개|내부\s?결재|개인정보\s?포함|취급\s?주의/
 const DOCUMENT_NUMBER = /[가-힣]{2,}(?:과|팀|국|실|담당관|센터|사업소|본부|단)-\d{2,6}(?!\d)/
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
@@ -356,19 +328,7 @@ const DRAFT = [
 ]
 
 const LOCAL: readonly Rule[] = [
-  { name: "resident-number", test: (text) => RRN.test(text) || RRN_BARE.test(text) },
-  { name: "phone", test: (text) => MOBILE.test(text) || LANDLINE.test(text) },
-  { name: "card", test: (text) => (text.match(CARD) ?? []).some((value) => luhn(value.replace(/\D/g, ""))) },
-  {
-    name: "account",
-    test: near(/계좌|입금|송금|이체|예금주|은행/, (text) =>
-      (text.match(ACCOUNT) ?? []).some((value) => value.replace(/\D/g, "").length >= 10),
-    ),
-  },
-  { name: "license", test: any(LICENSE) },
-  { name: "passport", test: near(/여권/, any(PASSPORT)) },
-  { name: "address", test: any(UNIT) },
-  { name: "secret", test: any(SECRET) },
+  ...PERSONAL_KINDS.map((kind) => ({ name: kind, test: (text: string) => hasPersonal(kind, text) })),
   // A marking the person wrote, or one in the title, labels their material; in an answer it is as often advice
   // (「비공개 자료는 넣지 마세요」) as a quote, so there the person is asked instead.
   { name: "marker", test: any(MARKER), in: "written" },
@@ -386,19 +346,6 @@ const ASK: readonly Rule[] = [
 
 /** Reasons that keep a conversation on this PC by themselves: sending one anyway needs the person's confirmation. */
 export const PERSONAL: ReadonlySet<string> = new Set([...LOCAL.map((rule) => rule.name), "large-attachment"])
-
-function luhn(digits: string) {
-  let sum = 0
-  for (let index = 0; index < digits.length; index++) {
-    let digit = Number(digits[digits.length - 1 - index])
-    if (index % 2 === 1) {
-      digit *= 2
-      if (digit > 9) digit -= 9
-    }
-    sum += digit
-  }
-  return digits.length >= 13 && sum % 10 === 0
-}
 
 /**
  * Whether a conversation may be kept, judged on its title and the words that would go up. What the person let through

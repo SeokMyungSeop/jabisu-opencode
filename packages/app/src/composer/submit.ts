@@ -16,6 +16,8 @@ import type { ModelSelection } from "@/providers/models/selection"
 import { parseSlashCommand } from "./client-slash-command"
 
 const submitting = new WeakSet<object>()
+/** Composers whose message waits for the person's answer about it. */
+const examining = new WeakSet<object>()
 
 type ComposerSubmission = {
   id: SessionMessage.ID
@@ -41,6 +43,8 @@ type ComposerSubmitInput = {
   closePopover: () => void
   delivery?: (alternate: boolean) => ComposerDelivery
   clientCommand?: (text: string) => (() => void | Promise<void>) | undefined
+  /** The prompt to send instead, undefined to send nothing; no promise when there is nothing to ask about. */
+  examine?: (prompt: Prompt) => Promise<Prompt | undefined> | undefined
   notify: {
     missingSelection: () => void
     unqueueable: () => void
@@ -55,10 +59,32 @@ type ComposerSubmitInput = {
 }
 
 export function createComposerSubmit(input: ComposerSubmitInput) {
+  // The prompt as the person lets it go: what they covered shows covered in the composer too, should sending fail.
+  const released = async () => {
+    const written = clonePrompt(input.adapter.state.current())
+    const asking = input.examine?.(written)
+
+    if (!asking) return written
+    examining.add(input.adapter.state)
+
+    try {
+      const prompt = await asking
+
+      if (prompt) input.adapter.state.set(prompt, input.adapter.state.cursor())
+
+      return prompt && clonePrompt(prompt)
+    } finally {
+      examining.delete(input.adapter.state)
+    }
+  }
+
   const submit = async (event: globalThis.Event, options?: { alternate?: boolean }) => {
     event.preventDefault()
 
-    const prompt = clonePrompt(input.adapter.state.current())
+    if (examining.has(input.adapter.state)) return
+    const prompt = await released()
+
+    if (!prompt) return
     const text = submissionText(prompt)
     const clientCommand = input.mode() === "normal" ? input.clientCommand?.(text) : undefined
 

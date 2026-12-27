@@ -1,6 +1,7 @@
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { JABISU } from "@opencode/ui/logo"
+import { useSettings } from "@/settings/model"
 import type { ReferenceInfo } from "@opencode/client/promise"
 import type { Links, MountedSession } from "@opencode/gui-extensions/sdk"
 import { createComponent, createEffect, createMemo, on } from "solid-js"
@@ -26,6 +27,7 @@ import type { ComposerAdapter, ComposerControls, ComposerQueue } from "./adapter
 import { isAttachment } from "./prompt-parts"
 import type { PromptHistoryComment } from "./history/entry"
 import { createComposerHistory } from "./history/store"
+import { coverPrompt, usePersonalCheck } from "./personal-check"
 import { createComposerSubmit } from "./submit"
 import { useAttachmentDestination } from "./attachments/destination"
 import { parseClientSlashCommand } from "./client-slash-command"
@@ -53,6 +55,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const extensions = useExtensionAttachment()
   const comments = useComments()
   const dialog = useDialog()
+  const settings = useSettings()
+  const askPersonal = usePersonalCheck()
   const command = useCommand()
   const language = useLanguage()
   const platform = usePlatform()
@@ -272,6 +276,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     resetHistory: () => controller.resetHistory(),
     setMode: (next) => controller.dispatch({ type: next === "shell" ? "mode.shell" : "mode.normal" }),
     closePopover: () => controller.dispatch({ type: "popover.close" }),
+    examine: (prompt) => {
+      if (!JABISU || !settings.general.personalCheck()) return
+      const asking = askPersonal(prompt)
+
+      return asking?.then((answer) => (answer === "cover" ? coverPrompt(prompt) : answer && prompt))
+    },
     delivery: (alternate) => {
       const queue = options?.queue
 
