@@ -102,13 +102,15 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
           <div class="settings">
             <div class="settings-content">
               <div class="settings-panel" data-testid="choices">
-                <For each={Array.from({ length: 40 }, (_, index) => index + 1)}>
-                  {(index) => (
-                    <div style={{ "min-height": "78px" }}>
-                      <Checkbox hideLabel>{`대화 ${index}`}</Checkbox>
-                    </div>
-                  )}
-                </For>
+                <div data-component="settings-list">
+                  <For each={Array.from({ length: 40 }, (_, index) => index + 1)}>
+                    {(index) => (
+                      <div style={{ "min-height": "78px" }}>
+                        <Checkbox hideLabel>{`대화 ${index}`}</Checkbox>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
             </div>
           </div>

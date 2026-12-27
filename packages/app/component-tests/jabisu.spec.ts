@@ -104,6 +104,44 @@ story("keeps the window still while a long list of choices is scrolled", async (
   expect(await window.evaluate((element) => element.scrollTop)).toBe(0)
 })
 
+// The box was drawn in a line all but the colour of the card under it, so no one could see there was something to choose.
+for (const theme of ["light", "dark"])
+  story(`draws the box of a choice so that it stands out from its card, ${theme}`, async ({ page, mount }) => {
+    // In 자비수's own colours, which is where it went unseen.
+    await page.addInitScript(() => localStorage.setItem("opencode-theme-id", "sanul"))
+    await mount("ui-line-comment--editor", { globals: { theme } })
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "sanul")
+    await show(page, { type: "choices" })
+    const box = page.locator('[data-component="checkbox"]').first()
+    // How many times brighter the lighter of two colours is, as the web's accessibility rules count it; 3 is enough for
+    // the edge of a control.
+    const standsOut = (part: string, property: "borderTopColor" | "color") =>
+      box.locator(`[data-slot="checkbox-checkbox-${part}"]`).evaluate((element, property) => {
+        const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!
+        const under: string[] = []
+        for (let at: Element | null = element; at; at = at.parentElement)
+          under.unshift(getComputedStyle(at).backgroundColor)
+        const brightness = (colors: string[]) => {
+          colors.forEach((color) => {
+            context.fillStyle = color
+            context.fillRect(0, 0, 1, 1)
+          })
+          const [red, green, blue] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
+            const part = value / 255
+            return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+          })
+          return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!
+        }
+        const card = brightness(["white", ...under])
+        const line = brightness(["white", ...under, getComputedStyle(element)[property]])
+        return (Math.max(card, line) + 0.05) / (Math.min(card, line) + 0.05)
+      }, property)
+    await expect.poll(() => standsOut("control", "borderTopColor")).toBeGreaterThan(3)
+    await box.getByRole("checkbox").check({ force: true })
+    await expect.poll(() => standsOut("control", "borderTopColor")).toBeGreaterThan(3)
+    await expect.poll(() => standsOut("indicator", "color")).toBeGreaterThan(3)
+  })
+
 story("shows a notice above the message box", async ({ page }) => {
   story.skip(process.env.VITE_OPENCODE_CHANNEL !== "jabisu", "only 자비수 moves its notices")
   await show(page, { type: "toast" })
