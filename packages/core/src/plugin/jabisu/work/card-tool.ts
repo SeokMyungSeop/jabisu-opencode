@@ -6,6 +6,7 @@ import { Clock, Effect, Schema } from "effect"
 import { WorkDuties } from "./duties.js"
 import { WorkIndex } from "./index.js"
 import { WorkProfile } from "./profile.js"
+import { WorkSettings } from "./settings.js"
 
 export const name = "work_card"
 
@@ -122,7 +123,10 @@ export function tool(deps: {
               state: "no-duty",
               duties: duties.map((duty) => ({ kind: duty.kind, name: duty.name, files: 0, recent: [] })),
             } satisfies typeof Output.Type
-          const traces = asked.map((duty) => WorkDuties.trace(db, duty))
+          const notes = [WorkProfile.file(deps.global), WorkProfile.cards(deps.global)].map(WorkSettings.key)
+          const own = (file: string) =>
+            notes.some((note) => WorkSettings.key(file) === note || WorkSettings.key(file).startsWith(`${note}\\`))
+          const traces = asked.map((duty) => WorkDuties.trace(db, duty, own))
 
           return {
             state: "ready",

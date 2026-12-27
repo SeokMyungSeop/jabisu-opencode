@@ -71,9 +71,9 @@ describe("자비수 highlights after an update", () => {
       "개인정보를 가려서 보내요",
       "말로 시켜 포스터와 삽화를 만들어요",
       "업무마다 한 장, 업무 카드",
-      "로고와 몇 가지가 달라졌어요",
+      "로고가 바뀌고, 무료 모델은 1월까지예요",
     ])
-    expect(pages.at(-1)?.description).toContain("무료 모델은 뺐으니")
+    expect(pages.at(-1)?.description).toContain("2027년 1월 31일까지만")
     expect(highlightsOf("1.6.9-1")).toEqual(pages)
   })
 

@@ -251,7 +251,7 @@ describe("Composer submission", () => {
   test("sends personal details covered, as they are, or not at all, as the person answers", async () => {
     const written = "연락처 010-1234-5678로 답장 써 줘"
     const cases = [
-      { answer: (prompt: Prompt) => coverPrompt(prompt), sent: "연락처 ***-****-****로 답장 써 줘" },
+      { answer: (prompt: Prompt) => coverPrompt(prompt), sent: "연락처 ○○○-○○○○-○○○○로 답장 써 줘" },
       { answer: (prompt: Prompt) => prompt, sent: written },
       { answer: () => undefined, sent: undefined },
     ]

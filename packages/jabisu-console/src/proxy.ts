@@ -4,7 +4,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { events, take, type Used } from "./answer.ts"
 import { between, day, midnight, month } from "./clock.ts"
-import { decide, level, OWN_KEY, type Refusal } from "./limits.ts"
+import { closed, decide, level, OWN_KEY, type Refusal } from "./limits.ts"
 import type { Settings } from "./settings.ts"
 import type { Store } from "./store.ts"
 
@@ -103,7 +103,7 @@ export function handler(deps: Deps) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://console")
 
-    if (req.method === "GET" && url.pathname === "/") return send(res, 200, { name: NAME, open: deps.open() })
+    if (req.method === "GET" && url.pathname === "/") return send(res, 200, { name: NAME, open: deps.open() && !closed(now(), settings.limits) })
     if (req.method === "GET" && url.pathname === "/v1/models")
       return send(res, 200, {
         object: "list",
@@ -117,7 +117,7 @@ export function handler(deps: Deps) {
 
     if (req.method === "GET" && url.pathname === "/v1/status") {
       const at = situation(install, ip, now(), false)
-      return send(res, 200, { open: deps.open(), level: level(at, settings.limits) })
+      return send(res, 200, { open: deps.open() && !closed(now(), settings.limits), level: level(at, settings.limits) })
     }
     if (req.method !== "POST" || url.pathname !== "/v1/chat/completions")
       return send(res, 404, { error: { type: "not_found", message: "없는 주소예요." } })

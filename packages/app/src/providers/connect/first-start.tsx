@@ -1,6 +1,7 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { freeOpen } from "@opencode/util/jabisu-free"
 import { For } from "solid-js"
 import type { ModelSelection } from "@/providers/models/selection"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -14,6 +15,9 @@ const WAYS = [
   { way: "free", variant: "neutral", title: "jabisu.start.free", note: "jabisu.start.free.note" },
   { way: "key", variant: "ghost", title: "jabisu.start.key", note: "jabisu.start.key.note" },
 ] as const satisfies readonly { way: FirstStart; variant: string; title: string; note: string }[]
+
+/** The ways offered now: the free console is one only until it closes. */
+export const waysToStart = (now: number) => WAYS.filter((item) => item.way !== "free" || freeOpen(now))
 
 /** Where the connect dialog opens for each way to start; a key of the person's own starts at the list. */
 const PROVIDER: Record<FirstStart, string | undefined> = {
@@ -77,7 +81,7 @@ export function FirstStartDialog(props: { onChoose: (way: FirstStart) => void })
       </DialogHeader>
       {/* The body scrolls, so the first button needs room above it for its focus line. */}
       <DialogBody class="flex w-[420px] max-w-full flex-col gap-3 px-6 pt-1 pb-6">
-        <For each={WAYS}>
+        <For each={waysToStart(Date.now())}>
           {(item) => (
             <div class="flex flex-col gap-1">
               <Button

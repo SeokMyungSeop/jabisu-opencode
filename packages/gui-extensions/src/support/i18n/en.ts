@@ -24,6 +24,8 @@ export default {
     "The Jabisu free LLM console is a free trial, so it may be closed or today's share may be used up. Follow the note above, or connect your own OpenRouter key in Settings → Providers to continue now.",
   "advice.free-console.offline":
     "The Jabisu free LLM console could not be reached; it may be closed for now. Send again later, or connect your own OpenRouter key in Settings → Providers.",
+  "advice.free-console.ended":
+    "자비수's free model ended on January 31, 2027. Sign in to your 자비수 account or connect your own OpenRouter key in Settings → Providers, then choose another model under the message box to go on with this conversation.",
   "advice.unsupported": "This model does not support this feature. Choose another model.",
   "advice.output": "The model's answer came back broken. Send again or choose another model.",
   "advice.request": "The model refused the request. Send it again, and choose another model if it keeps failing.",

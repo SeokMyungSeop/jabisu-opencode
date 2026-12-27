@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, type Types } from "effect"
@@ -695,6 +695,17 @@ describe("JabisuPlugin.Plugin", () => {
           methodID: Integration.MethodID.make("consent"),
           metadata: { consent: FreeConsole.CONSENT },
         }
+        const on = (day: string) => Effect.sync(() => void setSystemTime(new Date(day)))
+        yield* Effect.addFinalizer(() => Effect.sync(() => void setSystemTime()))
+
+        // From February it is offered nowhere, also to someone who agreed before.
+        yield* on("2027-02-01T00:00:00+09:00")
+        const after = (yield* run("jabisu", {}, undefined, {}, connection, credential)).free
+        expect(after.integrations.has(FreeConsole.ID)).toBe(false)
+        expect(after.providers.has(FreeConsole.ID)).toBe(false)
+        expect(after.models.has(`${FreeConsole.ID}/${FreeConsole.MODEL}`)).toBe(false)
+
+        yield* on("2027-01-31T23:59:59+09:00")
         const { free, data } = yield* run("jabisu", {}, undefined, {}, connection, credential)
 
         expect(free.integrations.get(FreeConsole.ID)).toBe(FreeConsole.NAME)
@@ -719,10 +730,8 @@ describe("JabisuPlugin.Plugin", () => {
           provider: FreeConsole.ID,
         })
         const model = free.models.get(`${FreeConsole.ID}/${FreeConsole.MODEL}`)
-        expect(model?.name).toBe(FreeConsole.modelName(Date.now()))
-        // The promise ends with January in Korea, for an app nobody updated too.
-        expect(FreeConsole.modelName(Date.parse("2027-01-31T23:59:59+09:00"))).toContain("27년 1월까지 지원")
-        expect(FreeConsole.modelName(Date.parse("2027-02-01T00:00:00+09:00"))).toBe("자비수 무료 모델")
+        expect(model?.name).toContain("27년 1월까지 지원")
+        expect(field?.description).toContain("2027년 1월 31일까지")
         expect(model?.limit).toEqual({ context: 400_000, output: 32_000 })
         // No price, so the app shows no amount for it.
         expect(model?.cost).toEqual([])

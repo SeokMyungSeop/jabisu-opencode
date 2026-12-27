@@ -9,6 +9,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
+import { freeOpen } from "@opencode/util/jabisu-free"
 import { Effect, Option, Stream } from "effect"
 import { HttpClient } from "effect/http"
 import path from "path"
@@ -199,13 +200,16 @@ export const Plugin = define({
     // 자비수 무료 LLM 콘솔 appears once the person agrees to its notice in the connect dialog; each request then
     // carries this install's number and the notice version it agreed to, which the console checks and counts by.
     const installID = yield* FreeConsole.install(fs, path.join(global.data, "jabisu", "install-id"))
+    // From the day it closes the app offers it nowhere, also to those who agreed before.
     yield* ctx.integration.transform((editor) => {
+      if (!freeOpen(Date.now())) return
       editor.update(FreeConsole.ID, (integration) => {
         integration.name = FreeConsole.NAME
       })
       editor.method.update({ integrationID: FreeConsole.ID, method: FreeConsole.method })
     })
     yield* ctx.provider.transform((providers) => {
+      if (!freeOpen(Date.now())) return
       providers.update(FreeConsole.ID, (provider) => {
         provider.name = FreeConsole.NAME
         provider.integrationID = Integration.ID.make(FreeConsole.ID)
@@ -214,7 +218,7 @@ export const Plugin = define({
         provider.settings = { baseURL: FreeConsole.baseURL(), apiKey: "public", provider: FreeConsole.ID }
       })
       providers.models.update(FreeConsole.ID, FreeConsole.MODEL, (model) => {
-        model.name = FreeConsole.modelName(Date.now())
+        model.name = FreeConsole.MODEL_NAME
         model.capabilities = { tools: true, input: ["text"], output: ["text"] }
         model.limit = { context: FreeConsole.CONTEXT, output: FreeConsole.OUTPUT }
       })

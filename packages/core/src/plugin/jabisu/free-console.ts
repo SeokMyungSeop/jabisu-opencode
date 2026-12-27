@@ -11,14 +11,8 @@ import { randomUUID } from "node:crypto"
 export const ID = "jabisu-free"
 export const NAME = "자비수 무료 LLM 콘솔"
 export const MODEL = "jabisu-free"
-/** When the support the name promises ends, in Korean time. */
-const PROMISED = Date.parse("2027-02-01T00:00:00+09:00")
-/**
- * 명상 (2026-12-13): the name says how long the free model is supported, as the account server names its own. Past that
- * day it names no time, since an app that was not updated must not go on telling an old one; whether the console still
- * answers is the console's to say.
- */
-export const modelName = (now: number) => (now < PROMISED ? "자비수 무료 모델(27년 1월까지 지원)" : "자비수 무료 모델")
+// 명상 (2026-12-13): the name says how long the free model is supported, as the account server names its own.
+export const MODEL_NAME = "자비수 무료 모델(27년 1월까지 지원)"
 export const CONTEXT = 400_000
 export const OUTPUT = 32_000
 /** The notice version below; the console asks people to agree again when it needs a newer one. */
@@ -30,7 +24,8 @@ export const NOTICE = [
   "• 무료 모델을 제공하는 회사(해외)가 대화 내용을 보관하거나 AI 학습에 쓸 수 있어요.",
   "• 개인정보, 민감한 정보, 비공개 업무 자료는 넣지 마세요. 넣어서 생기는 문제의 책임은 쓰는 사람에게 있어요.",
   "• 처음 7일은 넉넉하게, 그 뒤로는 하루에 조금씩 계속 쓸 수 있어요. 하루에 쓸 수 있는 양과 1시간에 할 수 있는 질문 수는 정해져 있어요.",
-  "• 원하지 않으면 뒤로 가서 「OpenRouter」에 내 키를 연결해 쓰세요.",
+  "• 무료 모델은 2027년 1월 31일까지 쓸 수 있어요. 2월 1일부터는 닫아요.",
+  "• 원하지 않으면 뒤로 가서 「자비수 계정」으로 로그인하거나 「OpenRouter」에 내 키를 연결해 쓰세요.",
   "• 자세한 안내(기록하는 것, 쓸 수 있는 양): https://sejong-nexus.ai.kr/jabisu-llm",
 ].join("\n")
 

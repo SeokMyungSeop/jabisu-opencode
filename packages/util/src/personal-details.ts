@@ -94,13 +94,16 @@ export function personalDetails(text: string): PersonalDetail[] {
 
 /** One detail's text with its value covered; separators and the word naming it stay, and so does its length. */
 function covered(value: string, kind: PersonalKind) {
-  if (kind !== "secret") return value.replace(/[0-9A-Za-z]/g, "*")
+  if (kind !== "secret") return value.replace(/[0-9A-Za-z]/g, "○")
   const named = /^[^:=\s]*\s*[:=]\s*/.exec(value)?.[0] ?? ""
 
-  return named + value.slice(named.length).replace(/\S/g, "*")
+  return named + value.slice(named.length).replace(/\S/g, "○")
 }
 
-/** The text with every detail covered by stars. Its length stays, so positions in it still hold. */
+/**
+ * The text with every detail covered by 「○」, as public documents do; stars would turn into bold type in an answer that
+ * repeats them. Its length stays, so positions in it still hold.
+ */
 export function coverPersonal(text: string) {
   return personalDetails(text)
     .toReversed()

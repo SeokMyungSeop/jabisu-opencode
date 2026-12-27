@@ -21,6 +21,8 @@ export interface Limits {
   readonly monthlyKrw: number
   /** Free requests left on the OpenRouter account below which the console stops using free models. */
   readonly freeReserve: number
+  /** When the console closes for good, as an ISO time; it answers nobody from then on. */
+  readonly closes: string
 }
 
 export interface Settings {
@@ -72,6 +74,9 @@ export const defaults = (home: string): Settings => ({
     dailyKrw: 1600,
     monthlyKrw: 50_000,
     freeReserve: 50,
+    // 명상's decision, 2026-12-27: free use ends with January 2027 in Korea. The app stops offering it the same moment
+    // (packages/util/src/jabisu-free.ts); this is what tells apps nobody updated.
+    closes: "2027-02-01T00:00:00+09:00",
   },
 })
 

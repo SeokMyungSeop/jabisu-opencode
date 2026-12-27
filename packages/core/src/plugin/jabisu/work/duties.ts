@@ -81,8 +81,8 @@ export interface Trace {
 
 const LOOK = 60
 
-/** The files whose names or text have a duty's words, newest first. */
-export function trace(db: WorkDatabase, duty: Duty): Trace {
+/** The files whose names or text have a duty's words, newest first; `own` are 자비수's notes, which name every duty. */
+export function trace(db: WorkDatabase, duty: Duty, own: (file: string) => boolean = () => false): Trace {
   const found = new Map<string, WorkIndex.Hit>()
 
   for (const name of names(duty)) {
@@ -92,7 +92,7 @@ export function trace(db: WorkDatabase, duty: Duty): Trace {
 
     for (const attempt of tries) {
       if (attempt.length === 0) break
-      const hits = WorkIndex.search(db, { words: attempt, where: "all", limit: LOOK })
+      const hits = WorkIndex.search(db, { words: attempt, where: "all", limit: LOOK }).filter((hit) => !own(hit.path))
 
       for (const hit of hits) if (!found.has(hit.path)) found.set(hit.path, hit)
 

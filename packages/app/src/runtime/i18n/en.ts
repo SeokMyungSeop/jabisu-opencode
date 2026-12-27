@@ -107,7 +107,7 @@ export const dict = {
   "dialog.provider.openai.note": "GPT models for fast, capable general AI tasks",
   "dialog.provider.google.note": "Gemini models for fast, structured responses",
   "dialog.provider.openrouter.note": "Access all supported models from one provider",
-  "dialog.provider.jabisuFree.note": "No key needed · free to start",
+  "dialog.provider.jabisuFree.note": "No key needed · free through January 31, 2027",
   "dialog.provider.jabisuAccount.note": "Sign in, no key needed · continue conversations on your other PCs",
   "dialog.provider.vercel.note": "Unified access to AI models with smart routing",
 
@@ -1083,7 +1083,7 @@ export const dict = {
     "The message goes to the company behind the AI model you chose, most often in another country.",
   "jabisu.personal.item": "{{name}}: {{count}}",
   "jabisu.personal.note":
-    "Covering turns numbers and letters into stars (*). 자비수 looked on this PC only; it misses some things, such as names, and does not look inside attached files.",
+    "Covering turns numbers and letters into circles (○). 자비수 looked on this PC only; it misses some things, such as names, and does not look inside attached files.",
   "jabisu.personal.cover": "Cover and send",
   "jabisu.personal.send": "Send as it is",
   "jabisu.personal.setting.title": "Look for personal details before sending",
@@ -1177,7 +1177,7 @@ export const dict = {
   "jabisu.start.account": "Sign in with a 자비수 account",
   "jabisu.start.account.note": "Use AI models without a key, and continue conversations on your other PCs.",
   "jabisu.start.free": "Try it without signing in",
-  "jabisu.start.free.note": "Start right away with a free model.",
+  "jabisu.start.free.note": "Start right away with a free model, through January 31, 2027.",
   "jabisu.start.key": "Connect with my own key",
   "jabisu.start.key.note": "For a key from OpenRouter or another provider.",
   "jabisu.nav.account.title": "자비수 account",

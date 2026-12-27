@@ -68,8 +68,10 @@ const cases: Array<[SessionFailure, Advice]> = [
   ],
 ]
 
+const JANUARY = Date.parse("2027-01-15T12:00:00+09:00")
+
 test.each(cases)("advises on %o", (failure, advice) => {
-  expect(advise(failure)).toEqual(advice)
+  expect(advise(failure, JANUARY)).toEqual(advice)
 })
 
 test("has nothing to add for failures it does not know", () => {
@@ -80,4 +82,18 @@ test("has nothing to add for failures it does not know", () => {
 test("treats a rejected permission as the user's choice", () => {
   expect(deliberate({ type: "permission.rejected", message: "The user rejected" })).toBe(true)
   expect(deliberate({ type: "provider.auth", message: "User not found." })).toBe(false)
+})
+
+test("says the free model is over once it is, whatever went wrong", () => {
+  const february = Date.parse("2027-02-01T00:00:00+09:00")
+  const ended = { id: "free-console.ended", settings: "providers" } as const
+  expect(advise({ type: "provider.transport", message: "fetch failed", provider: "jabisu-free" }, february)).toEqual(
+    ended,
+  )
+  expect(advise({ type: "provider.no-route", message: "no such model", provider: "jabisu-free" }, february)).toEqual(
+    ended,
+  )
+  expect(advise({ type: "provider.transport", message: "fetch failed", provider: "openrouter" }, february)?.id).toBe(
+    "network",
+  )
 })

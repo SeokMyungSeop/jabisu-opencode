@@ -50,11 +50,20 @@ export const freeAllowance = (trialDay: number, limits: Limits) =>
 export const ended = (trialDay: number, limits: Limits) =>
   trialDay >= limits.trialDays.length && limits.afterTrialKrw <= 0
 
+/** Whether the console has closed for good. */
+export const closed = (now: number, limits: Limits) => now >= Date.parse(limits.closes)
+
 export function decide(at: Situation, limits: Limits): Decision {
   // Every limit here lasts minutes to a day, or needs the person to act, so none is worth retrying.
   const refuse = (refusal: Refusal): Decision => ({ allow: false, final: true, ...refusal })
   const untilMidnight = Math.ceil((at.midnight - at.now) / 1000)
 
+  if (closed(at.now, limits))
+    return refuse({
+      status: 410,
+      type: "jabisu_free_ended",
+      message: `자비수 무료 모델은 2027년 1월 31일로 끝났어요. 써 주셔서 고마워요. 「자비수 계정」으로 로그인하거나 공급자 연결에서 「내 OpenRouter 키」를 연결하면 이어서 쓸 수 있어요.`,
+    })
   if (!at.open)
     return refuse({
       status: 503,

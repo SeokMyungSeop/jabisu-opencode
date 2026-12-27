@@ -113,3 +113,12 @@ test("the remaining share is told in words only", () => {
     "오늘 몫을 다 썼어요",
   )
 })
+
+test("the console answers through January 2027 in Korea, then thanks everyone and names the ways on", () => {
+  const at = (time: string) => decide({ ...base, now: Date.parse(time) }, limits)
+  assert.equal(at("2027-01-31T23:59:59+09:00").allow, true)
+  const ended = at("2027-02-01T00:00:00+09:00")
+  assert.equal(!ended.allow && ended.type, "jabisu_free_ended")
+  assert.equal(!ended.allow && ended.final, true)
+  assert.match(ended.allow ? "" : ended.message, /자비수 계정.*OpenRouter 키/)
+})

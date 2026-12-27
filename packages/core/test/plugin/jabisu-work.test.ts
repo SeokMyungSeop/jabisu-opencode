@@ -287,6 +287,14 @@ describe("업무 카드", () => {
       expect((yield* tool.execute({})).output.state).toBe("no-profile")
 
       yield* write(WorkProfile.file({ home }), PROFILE)
+      // 자비수's own folder is indexed too; its notes name every duty and count for none.
+      yield* write(path.join(WorkProfile.cards({ home }), "과학벨트.md"), "과학벨트 기능지구 업무 카드")
+      WorkIndex.track(db, [
+        { folder: WorkProfile.folder({ home }), role: "jabisu" },
+        { folder, role: "saved" },
+      ])
+      yield* WorkIndex.scan(db, WorkProfile.folder({ home }))
+      yield* indexAll(db)
       const all = yield* tool.execute({})
       expect(all.output.duties.map((duty) => [duty.name, duty.files])).toEqual([
         ["디지털헬스케어 실증사업 지원", 3],
