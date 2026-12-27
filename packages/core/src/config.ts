@@ -386,13 +386,21 @@ export const layer = (options?: Options) =>
           const filepath =
             (yield* Effect.filter(candidates, fs.isFile)).at(-1) ?? path.join(directory, "opencode.jsonc")
           const text = (yield* fs.readFileStringSafe(filepath)) ?? "{}\n"
+          const fields = [
+            ...(patch.shell === undefined ? [] : [{ path: ["shell"], value: patch.shell }]),
+            ...(patch.compaction === undefined ? [] : [{ path: ["compaction", "auto"], value: patch.compaction.auto }]),
+          ]
           const updated = yield* Effect.try({
             try: () =>
-              applyEdits(
+              fields.reduce(
+                (current, field) =>
+                  applyEdits(
+                    current,
+                    modify(current, field.path, field.value ?? undefined, {
+                      formattingOptions: { tabSize: 2, insertSpaces: true },
+                    }),
+                  ),
                 text,
-                modify(text, ["shell"], patch.shell ?? undefined, {
-                  formattingOptions: { tabSize: 2, insertSpaces: true },
-                }),
               ),
             catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
           })

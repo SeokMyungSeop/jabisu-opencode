@@ -91,6 +91,20 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
     expect(text).toContain('"model": "provider/model"')
     expect(text).toContain('"shell": "/bin/zsh"')
 
+    // Each field is changed on its own; null takes it out again.
+    const patch = (body: unknown) =>
+      Effect.promise(() =>
+        fetch(new URL("/api/experimental/config", server.base), {
+          method: "PATCH",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }).then(() => fs.readFile(config, "utf8")),
+      )
+    const off = yield* patch({ compaction: { auto: false } })
+    expect(off).toContain('"auto": false')
+    expect(off).toContain('"shell": "/bin/zsh"')
+    expect(yield* patch({ compaction: { auto: null } })).not.toContain('"auto"')
+
     const shells = yield* Effect.promise(() =>
       fetch(new URL("/api/config/shell", server.base), { headers: server.headers }),
     )

@@ -58,7 +58,10 @@ const setup: Setup<typeof definition> = (ctx) => {
       return ctx.t("tidy.section")
     },
     get entries() {
-      return [{ id: "settings-tidy-ask", title: ctx.t("tidy.ask.title") }]
+      return [
+        { id: "settings-tidy-ask", title: ctx.t("tidy.ask.title") },
+        { id: "settings-tidy-auto", title: ctx.t("tidy.auto.title") },
+      ]
     },
     render: () => (
       <Suspense>

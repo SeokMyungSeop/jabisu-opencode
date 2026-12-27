@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show, startTransition, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, startTransition, type JSX } from "solid-js"
 import { Schema } from "effect"
 import { useQuery } from "@tanstack/solid-query"
 import type { SessionInfo } from "@opencode/client/promise"
@@ -440,6 +440,25 @@ export function WorkroomNav() {
         if (!was || open) return
         void marks.refetch()
         void who.refetch()
+      },
+      { defer: true },
+    ),
+  )
+
+  // A turn that ends here goes up a moment later: look twice soon after, instead of at the next turn of the clock.
+  const busy = createMemo(
+    () =>
+      rooms()
+        .flatMap((room) => room.sessions)
+        .filter((session) => working(session.id)).length,
+  )
+  createEffect(
+    on(
+      busy,
+      (now, before) => {
+        if (before === undefined || now >= before) return
+        const looks = [1_500, 4_000].map((after) => setTimeout(() => void marks.refetch(), after))
+        onCleanup(() => looks.forEach(clearTimeout))
       },
       { defer: true },
     ),

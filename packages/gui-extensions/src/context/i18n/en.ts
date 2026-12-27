@@ -88,5 +88,9 @@ export default {
   "tidy.section": "Long conversations",
   "tidy.ask.title": "Ask before a conversation fills up",
   "tidy.ask.description":
-    "At 70% of the model's limit, ask whether to tidy the conversation now. It is tidied by itself near 85% either way.",
+    "Asks near 70% of what the model takes in whether to tidy the conversation now; on a small model, earlier.",
+  "tidy.auto.title": "Tidy a full conversation by itself",
+  "tidy.auto.description":
+    "Near 85% the earlier part becomes a summary and the conversation goes on. When this is off, answers stop once it is full; tidy it yourself or start a new one.",
+  "tidy.auto.failed": "Couldn't change the setting",
 }

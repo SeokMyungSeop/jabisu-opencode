@@ -85,6 +85,9 @@ export default {
   "tidy.failed": "대화를 정리하지 못했어요",
   "tidy.section": "긴 대화",
   "tidy.ask.title": "대화가 길어지면 정리할지 묻기",
-  "tidy.ask.description":
-    "대화가 모델 한도의 70%쯤 차면 지금 정리할지 물어요. 묻지 않아도 85%쯤에서는 알아서 정리해요.",
+  "tidy.ask.description": "대화가 모델 한도의 70%쯤 차면 지금 정리할지 물어요. 작은 모델에서는 더 일찍 물어요.",
+  "tidy.auto.title": "가득 차면 알아서 정리하기",
+  "tidy.auto.description":
+    "한도의 85%쯤에서 앞부분을 요약으로 바꿔 이어 가요. 끄면 대화가 가득 찼을 때 답이 멈추니, 그때 직접 정리하거나 새 대화를 열어야 해요.",
+  "tidy.auto.failed": "설정을 바꾸지 못했어요",
 }

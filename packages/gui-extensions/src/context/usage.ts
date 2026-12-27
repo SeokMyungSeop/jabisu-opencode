@@ -49,6 +49,7 @@ export function createSessionUsage(session: Accessor<MountedSession>) {
       usage: limit ? Math.round((total / limit) * 100) : null,
       /** The share, in percent, of what the model takes in before the engine tidies by itself; the notice asks by it. */
       filled: room ? Math.round((total / room) * 100) : null,
+      room,
     }
   })
 

@@ -25,6 +25,7 @@ export function TidyNotice(props: { session: MountedSession; compact: () => Prom
 
     return asks({
       usage: context()?.filled,
+      room: context()?.room,
       off: ctx.stores.tidy.value.off === true,
       answered: answer().value ? answer().value?.answered === true : undefined,
       child: !!data().get(id)?.parentID,

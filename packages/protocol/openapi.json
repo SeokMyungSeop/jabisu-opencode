@@ -17580,9 +17580,25 @@
                 "type": "null"
               }
             ]
+          },
+          "compaction": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["auto"],
+            "additionalProperties": false
           }
         },
-        "required": ["shell"],
         "additionalProperties": false
       },
       "Config.Plugin.EntryEncoded": {
