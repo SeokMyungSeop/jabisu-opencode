@@ -76,6 +76,7 @@ export const files = Effect.fn("JabisuSkills.files")(function* (deps: Dependenci
   // The admin-docs builder finds the bundled hwpx skill through the bundles folder when it runs from a user's copy.
   const filled: Readonly<Record<string, (text: string) => string>> = {
     "work-profile/SKILL.md": (text) => text.replaceAll("__JABISU_WORK_PROFILE__", WorkProfile.file(deps.global)),
+    "work-card/SKILL.md": (text) => text.replaceAll("__JABISU_WORK_CARDS__", WorkProfile.cards(deps.global)),
     "admin-docs/scripts/make_admin_doc.py": (text) =>
       text.replaceAll("__JABISU_BUNDLES__", path.join(deps.global.cache, "skills")),
   }

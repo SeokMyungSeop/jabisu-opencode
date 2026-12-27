@@ -79,9 +79,10 @@ import file71 from "./skills/sketchy-explain/SKILL.md" with { type: "text" }
 import file72 from "./skills/tdd/SKILL.md" with { type: "text" }
 import file73 from "./skills/tdd/mocking.md" with { type: "text" }
 import file74 from "./skills/tdd/tests.md" with { type: "text" }
-import file75 from "./skills/work-profile/SKILL.md" with { type: "text" }
-import file76 from "./skills/xlsx/SKILL.md" with { type: "text" }
-import file77 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
+import file75 from "./skills/work-card/SKILL.md" with { type: "text" }
+import file76 from "./skills/work-profile/SKILL.md" with { type: "text" }
+import file77 from "./skills/xlsx/SKILL.md" with { type: "text" }
+import file78 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
 
 /** Each bundled skill file by its path under the skills folder, as text or as the path of an embedded file. */
 export const files: ReadonlyArray<{ readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }> = [
@@ -160,7 +161,8 @@ export const files: ReadonlyArray<{ readonly path: string; readonly text: string
   { path: "tdd/SKILL.md", text: String(file72) },
   { path: "tdd/mocking.md", text: String(file73) },
   { path: "tdd/tests.md", text: String(file74) },
-  { path: "work-profile/SKILL.md", text: String(file75) },
-  { path: "xlsx/SKILL.md", text: String(file76) },
-  { path: "xlsx/scripts/csv2xlsx.py", text: String(file77) },
+  { path: "work-card/SKILL.md", text: String(file75) },
+  { path: "work-profile/SKILL.md", text: String(file76) },
+  { path: "xlsx/SKILL.md", text: String(file77) },
+  { path: "xlsx/scripts/csv2xlsx.py", text: String(file78) },
 ]

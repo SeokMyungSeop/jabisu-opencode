@@ -353,6 +353,7 @@ describe("JabisuPlugin.Plugin", () => {
           "research-helper",
           "sketchy-explain",
           "tdd",
+          "work-card",
           "work-profile",
           "xlsx",
         ])

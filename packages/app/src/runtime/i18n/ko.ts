@@ -964,6 +964,9 @@ export const dict = {
   "jabisu.starter.law.label": "법령 찾기",
   "jabisu.starter.law.frame":
     "법령을 찾아 주세요.\n- 궁금한 것: (예: 공무원 국내 출장 여비는 어떤 규정을 따르나요?)\n- 어디에 쓰나요: (예: 출장비 정산 공문의 근거)\n- 어떤 모양으로: (예: 근거 조문 원문과 쉬운 설명, 우리 지역 조례도 함께)",
+  "jabisu.starter.duties.label": "내 업무 한눈에",
+  "jabisu.starter.duties.frame":
+    "내 업무를 한눈에 보여 주세요.\n- 먼저 볼 업무: (예: 전부, 또는 업무 이름 하나)\n- 하고 싶은 것: (예: 어디까지 했는지 보고 이어서 하기, 업무 카드로 정리하기)",
   "jabisu.starter.automation.label": "반복 업무 자동화",
   "jabisu.starter.automation.frame":
     "반복 업무를 자동으로 처리해 주세요.\n- 줄이고 싶은 일: (예: 매달 엑셀 30개를 한 장으로 합치기)\n- 쓰는 파일: (예: 문서\\예산\\월별 집계 폴더의 .xlsx)\n- 원하는 결과: (예: 합친 엑셀 한 장과 부서별 합계)\n- 얼마나 자주: (예: 매달 한 번)",

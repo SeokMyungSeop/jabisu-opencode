@@ -1,9 +1,11 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect } from "effect"
 import { openWorkDatabase } from "#jabisu-work-database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { WorkCard } from "@opencode/core/plugin/jabisu/work/card-tool"
+import { WorkDuties } from "@opencode/core/plugin/jabisu/work/duties"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { WorkSearch } from "@opencode/core/plugin/jabisu/work/search-tool"
@@ -51,7 +53,10 @@ describe("WorkIndex", () => {
     Effect.gen(function* () {
       const { folder, db } = yield* setup
 
-      yield* write(path.join(folder, "디지털헬스케어", "중간보고(안).txt"), "AI기반 디지털헬스케어서비스 실증사업 중간 점검 결과")
+      yield* write(
+        path.join(folder, "디지털헬스케어", "중간보고(안).txt"),
+        "AI기반 디지털헬스케어서비스 실증사업 중간 점검 결과",
+      )
       yield* write(path.join(folder, "과학벨트 기본계획.md"), "과학벨트 기능지구 육성 계획과 가속기 산업 클러스터")
       yield* write(path.join(folder, "사진.png"), "not a document")
       yield* write(path.join(folder, "~$잠금 파일.docx"), "office lock file")
@@ -108,7 +113,9 @@ describe("WorkIndex", () => {
 
       yield* write(report, "고친 내용입니다")
       yield* WorkIndex.change(db, folder, report)
-      expect(db.get<{ text_state: string }>("select text_state from files where path = ?", report)?.text_state).toBe("pending")
+      expect(db.get<{ text_state: string }>("select text_state from files where path = ?", report)?.text_state).toBe(
+        "pending",
+      )
       yield* indexAll(db)
       expect(names(WorkIndex.search(db, { words: ["고친"], where: "content", limit: 5 }))).toEqual(["보고서.txt"])
       expect(WorkIndex.search(db, { words: ["첫"], where: "content", limit: 5 })).toEqual([])
@@ -177,7 +184,9 @@ describe("WorkIndex", () => {
       expect(after.content).toContain(path.join(folder, "공문.txt"))
       expect(after.content).toContain("saved work")
 
-      const empty = yield* WorkSearch.tool({ data: (yield* tmpdirScoped()).path, config: global.config }).execute({ query: "실증사업" })
+      const empty = yield* WorkSearch.tool({ data: (yield* tmpdirScoped()).path, config: global.config }).execute({
+        query: "실증사업",
+      })
       expect(empty.content).toContain("Settings → Preferences (환경 설정) → 업무 비서")
     }),
   )
@@ -196,7 +205,10 @@ describe("WorkSettings", () => {
       expect(yield* WorkSettings.read(deps)).toEqual({ received: [], saved: [] })
       expect(yield* WorkSettings.roots(deps)).toEqual([])
 
-      const saved = yield* WorkSettings.write(deps, { received: [downloads, `${downloads}\\`], saved: [work, downloads, jabisu] })
+      const saved = yield* WorkSettings.write(deps, {
+        received: [downloads, `${downloads}\\`],
+        saved: [work, downloads, jabisu],
+      })
       expect(saved).toEqual({ received: [downloads], saved: [work] })
       expect(yield* WorkSettings.read(deps)).toEqual(saved)
 
@@ -219,6 +231,82 @@ describe("WorkSettings", () => {
         ["세종 메신저 받은 파일", "messenger"],
         ["카카오톡 받은 파일", "messenger"],
       ])
+    }),
+  )
+})
+
+const PROFILE = `# 내 업무
+
+- 소속: 어느 시 어느 과
+
+## 주업무
+- 디지털헬스케어 실증사업 지원 (2026-03-01~)
+  - 스마트병원 구축
+- 과학벨트 기능지구 업무 (2026-09-01~)
+
+## 대행
+- 내가 대신하는 업무: 행정7급 — 물품 구매
+- 나를 대신하는 사람: 행정7급
+
+## 관련 업무 (확인한 회색지대)
+- (아직 없음)
+
+## 지난 업무
+- 전통시장 상품권 (2025-01-01~2026-02-28)
+`
+
+describe("업무 카드", () => {
+  test("reads the duties a person has now from the profile", () => {
+    expect(WorkDuties.parse(PROFILE)).toEqual([
+      { kind: "main", name: "디지털헬스케어 실증사업 지원", parts: ["스마트병원 구축"] },
+      { kind: "main", name: "과학벨트 기능지구 업무", parts: [] },
+      { kind: "cover", name: "행정7급 — 물품 구매", parts: [] },
+    ])
+    expect(WorkDuties.core("2026년 디지털헬스케어 실증사업 지원 계획(안)")).toEqual(["디지털헬스케어", "실증사업"])
+  })
+
+  it.live("finds each duty's files, what comes back, and subjects no duty names", () =>
+    Effect.gen(function* () {
+      const { folder, global, db } = yield* setup
+      const home = (yield* tmpdirScoped()).path
+      const now = Date.now()
+      const ago = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000)
+
+      yield* write(path.join(folder, "디지털헬스케어 실증사업 협약서.txt"), "협약", ago(3))
+      yield* write(path.join(folder, "스마트병원 구축 11월 정산내역.txt"), "정산", ago(40))
+      yield* write(path.join(folder, "스마트병원 구축 12월 정산내역.txt"), "정산", ago(5))
+      yield* write(path.join(folder, "메모.txt"), "과학벨트 기능지구 입주 기업 면담", ago(2))
+      for (const [index, name] of ["감염병 대응 회의자료", "감염병 물품 현황", "감염병 비상연락 체계"].entries())
+        yield* write(path.join(folder, `${name}.txt`), "내용", ago(index + 1))
+      yield* write(path.join(folder, "감염병 예전 자료.txt"), "내용", ago(200))
+      yield* WorkIndex.scan(db, folder)
+      yield* indexAll(db)
+
+      const fsUtil = yield* FSUtil.Service
+      const tool = WorkCard.tool({ fs: fsUtil, global: { ...global, home } })
+      expect((yield* tool.execute({})).output.state).toBe("no-profile")
+
+      yield* write(WorkProfile.file({ home }), PROFILE)
+      const all = yield* tool.execute({})
+      expect(all.output.duties.map((duty) => [duty.name, duty.files])).toEqual([
+        ["디지털헬스케어 실증사업 지원", 3],
+        ["과학벨트 기능지구 업무", 1],
+        ["행정7급 — 물품 구매", 1],
+      ])
+      // Named by three documents of the last three months, and by no duty.
+      expect(all.output.unclaimed).toMatchObject([{ word: "감염병", files: 3 }])
+      expect(all.output.repeats).toMatchObject([{ name: "스마트병원 구축 정산내역", months: { length: 2 } }])
+      expect(all.content).toContain("let the user confirm")
+
+      const one = yield* tool.execute({ duty: "과학 벨트" })
+      expect(one.output.duties.map((duty) => duty.recent.map((file) => path.basename(file.path)))).toEqual([
+        ["메모.txt"],
+      ])
+      expect(one.output.unclaimed).toEqual([])
+      expect((yield* tool.execute({ duty: "없는 업무" })).output).toMatchObject({
+        state: "no-duty",
+        duties: { length: 3 },
+      })
     }),
   )
 })

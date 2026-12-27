@@ -67,6 +67,9 @@ describe("JabisuSkills", () => {
 
       expect(skill).toContain(path.join(home, "Documents", "자비수 업무", "내 업무.md"))
       expect(skill).not.toContain("__JABISU_WORK_PROFILE__")
+      const cards = all.find((file) => file.path === "work-card/SKILL.md")?.content
+      expect(cards).toContain(path.join(home, "Documents", "자비수 업무", "업무 카드"))
+      expect(cards).not.toContain("__JABISU_WORK_CARDS__")
     }),
   )
 

@@ -41,6 +41,7 @@ import { SourceSearch } from "./jabisu/source-search.js"
 import { OpenRouter } from "../tool/openrouter.js"
 import { Brought } from "./jabisu/work/brought.js"
 import { WorkProfile } from "./jabisu/work/profile.js"
+import { WorkCard } from "./jabisu/work/card-tool.js"
 import { WorkSearch } from "./jabisu/work/search-tool.js"
 
 // 자비수(諮備秀) ships six of Matt Pocock's skills (mattpocock/skills 1.3.1, MIT — jabisu/LICENSE.mattpocock-skills),
@@ -358,7 +359,10 @@ export const Plugin = define({
     }
 
     // Every session can find files in the work folders the user chose; the server's indexer keeps them indexed.
-    yield* ctx.tool.transform((editor) => editor.add(WorkSearch.tool(global)))
+    yield* ctx.tool.transform((editor) => {
+      editor.add(WorkSearch.tool(global))
+      editor.add(WorkCard.tool({ fs, global }))
+    })
 
     // Every session can look up laws in the official database and check the articles an answer cites. A comparison
     // table it is asked to save is written like any edit, with the same approval.

@@ -1119,6 +1119,9 @@ export const dict = {
   "jabisu.starter.law.label": "Find a law",
   "jabisu.starter.law.frame":
     "Please find the law.\n- Question: (e.g. which rule covers domestic travel expenses for officials?)\n- For: (e.g. the basis for a travel expense memo)\n- Shape: (e.g. the article's text with a plain explanation, local ordinances too)",
+  "jabisu.starter.duties.label": "My duties at a glance",
+  "jabisu.starter.duties.frame":
+    "Show me my duties at a glance.\n- Which first: (e.g. all of them, or one duty's name)\n- What I want: (e.g. see where I left off and go on, or put it on a card)",
   "jabisu.starter.automation.label": "Automate a chore",
   "jabisu.starter.automation.frame":
     "Please automate a repeated task.\n- The chore: (e.g. merging 30 spreadsheets into one every month)\n- Files: (e.g. the .xlsx files in Documents\\Budget\\Monthly)\n- Result: (e.g. one merged sheet with totals per team)\n- How often: (e.g. once a month)",

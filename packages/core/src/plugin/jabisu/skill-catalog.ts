@@ -60,6 +60,12 @@ export const ENTRIES: Readonly<Record<string, Entry>> = {
     keywords: ["업무 프로필", "사무분장", "업무분장", "담당 업무", "인사이동"],
     on: true,
   },
+  "work-card": {
+    title: "업무 카드",
+    summary: "업무 하나에 딸린 파일·되풀이되는 일·다음 할 일을 한 장으로 모으고, 그 업무를 다시 시작하게 도와요",
+    keywords: ["업무 카드", "내 업무 한눈에", "업무 시작하자", "어디까지 했지", "무슨 일을 하고 있지"],
+    on: true,
+  },
   "craft-apps": {
     title: "Craft 앱으로 편집",
     summary: "PC에 깔린 Craft 앱으로 영상·소리·사진·PDF를 편집해요",
