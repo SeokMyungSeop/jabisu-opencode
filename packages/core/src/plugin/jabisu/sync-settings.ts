@@ -275,7 +275,11 @@ const answer = Effect.fn("JabisuSyncSettings.answer")(function* (
   )
 })
 
-/** Turns keeping on for this PC, agreeing to the notice, or off; turning it off keeps what the server has. */
+/**
+ * Turns keeping on for this PC, agreeing to the notice, or off; turning it off keeps what the server has. An office PC
+ * keeps only the 작업실 moved there, so with none it is told to move one; with some, this starts them again after
+ * everything was removed on the web.
+ */
 export const turn = Effect.fn("JabisuSyncSettings.turn")(function* (deps: Dependencies, on: boolean) {
   const account = yield* deps.account
   if (!account) return yield* new SettingsError({ reason: "자비수 계정에 먼저 연결해 주세요." })
@@ -283,8 +287,11 @@ export const turn = Effect.fn("JabisuSyncSettings.turn")(function* (deps: Depend
     yield* JabisuSync.lock.withPermit(deps.storage.remove(JabisuSync.keys.consent(account.accountID)))
     return yield* status(deps)
   }
-  if ((yield* JabisuSync.pc(deps.storage))?.kind !== "home")
-    return yield* new SettingsError({ reason: "사무실 PC에서는 대화를 올리지 않아요. 먼저 「내 PC」로 바꿔 주세요." })
+  const office = (yield* JabisuSync.pc(deps.storage))?.kind !== "home"
+  if (office && (yield* JabisuSync.rooms(deps.storage, account.accountID)).length === 0)
+    return yield* new SettingsError({
+      reason: "사무실 PC는 고른 작업실만 올려요. 작업실 ⋯ 메뉴에서 「내 클라우드로 이동」을 눌러 주세요.",
+    })
   const refused = yield* JabisuSync.lock
     .withPermit(JabisuSync.agree(deps, account))
     .pipe(Effect.mapError(() => new SettingsError({ reason: "서버에 닿지 않아요. 잠시 뒤 다시 해 주세요." })))

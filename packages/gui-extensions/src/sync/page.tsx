@@ -284,26 +284,29 @@ export default function SyncPage() {
                         {ctx.t("kind.to-home")}
                       </Button>
                     </Row>
+                    <Show when={current().on || current().stopped}>
+                      <Vault vault={current().vault} web={current().web} />
+                    </Show>
+                  </div>
+                </Show>
+
+                <Show when={current().stopped}>
+                  <div data-component="settings-list">
+                    <Row title={ctx.t("stopped.title")} description={ctx.t("stopped.description")}>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="neutral"
+                        disabled={act.isPending}
+                        onClick={() => void turnOn(current().notice)}
+                      >
+                        {ctx.t("stopped.action")}
+                      </Button>
+                    </Row>
                   </div>
                 </Show>
 
                 <Show when={current().kind === "home"}>
-                  <Show when={current().stopped}>
-                    <div data-component="settings-list">
-                      <Row title={ctx.t("stopped.title")} description={ctx.t("stopped.description")}>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="neutral"
-                          disabled={act.isPending}
-                          onClick={() => void turnOn(current().notice)}
-                        >
-                          {ctx.t("stopped.action")}
-                        </Button>
-                      </Row>
-                    </div>
-                  </Show>
-
                   <div data-component="settings-list">
                     <Show when={!current().stopped}>
                       <Row title={ctx.t("turn.title")} description={ctx.t("turn.description")}>
@@ -325,119 +328,95 @@ export default function SyncPage() {
                         {ctx.t("kind.to-office")}
                       </Button>
                     </Row>
-                    <Row
-                      title={ctx.t("vault.title")}
-                      description={
-                        current().vault
-                          ? ctx.t("vault.description", {
-                              count: current().vault?.conversations ?? 0,
-                              used: bytes(current().vault?.used ?? 0),
-                              limit: bytes(current().vault?.limit ?? 0),
-                            })
-                          : ctx.t("vault.unknown")
-                      }
-                    >
-                      <Show when={current().web}>
-                        {(web) => (
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            onClick={() => ctx.system.openExternal(web())}
-                          >
-                            {ctx.t("vault.open")}
-                          </Button>
-                        )}
-                      </Show>
+                    <Vault vault={current().vault} web={current().web} />
+                  </div>
+                </Show>
+
+                <Show when={current().on && !current().scanned}>
+                  <div data-component="settings-list" data-action="settings-sync-scan">
+                    <Row title={ctx.t("scan.title")} description={ctx.t("scan.description")}>
+                      <Button type="button" size="small" variant="ghost" onClick={() => void refetch()}>
+                        {ctx.t("scan.refresh")}
+                      </Button>
                     </Row>
                   </div>
+                </Show>
 
-                  <Show when={current().on && !current().scanned}>
-                    <div data-component="settings-list" data-action="settings-sync-scan">
-                      <Row title={ctx.t("scan.title")} description={ctx.t("scan.description")}>
-                        <Button type="button" size="small" variant="ghost" onClick={() => void refetch()}>
-                          {ctx.t("scan.refresh")}
-                        </Button>
-                      </Row>
-                    </div>
-                  </Show>
-
-                  <Show when={current().on && current().held.length > 0}>
-                    <div data-component="settings-list" data-action="settings-sync-held">
-                      <Row
-                        title={ctx.t("held.title", { count: current().held.length })}
-                        description={ctx.t("held.description")}
+                <Show when={current().on && current().held.length > 0}>
+                  <div data-component="settings-list" data-action="settings-sync-held">
+                    <Row
+                      title={ctx.t("held.title", { count: current().held.length })}
+                      description={ctx.t("held.description")}
+                    >
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        disabled={act.isPending}
+                        onClick={() => toggleAll(current().held)}
                       >
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="ghost"
-                          disabled={act.isPending}
-                          onClick={() => toggleAll(current().held)}
-                        >
-                          {all(current().held) ? ctx.t("held.none") : ctx.t("held.all")}
-                        </Button>
-                      </Row>
-                      <For each={current().held}>
-                        {(item) => (
-                          <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
-                            <Checkbox
-                              hideLabel
-                              checked={picked().has(item.id)}
-                              disabled={act.isPending}
-                              onChange={(checked) => pick(item.id, checked)}
-                            >
-                              {ctx.t("held.pick", { title: title(item) })}
-                            </Checkbox>
-                          </Row>
-                        )}
-                      </For>
-                      <Row
-                        title={ctx.t("held.decide.title", counts(current().held))}
-                        description={ctx.t("held.decide.description")}
-                      >
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="neutral"
-                          disabled={act.isPending}
-                          onClick={() => void decide(current().held)}
-                        >
-                          {ctx.t("held.decide")}
-                        </Button>
-                      </Row>
-                    </div>
-                  </Show>
-
-                  <Show when={current().on && current().local.length > 0}>
-                    <div data-component="settings-list" data-action="settings-sync-local">
-                      <Row
-                        title={ctx.t("local.title", { count: current().local.length })}
-                        description={ctx.t("local.description")}
-                      />
-                      <For each={current().local}>
-                        {(item) => (
-                          <Row
-                            nested
-                            title={title(item)}
-                            description={`${date(item)} · ${reasons(item)}${item.upload === "no" ? ` · ${ctx.t("reason.never")}` : ""}`}
+                        {all(current().held) ? ctx.t("held.none") : ctx.t("held.all")}
+                      </Button>
+                    </Row>
+                    <For each={current().held}>
+                      {(item) => (
+                        <Row nested title={title(item)} description={`${date(item)} · ${reasons(item)}`}>
+                          <Checkbox
+                            hideLabel
+                            checked={picked().has(item.id)}
+                            disabled={act.isPending}
+                            onChange={(checked) => pick(item.id, checked)}
                           >
-                            <Show when={item.upload !== "no"}>
-                              <Button
-                                type="button"
-                                size="small"
-                                variant="ghost"
-                                disabled={act.isPending}
-                                onClick={() => void upload(item)}
-                              >
-                                {ctx.t("local.upload")}
-                              </Button>
-                            </Show>
-                          </Row>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
+                            {ctx.t("held.pick", { title: title(item) })}
+                          </Checkbox>
+                        </Row>
+                      )}
+                    </For>
+                    <Row
+                      title={ctx.t("held.decide.title", counts(current().held))}
+                      description={ctx.t("held.decide.description")}
+                    >
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="neutral"
+                        disabled={act.isPending}
+                        onClick={() => void decide(current().held)}
+                      >
+                        {ctx.t("held.decide")}
+                      </Button>
+                    </Row>
+                  </div>
+                </Show>
+
+                <Show when={current().on && current().local.length > 0}>
+                  <div data-component="settings-list" data-action="settings-sync-local">
+                    <Row
+                      title={ctx.t("local.title", { count: current().local.length })}
+                      description={ctx.t("local.description")}
+                    />
+                    <For each={current().local}>
+                      {(item) => (
+                        <Row
+                          nested
+                          title={title(item)}
+                          description={`${date(item)} · ${reasons(item)}${item.upload === "no" ? ` · ${ctx.t("reason.never")}` : ""}`}
+                        >
+                          <Show when={item.upload !== "no"}>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="ghost"
+                              disabled={act.isPending}
+                              onClick={() => void upload(item)}
+                            >
+                              {ctx.t("local.upload")}
+                            </Button>
+                          </Show>
+                        </Row>
+                      )}
+                    </For>
+                  </div>
                 </Show>
               </Show>
             )}
@@ -445,6 +424,34 @@ export default function SyncPage() {
         </div>
       </div>
     </>
+  )
+}
+
+/** What 「내 클라우드」 keeps now, with the way to see it on the web. */
+function Vault(props: Pick<JabisuSyncRpc.Status, "vault" | "web">) {
+  const ctx = useExtension<typeof definition>()
+
+  return (
+    <Row
+      title={ctx.t("vault.title")}
+      description={
+        props.vault
+          ? ctx.t("vault.description", {
+              count: props.vault.conversations,
+              used: bytes(props.vault.used),
+              limit: bytes(props.vault.limit),
+            })
+          : ctx.t("vault.unknown")
+      }
+    >
+      <Show when={props.web}>
+        {(web) => (
+          <Button type="button" size="small" variant="ghost" onClick={() => ctx.system.openExternal(web())}>
+            {ctx.t("vault.open")}
+          </Button>
+        )}
+      </Show>
+    </Row>
   )
 }
 

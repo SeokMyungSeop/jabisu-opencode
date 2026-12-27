@@ -55,7 +55,8 @@ export function MoveToCloudDialog(props: {
   const [picked, setPicked] = createSignal<ReadonlySet<string>>()
   const [agreed, setAgreed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
-  const [showNotice, setShowNotice] = createSignal(false)
+  // Open from the start: ticking the box below agrees to it. The person may fold it away.
+  const [showNotice, setShowNotice] = createSignal(true)
 
   const items = () => looked()?.items ?? []
   const chosen = () => picked() ?? firstPicks(items())
@@ -175,7 +176,12 @@ export function MoveToCloudDialog(props: {
             {language.t(showNotice() ? "jabisu.move.notice.hide" : "jabisu.move.notice.show")}
           </button>
           <Show when={showNotice()}>
-            <p class="whitespace-pre-line text-[12px] text-v2-text-text-faint">{looked()?.notice}</p>
+            <p
+              tabIndex={0}
+              class="max-h-[160px] overflow-y-auto rounded-[6px] border border-v2-border-border-base px-3 py-2 whitespace-pre-line text-[12px] text-v2-text-text-faint"
+            >
+              {looked()?.notice}
+            </p>
           </Show>
         </div>
         <Checkbox checked={agreed()} disabled={busy()} onChange={(checked) => setAgreed(checked)}>

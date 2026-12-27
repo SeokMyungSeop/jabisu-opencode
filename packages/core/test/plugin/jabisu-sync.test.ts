@@ -1066,6 +1066,29 @@ describe("JabisuSyncSettings", () => {
     expect(puts()).toHaveLength(1)
   })
 
+  test("starts the moved 작업실 of an office PC again after everything was removed on the web", async () => {
+    const OFFICE = { [JabisuSync.keys.pc]: { kind: "office", origin: "pc_office", at: 0 } }
+    const old = conversation({ id: "ses_old", messages: [user("보고서 목차"), answer([said("1. 개요")])] })
+    const { keep, puts, page, storage, record } = setup({ storage: OFFICE, conversations: [old] })
+    expect(refusal(await page.turn(true))).toContain("「내 클라우드로 이동」")
+
+    await page.move({ upload: ["ses_old"], here: [] })
+    expect(puts()).toHaveLength(1)
+    await Effect.runPromise(JabisuSync.stopped(storage, "acct_1"))
+    expect(await page.status()).toMatchObject({ kind: "office", on: false, stopped: true })
+    old.add(user("2장"), answer([said("2. 현황")]))
+    await keep("ses_old")
+    expect(puts()).toHaveLength(1)
+
+    expect(refusal(await page.turn(true))).toBeUndefined()
+    expect(await page.status()).toMatchObject({ kind: "office", on: true, stopped: false })
+    // What was there before stays on this PC, and the page now lists it.
+    await keep("ses_old")
+    expect(record("ses_old")).toMatchObject({ status: "local", reasons: [JabisuSync.WIPED] })
+    expect((await page.status()).local.map((item) => item.id)).toEqual(["ses_old"])
+    expect(puts()).toHaveLength(1)
+  })
+
   test("moves 작업실 only on an office PC", async () => {
     const { page, puts } = setup({ conversations: [conversation({ messages: [user("안녕"), answer([said("네")])] })] })
     expect(refusal(await page.move({ upload: ["ses_one"], here: [] }))).toContain("사무실 PC에서만")
@@ -1127,7 +1150,7 @@ describe("JabisuSyncSettings", () => {
 
     await page.kind("office")
     expect(page.caught()).toBe(2)
-    expect(refusal(await page.turn(true))).toContain("「내 PC」")
+    expect(refusal(await page.turn(true))).toContain("「내 클라우드로 이동」")
     await page.kind("home")
     expect(storage.values.get(JabisuSync.keys.pc)).toMatchObject({ kind: "home", origin: "pc_home" })
   })
