@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { coverPersonal, hasPersonal, personalDetails, stops } from "./personal-details.js"
+import { coverPersonal, hasPersonal, personalDetails, stops, type PersonalKind } from "./personal-details.js"
 
 const kinds = (text: string) => personalDetails(text).map((detail) => detail.kind)
 
@@ -93,7 +93,16 @@ describe("personal details in a message", () => {
   })
 
   test("does not hold a conversation back for a date before an amount or a serial number", () => {
-    expect(kinds("261227 1500000\n240315 3500000\n주문번호 5555555555554444")).toEqual([])
+    const text = "주민참여예산 집행 261227 1500000\n주민자치회 240315 3500000\n법인카드 승인 5555555555554444"
+    for (const kind of ["resident-number", "card"] as const) expect(hasPersonal(kind, text)).toBe(false)
+    expect(hasPersonal("card", "카드번호 5555555555554444")).toBe(true)
+  })
+
+  test("asks about a password written after its type, and not about the type", () => {
+    expect(coverPersonal('const password: string = "hunter2!x"')).not.toContain("hunter2")
+    expect(coverPersonal('login(apiKey?: string | undefined = "a8f3c9")')).not.toContain("a8f3c9")
+    expect(coverPersonal('{ "password": "hunter2!x" }')).not.toContain("hunter2")
+    expect(kinds("type Login = { password: string; secret: undefined }")).toEqual([])
   })
 
   test("does not stop a message for an office's number alone", () => {
@@ -103,4 +112,91 @@ describe("personal details in a message", () => {
     // Covered with the rest all the same.
     expect(coverPersonal("044-300-1234, 010-1234-5678")).not.toMatch(/\d/)
   })
+
+  // 대화 연동 asks with `hasPersonal`. Whatever 1.6.1 held back is still held back; exceptions are for the composer only.
+  test("holds back everything 1.6.1 did", () => {
+    const seeds = [
+      "900101-1234567",
+      "9001011234567",
+      "010-1234-5678",
+      "0.0171428571",
+      "02-123-4567",
+      "044-300-1234",
+      "4111-1111-1111-1111",
+      "2026 4111 1111 1111 1111",
+      "2026\u00a04111 1111 1111 1111",
+      "3782-822463-10005",
+      "우리은행 1002-345-678901",
+      "은행 123-45-67890 사업자",
+      "11-22-333333-44",
+      "2026-000123-01",
+      "여권 M12345678",
+      "행복아파트 101동 1203호",
+      "password: string;",
+      'const password: string = "hunter2!x"',
+      "secret=undefined",
+      "비밀번호: hunter2",
+      "api_key: true-blue",
+      "sk-or-v1-abcdefghijklmnopqrstuvwxyz",
+      "Bearer abcdefghijklmnopqrstuvwxyz",
+    ]
+    const signs = " \u00a0\t\n-–.,:;()'\"=0123456789가호string/"
+    let state = 20261227
+    const next = (below: number) => {
+      state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff
+
+      return state % below
+    }
+    const missed: string[] = []
+
+    for (let round = 0; round < 60_000; round++) {
+      let text = seeds[next(seeds.length)]!
+
+      for (let change = next(4); change > 0; change--) {
+        const at = next(text.length + 1)
+        const cut = next(3) === 0 ? 1 : 0
+        text = text.slice(0, at) + (cut ? "" : signs[next(signs.length)]) + text.slice(at + cut)
+      }
+
+      for (const [kind, held] of Object.entries(HELD_BY_1_6_1))
+        if (held(text) && !hasPersonal(kind as PersonalKind, text)) missed.push(`${kind}: ${JSON.stringify(text)}`)
+    }
+
+    expect(missed.slice(0, 5)).toEqual([])
+  })
 })
+
+// The rules 1.6.1 shipped with, frozen: do not change them with the ones above.
+const luhn = (digits: string) =>
+  digits.length >= 13 &&
+  [...digits].reverse().reduce((sum, digit, index) => {
+    const value = Number(digit) * (index % 2 === 1 ? 2 : 1)
+
+    return sum + (value > 9 ? value - 9 : value)
+  }, 0) %
+    10 ===
+    0
+const numbers = (text: string, shape: RegExp) => (text.match(shape) ?? []).map((value) => value.replace(/\D/g, ""))
+
+const HELD_BY_1_6_1: Record<PersonalKind, (text: string) => boolean> = {
+  "resident-number": (text) =>
+    /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–]\s?[1-8]\d{6}(?!\d)/.test(text) ||
+    /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/.test(text),
+  phone: (text) =>
+    /(?<![\d-])01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?![\d-])/.test(text) ||
+    /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/.test(text),
+  card: (text) =>
+    numbers(text, /(?<![\d-])(?:\d{4}[- ]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- ]\d{6}[- ]\d{5}(?![\d-])/g).some(
+      luhn,
+    ),
+  account: (text) =>
+    /계좌|입금|송금|이체|예금주|은행/.test(text) &&
+    numbers(text, /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g).some((digits) => digits.length >= 10),
+  license: (text) => /(?<![\d-])(?:\d{2}|서울|부산|경기|강원)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/.test(text),
+  passport: (text) =>
+    /여권/.test(text) && /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/.test(text),
+  address: (text) => /\d+\s*동\s*\d+\s*호(?![가-힣])/.test(text),
+  secret: (text) =>
+    /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}|\bBearer\s+[A-Za-z0-9._~+/-]{20,}/.test(text) ||
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*\S{4,}/i.test(text),
+}

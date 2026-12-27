@@ -1,7 +1,8 @@
-// What a person would not want to leave this PC by accident, found in plain text by its shape. 대화 연동 keeps such
-// conversations here with these rules, and the composer uses them to ask before a message goes to an AI company. A rule
-// that finds less lets something leave: 대화 연동 promises that some kinds never do, so narrow one only by what its value
-// or its text says, never by the spaces and signs around it.
+// What a person would not want to leave this PC by accident, found in plain text by its shape, for two readers with
+// opposite needs. 대화 연동 keeps such conversations here and promises that some kinds never leave, so it takes every value
+// that could be one (`hasPersonal`). The composer asks before a message goes to an AI company, and a question about what
+// is plainly something else teaches people to click it away, so it leaves those out (`personalDetails`). Exceptions belong
+// to the second alone: write them as `harmless`, never into a shape.
 
 /** The details found, in the order they are looked for; a later rule leaves what an earlier one took. */
 export const PERSONAL_KINDS = [
@@ -23,9 +24,9 @@ const RRN = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s?[-–—]\s?
 // A date before an amount looks the same: 「261227 1500000」.
 const RRN_SPACED = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\s[1-8]\d{6}(?!\d)/
 const RRN_BARE = /(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/
-// 「010-1234-5678」, 「010 - 1234 - 5678」 and 「+82 10-1234-5678」, but no decimal such as 0.0171428571.
+// 「010-1234-5678」, 「010 - 1234 - 5678」 and 「+82 10-1234-5678」.
 const MOBILE =
-  /(?<!(?<!\d)0\.|[\d-])(?:\+82[-.\s]?(?:\(0\)|0)?|0)1[016789](?:\s?[-–.]\s?|\s)?\d{3,4}(?:\s?[-–.]\s?|\s)?\d{4}(?![\d-])/
+  /(?<![\d-])(?:\+82[-.\s]?(?:\(0\)|0)?|0)1[016789](?:\s?[-–.]\s?|\s)?\d{3,4}(?:\s?[-–.]\s?|\s)?\d{4}(?![\d-])/
 const LANDLINE = /(?<![\d-])0(?:2|[3-6][1-5]|70)[-.)]\s?\d{3,4}[-. ]\d{4}(?![\d-])/
 const CARD = /(?<![\d-])(?:\d{4}[- \xa0]){3}\d{4}(?![\d-])|(?<![\d-])3[47]\d{2}[- \xa0]\d{6}[- \xa0]\d{5}(?![\d-])/g
 // Sixteen digits in a row are often a serial number.
@@ -48,8 +49,9 @@ const SECRET = new RegExp(
     /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/,
     /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/,
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-    // A type or an empty value in code, such as `password: string;`, is no password.
-    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)\s*[:=]\s*(?!(?:string|undefined|null|boolean|true|false)(?:[;,)}\s]|$))\S{4,}/i,
+    // A value given after its type in code, 「password: string = "hunter2"」, then any other.
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*\??:\s*[\w\s|<>[\].]*=\s*\S{4,}/i,
+    /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|비밀번호|암호)[\"']?\s*[:=]\s*\S{4,}/i,
     // 「비번」 is a day off as well.
     /(?:비번|패스워드)\s*[:=]\s*(?=\S*[0-9A-Za-z])\S{4,}/,
   ]
@@ -58,36 +60,51 @@ const SECRET = new RegExp(
   "i",
 )
 
-/** Where a detail may be, what must be near it, and what its value must pass in its text. */
-const RULES: Record<
-  PersonalKind,
-  {
-    readonly shapes: readonly RegExp[]
-    readonly near?: RegExp
-    readonly real?: (value: string, text: string) => boolean
-  }
-> = {
+type Rule = {
+  readonly shapes: readonly RegExp[]
+  /** What the text must speak of. */
+  readonly near?: RegExp
+  /** What a value must pass, in its text, to be one at all. */
+  readonly real?: (value: string, text: string) => boolean
+  /** What looks like one and plainly is not. */
+  readonly harmless?: (value: string, text: string, start: number) => boolean
+}
+
+const RULES: Record<PersonalKind, Rule> = {
   "resident-number": {
     shapes: [RRN, RRN_BARE, RRN_SPACED],
-    real: (value, text) => !/^\d+\s\d+$/.test(value) || /주민/.test(text),
+    real: (value, text) => !/^\d+\s\d+$/.test(value) || /주민(?:등록)?\s*번호|주민등록|주민\s*[:：]/.test(text),
   },
-  phone: { shapes: [MOBILE, LANDLINE] },
+  phone: {
+    shapes: [MOBILE, LANDLINE],
+    // 「0.0171428571」
+    harmless: (value, text, start) => /^\d+$/.test(value) && /(?<!\d)0\.$/.test(text.slice(0, start)),
+  },
   card: {
     shapes: [CARD, CARD_JOINED],
-    real: (value, text) => luhn(value.replace(/\D/g, "")) && (/\D/.test(value) || /카드|card|visa/i.test(text)),
+    real: (value, text) =>
+      luhn(value.replace(/\D/g, "")) &&
+      (/\D/.test(value) || /(?:카드|card)\s*(?:번호|number|no\b|[:：]|\d)|신용\s?카드|체크\s?카드/i.test(text)),
   },
   account: {
     shapes: [ACCOUNT],
     near: /계좌|입금|송금|이체|예금주|은행/,
+    real: (value) => value.replace(/\D/g, "").length >= 10,
     // 「123-45-67890」 beside 「사업자」 is a business number, which is public.
-    real: (value, text) =>
-      value.replace(/\D/g, "").length >= 10 && !(/^\d{3}-\d{2}-\d{5}$/.test(value) && /사업자/.test(text)),
+    harmless: (value, text) => /^\d{3}-\d{2}-\d{5}$/.test(value) && /사업자/.test(text),
   },
-  // 「2026-000123-01」 is a contract or document number unless the text is about a licence.
-  license: { shapes: [LICENSE], real: (value, text) => !/^\d{4}/.test(value) || /면허/.test(text) },
+  license: {
+    shapes: [LICENSE],
+    // 「2026-000123-01」 is a contract or document number unless the text is about a licence.
+    harmless: (value, text) => /^\d{4}/.test(value) && !/면허/.test(text),
+  },
   passport: { shapes: [PASSPORT], near: /여권/ },
   address: { shapes: [UNIT] },
-  secret: { shapes: [SECRET] },
+  secret: {
+    shapes: [SECRET],
+    // A type or an empty value in code, such as `password: string;`.
+    harmless: (value) => /[:=]\s*(?:string|undefined|null|boolean|true|false)[;,)}\]]*$/.test(value),
+  },
 }
 
 function* matches(kind: PersonalKind, text: string): Generator<PersonalDetail> {
@@ -95,24 +112,31 @@ function* matches(kind: PersonalKind, text: string): Generator<PersonalDetail> {
 
   if (near && !near.test(text)) return
 
-  for (const shape of shapes)
-    for (const match of text.matchAll(new RegExp(shape.source, `${shape.flags.replace("g", "")}g`))) {
-      // A value already covered over is no detail any more.
-      if ((real && !real(match[0], text)) || covered(match[0], kind) === match[0]) continue
-      yield { kind, start: match.index, end: match.index + match[0].length }
+  for (const shape of shapes) {
+    const search = new RegExp(shape.source, `${shape.flags.replace("g", "")}g`)
+
+    for (let match = search.exec(text); match; match = search.exec(text)) {
+      const value = match[0]
+
+      // A value already covered over is no detail any more. What is none may hide the start of one: a year before a card.
+      if ((real && !real(value, text)) || covered(value, kind) === value) search.lastIndex = match.index + 1
+      else yield { kind, start: match.index, end: match.index + value.length }
     }
+  }
 }
 
-/** Whether a text holds a detail of this kind. */
+/** Whether a text holds anything that could be a detail of this kind, for 대화 연동. */
 export const hasPersonal = (kind: PersonalKind, text: string) => !matches(kind, text).next().done
 
-/** Every detail in a text, in reading order and never overlapping. */
+/** Every detail in a text worth covering, in reading order and never overlapping. */
 export function personalDetails(text: string): PersonalDetail[] {
   const found: PersonalDetail[] = []
 
   for (const kind of PERSONAL_KINDS)
-    for (const detail of matches(kind, text))
+    for (const detail of matches(kind, text)) {
+      if (RULES[kind].harmless?.(text.slice(detail.start, detail.end), text, detail.start)) continue
       if (!found.some((other) => detail.start < other.end && other.start < detail.end)) found.push(detail)
+    }
 
   return found.sort((a, b) => a.start - b.start)
 }

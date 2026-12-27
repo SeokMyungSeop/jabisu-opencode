@@ -29,15 +29,16 @@ const EMPTY = /^\((?:아직 없음|확인 필요)|^</
 
 // People write the list as they are used to in a 공문 or a memo: 「1. 」 over 「가. 」, 「□」 over 「○」 over 「-」.
 const ITEM = /^(\s*)(?:([-*ㅇo]|\d{1,2}[.)]|[가-하][.)])\s+|([□■○●◦▪•·∙‣①-⑳])\s*)(.+)$/
-const RANKS = [/^[□■]/, /^\d/, /^[가-하]/, /^[○●◦ㅇo①-⑳]/, /^[-*•▪‣]/, /^[·∙]/]
-const rank = (mark: string) => RANKS.findIndex((marks) => marks.test(mark))
+const MARKS = [/^[□■]/, /^\d+\./, /^[가-하]\./, /^\d+\)/, /^[가-하]\)/, /^[①-⑳]/, /^[○●◦ㅇo]/, /^[-*•▪‣]/, /^[·∙]/]
+const sort = (mark: string) => MARKS.findIndex((marks) => marks.test(mark))
 
 /** The duties written in the profile, in its order; past duties and notes are left out. */
 export function parse(profile: string): Duty[] {
   const duties: { kind: DutyKind; name: string; parts: string[] }[] = []
   let kind: DutyKind | undefined
-  // How the section's own duties are written; an item further in, or with a lesser mark, is a project of the one above.
-  let top: { readonly indent: number; readonly rank: number } | undefined
+  // How the section's first item is written, which its other duties follow; an item further in, or with another sort of
+  // mark, is a project of the one above.
+  let top: { readonly indent: number; readonly sort: number } | undefined
   // The projects of the item above; those under a line left out are left out with it.
   let parts: string[] = []
 
@@ -57,9 +58,9 @@ export function parse(profile: string): Duty[] {
 
     if (!name || EMPTY.test(name)) continue
 
-    const at = { indent: item[1]!.length, rank: rank((item[2] ?? item[3])!) }
+    const at = { indent: item[1]!.length, sort: sort((item[2] ?? item[3])!) }
 
-    if (top && (at.indent >= top.indent + 2 || (at.rank > top.rank && at.indent >= top.indent))) {
+    if (top && at.indent >= top.indent && (at.indent >= top.indent + 2 || at.sort !== top.sort)) {
       parts.push(name)
       continue
     }

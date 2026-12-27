@@ -5,7 +5,8 @@ export * as FileName from "./file-name.js"
  * hidden stream of an empty 「주민자치」, and 「준비됐나요?.png」 into nothing.
  */
 export function writable(file: string) {
-  const drive = /^[A-Za-z]:(?=[\\/])/.exec(file)?.[0] ?? ""
+  // The drive, also after the prefix of a long path (「\\?\C:\」), is no name.
+  const drive = /^(?:[\\/]{2}[?.][\\/])?(?:[A-Za-z]:(?=[\\/]))?/.exec(file)?.[0] ?? ""
 
   return (
     drive +
@@ -13,16 +14,18 @@ export function writable(file: string) {
       .slice(drive.length)
       .split(/([\\/])/)
       .map((part) => {
-        if (part.length < 2) return part.replace(/[<>:"|?*]/, "_")
+        if (/^(?:[\\/]|\.*)$/.test(part)) return part
         const kept = part
           // oxlint-disable-next-line no-control-regex -- the control characters are what Windows refuses
           .replace(/[<>"?*\x00-\x1f]/g, "")
           .replace(/\s*[:|]\s*/g, " - ")
           .replace(/^(?: - )+/, "")
+          .replace(/[. ]+$/, "")
 
-        if (/^\.+$/.test(part)) return part
+        if (kept === part) return part
 
-        return kept.replace(/^(?=\.[^.]+$)/, "이름 없음").replace(/[. ]+$/, "") || "이름 없음"
+        // Nothing but signs before the extension leaves no name: 「???.png」.
+        return /^(?:\.[^.]+)?$/.test(kept) ? `이름 없음${kept}` : kept
       })
       .join("")
   )
