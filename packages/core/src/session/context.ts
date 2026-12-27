@@ -171,7 +171,7 @@ const layer = Layer.effect(
         db,
         selection.session.id,
         selection.instructions,
-        model.ref,
+        model,
       )
       return {
         session: selection.session,

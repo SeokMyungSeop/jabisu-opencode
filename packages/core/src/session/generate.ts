@@ -36,7 +36,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
     const context = yield* SessionContext.Service
     const selection = yield* context.select(input.session.id)
     const model = yield* context.resolveModel(selection.session)
-    const history = yield* SessionHistory.preview(database.db, selection.session.id, selection.instructions, model.ref)
+    const history = yield* SessionHistory.preview(database.db, selection.session.id, selection.instructions, model)
     const transcript = SessionModelRequest.baseTranscript({
       agent: selection.agent.info,
       model,

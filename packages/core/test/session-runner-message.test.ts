@@ -4,6 +4,7 @@ import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { SessionMessage } from "@opencode/core/session/message"
 import { AgentAttachment, Base64, FileAttachment, SkillAttachment } from "@opencode/schema/prompt"
+import { Credential } from "@opencode/schema/credential"
 import { Skill } from "@opencode/schema/skill"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import { Agent } from "@opencode/core/agent"
@@ -1150,6 +1151,41 @@ Earlier work
         providerMetadata: undefined,
       },
     ])
+  })
+
+  test("drops reasoning provider state after a credential switch but keeps it when either credential is unknown", () => {
+    const first = Credential.ID.make("cred_first")
+    const lower = (recorded: Credential.ID | undefined, current: Credential.ID | undefined) =>
+      toLLMMessages(
+        [
+          SessionMessage.Assistant.make({
+            id: id("assistant-credential"),
+            type: "assistant",
+            agent: build,
+            model,
+            credentialID: recorded,
+            content: [
+              SessionMessage.AssistantReasoning.make({
+                type: "reasoning",
+                text: "Visible thought",
+                native: { signature: "sig" },
+              }),
+            ],
+            finish: "stop",
+            time: { created, completed: created },
+          }),
+        ],
+        model,
+        undefined,
+        current,
+      )[0]?.content
+    const providerMetadata = { provider: { signature: "sig" } }
+
+    expect(lower(first, first)).toEqual([{ type: "reasoning", text: "Visible thought", providerMetadata }])
+    // A step recorded before credentials were, and a request served by an environment key.
+    expect(lower(undefined, first)).toEqual([{ type: "reasoning", text: "Visible thought", providerMetadata }])
+    expect(lower(first, undefined)).toEqual([{ type: "reasoning", text: "Visible thought", providerMetadata }])
+    expect(lower(first, Credential.ID.make("cred_second"))).toEqual([{ type: "reasoning", text: "Visible thought" }])
   })
 
   test("preserves provider metadata for a catalog alias with a different API model ID", () => {

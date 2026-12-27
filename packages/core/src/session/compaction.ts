@@ -664,6 +664,7 @@ export const layer = Layer.effect(
           sessionID,
           reason,
           model: context.model.ref,
+          credentialID: context.model.credentialID,
           native: outcome.native,
           text: outcome.text,
           ...usage,

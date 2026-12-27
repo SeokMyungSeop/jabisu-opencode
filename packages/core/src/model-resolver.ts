@@ -112,6 +112,8 @@ export interface Resolved {
   readonly model: LanguageModel
   /** Selected catalog identity. Durable records and displays must use this, never the API model id. */
   readonly ref: Ref
+  /** The stored credential the route authenticates with. Unset for an environment key. */
+  readonly credentialID?: Credential.ID
   /** Catalog capabilities used to shape requests before provider lowering. */
   readonly capabilities: Capabilities
   /** Catalog pricing in dollars per million tokens. */
@@ -403,6 +405,7 @@ export const layer = Layer.effect(
           providerID: selected.providerID,
           ...(variant === undefined ? {} : { variant }),
         }),
+        credentialID: connection?.type === "credential" ? connection.id : undefined,
         capabilities: selected.capabilities,
         cost: selected.cost,
         limit: selected.limit,

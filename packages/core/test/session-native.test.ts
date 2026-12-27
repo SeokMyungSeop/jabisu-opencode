@@ -23,6 +23,7 @@ import { SessionSchema } from "@opencode/core/session/schema"
 import { InstructionStateTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Credential } from "@opencode/schema/credential"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { asc, eq, sql } from "drizzle-orm"
@@ -43,7 +44,7 @@ const model = SessionRunnerModel.resolved(
     limit: { context: 128_000, output: 4096 },
   },
 )
-const target = model.ref
+const target = { ref: model.ref }
 const replacement = [
   Message.user("retained request"),
   Message.assistant(
@@ -136,11 +137,12 @@ const setup = Effect.gen(function* () {
     yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: id })
     return id
   })
-  const compact = (window?: SessionMessage.Native, ref = model.ref) =>
+  const compact = (window?: SessionMessage.Native, ref = model.ref, credentialID?: Credential.ID) =>
     bus.publish(SessionEvent.Compaction.Ended, {
       sessionID,
       reason: "manual",
       model: ref,
+      credentialID,
       text: window ? "" : "local summary",
       native: window,
     })
@@ -148,6 +150,29 @@ const setup = Effect.gen(function* () {
     SessionHistory.entriesForRunner(database.db, sessionID, instructions, boundary)
   return { db: database.db, bus, state, instructions, prepare, prompt, compact, load }
 })
+
+it.effect("replays a native window only to the credential that recorded it", () =>
+  Effect.gen(function* () {
+    const s = yield* setup
+    const recorded = Credential.ID.make("cred_recorded")
+    const other = Credential.ID.make("cred_other")
+    const replays = (credentialID?: Credential.ID) =>
+      SessionHistory.load(s.db, sessionID, { ref: model.ref, credentialID }).pipe(
+        Effect.map((history) => history.some(SessionHistory.isNativeCompaction)),
+      )
+    yield* s.prompt("before")
+    yield* s.compact(native, model.ref, recorded)
+    yield* s.prompt("after")
+    expect(yield* replays(recorded)).toBe(true)
+    // A request served by an environment key.
+    expect(yield* replays()).toBe(true)
+    expect(yield* replays(other)).toBe(false)
+
+    // A window recorded before credentials were.
+    yield* s.compact(native)
+    expect(yield* replays(other)).toBe(true)
+  }),
+)
 
 it.effect("loads and replays a pre-v2.1 providerContext checkpoint with pre-2.0.15 media", () =>
   Effect.gen(function* () {
@@ -260,8 +285,8 @@ it.effect(
         ])
         for (const incompatible of [
           "local" as const,
-          { ...model.ref, id: Model.ID.make("other") },
-          { ...model.ref, providerID: Provider.ID.make("other") },
+          { ref: { ...model.ref, id: Model.ID.make("other") } },
+          { ref: { ...model.ref, providerID: Provider.ID.make("other") } },
         ]) {
           const expanded = yield* s.load(incompatible)
           expect(expanded.initial).toBe("changed instructions")

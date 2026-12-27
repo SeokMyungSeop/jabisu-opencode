@@ -57,7 +57,7 @@ export const estimate = Effect.fn("SessionContextUsage.estimate")(function* (inp
       database.db,
       selection.session.id,
       selection.instructions,
-      model.ref,
+      model,
     )
     const tokens = new Map<Schema.Category, number>(order.map((category) => [category, 0]))
     const add = (category: Schema.Category, count: number) => tokens.set(category, (tokens.get(category) ?? 0) + count)
@@ -103,7 +103,7 @@ export const estimate = Effect.fn("SessionContextUsage.estimate")(function* (inp
     // System messages announced instruction updates, which the sources above already count at their current text.
     const conversation = history.messages.filter((message) => message.type !== "system")
     const count = (messages: typeof conversation) =>
-      toLLMMessages(messages, model.ref, base.providerMetadataKey).reduce(
+      toLLMMessages(messages, model.ref, base.providerMetadataKey, model.credentialID).reduce(
         (sum, message) => sum + SessionCompaction.estimateMessage(message),
         0,
       )

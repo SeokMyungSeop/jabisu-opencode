@@ -222,6 +222,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               produce(existing, (draft) => {
                 draft.agent = event.data.agent
                 draft.model = castDraft(event.data.model)
+                draft.credentialID = event.data.credentialID
                 draft.retry = undefined
                 draft.error = undefined
                 draft.finish = undefined
@@ -250,6 +251,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               type: "assistant",
               agent: event.data.agent,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               metadata: event.metadata,
               time: { created: DateTime.makeUnsafe(event.data.started) },
               content: [],
@@ -434,6 +436,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               metadata: event.metadata ? { ...current.metadata, ...event.metadata } : current.metadata,
               reason: event.data.reason,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               native: event.data.native,
               summary: event.data.text,
               cost: event.data.cost,
@@ -449,6 +452,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
               metadata: event.metadata,
               reason: event.data.reason,
               model: event.data.model,
+              credentialID: event.data.credentialID,
               native: event.data.native,
               summary: event.data.text,
               cost: event.data.cost,

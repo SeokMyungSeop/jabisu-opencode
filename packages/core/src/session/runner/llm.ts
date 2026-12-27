@@ -117,7 +117,7 @@ const layer = Layer.effect(
                     const selected = yield* context.select(sessionID)
                     const model = yield* context.resolveModel(selected.session)
                     // Preview updates without admitting them after the already-delivered compaction marker.
-                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model.ref)
+                    const history = yield* SessionHistory.preview(db, sessionID, selected.instructions, model)
                     return yield* compaction.compact({
                       reason: "manual",
                       inputID: pending.id,
