@@ -105,7 +105,10 @@ export const ImageAttachmentPart = Schema.Struct({
 
 export type ImageAttachmentPart = typeof ImageAttachmentPart.Type
 
-// A file the model receives as a path on the server: its bytes never enter the draft store.
+/** The type of an attached path that names a folder. */
+export const FOLDER_MIME = "inode/directory"
+
+// A file or folder the model receives as a path on the server: its bytes never enter the draft store.
 export const PathAttachmentPart = Persistence.struct({
   type: Schema.Literal("path"),
   id: Schema.String,

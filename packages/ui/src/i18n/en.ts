@@ -227,6 +227,7 @@ const source = {
   "ui.common.add": "Add",
   "ui.common.clear": "Clear",
   "ui.common.file": "File",
+  "ui.common.folder": "Folder",
   "ui.common.back": "Back",
   "ui.common.cancel": "Cancel",
   "ui.common.confirm": "Confirm",

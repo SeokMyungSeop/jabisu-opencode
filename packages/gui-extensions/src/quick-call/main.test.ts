@@ -1,5 +1,8 @@
 import { beforeEach, expect, mock, test } from "bun:test"
 import { EventEmitter } from "node:events"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 
 // What the fake system below holds, emptied before each test.
 const system = {
@@ -12,6 +15,7 @@ const trays: (EventEmitter & { icon: string; tip?: string; gone?: boolean; menu?
 
 const app = Object.assign(new EventEmitter(), {
   quit: () => {},
+  getPath: () => tmpdir(),
   setLoginItemSettings: (settings: { openAtLogin: boolean; path: string; args: string[] }) =>
     void (login.settings = settings),
   getLoginItemSettings: () => ({ executableWillLaunchAtLogin: login.settings?.openAtLogin ?? false }),
@@ -66,10 +70,17 @@ function start(options: { channel?: string; shortcut?: string; background?: bool
   })
   const window = new Window()
   const cleanups: (() => void)[] = []
-  const provided: { state(): object; setShortcut(keys: string): void; setLogin(on: boolean): void }[] = []
+  const provided: {
+    state(): object
+    setShortcut(keys: string): void
+    setLogin(on: boolean): void
+    take(): { path: string; name: string; folder: boolean }[]
+  }[] = []
+  const emitted: string[] = []
   const stores = {
     shortcut: store(options.shortcut ?? "Control+Alt+J"),
     background: store(options.background ?? false),
+    menu: store(true),
   }
   setup({
     build: { channel: options.channel ?? "jabisu" },
@@ -80,11 +91,17 @@ function start(options: { channel?: string; shortcut?: string; background?: bool
     t: (key: string) => key,
     provide: (_: unknown, impl: (typeof provided)[number]) => {
       provided.push(impl)
-      return { changed: () => {} }
+      return { changed: () => {}, emit: (event: string) => void emitted.push(event) }
     },
     // SAFETY: only the parts of the host this extension uses.
   } as unknown as Parameters<typeof setup>[0])
-  return { window, stores, provider: provided[0], end: () => cleanups.reverse().forEach((cleanup) => cleanup()) }
+  return {
+    window,
+    stores,
+    emitted,
+    provider: provided[0],
+    end: () => cleanups.reverse().forEach((cleanup) => cleanup()),
+  }
 }
 
 const windows = process.platform === "win32" ? test : test.skip
@@ -161,12 +178,46 @@ windows("keeps the last window behind only when asked, and never while the app o
   expect(close(quitting)).toBe(false)
 })
 
-// The uninstaller cleans up what `setLogin` left, except when an update removes the old version.
-test("the uninstaller takes the start with Windows away", async () => {
+windows("opens the files selected in Explorer together, once, in front", async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "jabisu-hand-over-"))
+
+  try {
+    const first = path.join(folder, "회의록 최종본.hwpx")
+    writeFileSync(first, "")
+    const { window, provider, emitted } = start()
+    window.visible = false
+    app.emit("second-instance", {}, ["Jabisu.exe", `--hand-over=${first}`])
+    app.emit("second-instance", {}, ["Jabisu.exe", `--hand-over=${folder}`])
+    app.emit("second-instance", {}, ["Jabisu.exe", `--hand-over=${first}`])
+    app.emit("second-instance", {}, ["Jabisu.exe", `--hand-over=${path.join(folder, "지운 파일.txt")}`])
+    expect(emitted).toEqual([])
+    await Bun.sleep(800)
+    expect(emitted).toEqual(["given"])
+    expect(window.visible).toBe(true)
+    expect(provider.take()).toEqual([
+      { path: first, name: "회의록 최종본.hwpx", folder: false },
+      { path: folder, name: path.basename(folder), folder: true },
+    ])
+    expect(provider.take()).toEqual([])
+
+    app.emit("second-instance", {}, ["Jabisu.exe"])
+    await Bun.sleep(800)
+    expect(emitted).toEqual(["given"])
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+// The uninstaller cleans up what `setLogin` and `setMenu` left, except when an update removes the old version.
+test("the uninstaller takes the start with Windows and Explorer's entry away", async () => {
   const script = await Bun.file(
     new URL("../../../desktop/resources/windows/installer.nsh", import.meta.url).pathname.replace(/^\/(?=[A-Z]:)/, ""),
   ).text()
   const uninstall = /!macro customUnInstall([\s\S]*?)!macroend/.exec(script)?.[1] ?? ""
   expect(uninstall).toContain("${ifNot} ${isUpdated}")
   expect(uninstall).toContain(`DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "\${APP_ID}"`)
+  expect(uninstall).toContain("!insertmacro removeExplorerMenu")
+  const menu = /!macro removeExplorerMenu([\s\S]*?)!macroend/.exec(script)?.[1] ?? ""
+  expect(menu).toContain('DeleteRegKey HKCU "Software\\Classes\\*\\shell\\Jabisu"')
+  expect(menu).toContain('DeleteRegKey HKCU "Software\\Classes\\Directory\\shell\\Jabisu"')
 })

@@ -809,8 +809,24 @@ export interface Layout {
    * @param server - The server's `ServerRef.id`.
    * @param directory - The directory the draft works in.
    * @param prompt - Text to start the draft's prompt with, for the user to finish and send.
+   * @param options - What else the draft starts with.
    */
-  draft(server: string, directory: string, prompt?: string): void
+  draft(server: string, directory: string, prompt?: string, options?: DraftOptions): void
+}
+
+/** What a draft opened with `Layout.draft` starts with besides its text. */
+export interface DraftOptions {
+  /** Files and folders on the server's own machine, attached by path. */
+  readonly attach?: readonly {
+    /** The absolute path the model reads it by. */
+    readonly path: string
+    /** What the attachment is called on screen. */
+    readonly name: string
+    /** Whether the path names a folder. */
+    readonly folder?: boolean
+  }[]
+  /** 자비수's 「새 작업실」: the first message makes the folder the conversation works in, inside `directory`. */
+  readonly workroom?: boolean
 }
 
 /**

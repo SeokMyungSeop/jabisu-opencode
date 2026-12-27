@@ -17,10 +17,18 @@ const LANGUAGE_NAMES = new Map<string, string>(
   ),
 )
 
+const FOLDER = "inode/directory"
+
+/** The words for an attachment whose name says nothing about its type. */
+export const typeKey = (mime: string) => (mime === FOLDER ? "ui.common.folder" : "ui.common.file")
+
 // attachments carry text/plain for all text files, so the label comes from the extension;
 // filename may be an absolute path, so extract the basename before looking for one
 export function typeLabel(filename: string, mime: string, fallback: string) {
   if (mime === "application/pdf") return "PDF"
+
+  // A dot in a folder's name starts no extension.
+  if (mime === FOLDER) return fallback
   const base = getFilename(filename)
   // idx 0 is a dotfile like .gitignore, not an extension
   const idx = base.lastIndexOf(".")

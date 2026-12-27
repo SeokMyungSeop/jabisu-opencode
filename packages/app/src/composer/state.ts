@@ -1,12 +1,14 @@
 import { batch, untrack, type Accessor } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import { Persist, persisted } from "@/runtime/persistence/storage"
+import { uuid } from "@/runtime/persistence/uuid"
 import { ServerScope } from "@/runtime/server/scope"
 import type { Platform } from "@/runtime/platform/platform"
 import { clonePrompt } from "./prompt-parts"
 import {
   ComposerStore,
   DEFAULT_PROMPT,
+  FOLDER_MIME,
   contextItemKey,
   type ContextItem,
   type Prompt,
@@ -34,9 +36,11 @@ export type {
 
 export type PromptScope = { draftID: string } | { dir: string; id?: string }
 
-type InitialPrompt = {
+export type InitialPrompt = {
   prompt?: string
   model?: PromptModel
+  /** Files and folders on the server's machine, which the model reads by path. */
+  attach?: readonly { readonly path: string; readonly name: string; readonly folder?: boolean }[]
 }
 
 export function isCommentItem(item: ContextItem | (ContextItem & { key: string })) {
@@ -72,9 +76,21 @@ function composerTarget(serverScope: ServerScope, scope: PromptScope) {
 function initialComposerStore(initial?: InitialPrompt): ComposerStore {
   const text = initial?.prompt
 
+  const attached = (initial?.attach ?? []).map((item) => ({
+    type: "path" as const,
+    id: uuid(),
+    filename: item.name,
+    mime: item.folder ? FOLDER_MIME : "application/octet-stream",
+    path: item.path,
+  }))
+
   return {
-    prompt:
-      text === undefined ? clonePrompt(DEFAULT_PROMPT) : [{ type: "text", content: text, start: 0, end: text.length }],
+    prompt: [
+      ...(text === undefined
+        ? clonePrompt(DEFAULT_PROMPT)
+        : [{ type: "text" as const, content: text, start: 0, end: text.length }]),
+      ...attached,
+    ],
     cursor: text === undefined ? undefined : text.length,
     model: initial?.model ? { ...initial.model } : undefined,
     context: {

@@ -17,6 +17,7 @@ import {
   createDraftComposerState,
   createMemoryComposerState,
   type ComposerState,
+  type InitialPrompt,
   type PromptModel,
 } from "@/composer/state"
 import { appendPrompt, promptLength } from "@/composer/prompt-parts"
@@ -264,10 +265,15 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
         return tab
       },
-      async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, model?: PromptModel) {
+      async newDraft(
+        draft: Omit<DraftTab, "type" | "draftID">,
+        prompt?: string,
+        model?: PromptModel,
+        attach?: InitialPrompt["attach"],
+      ) {
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
-        memory.ensure(tabKey(tab), "prompt", () => createDraftComposerState(draftID, { prompt, model }))
+        memory.ensure(tabKey(tab), "prompt", () => createDraftComposerState(draftID, { prompt, model, attach }))
         await startTransition(() => {
           setStore(
             produce((tabs) => {

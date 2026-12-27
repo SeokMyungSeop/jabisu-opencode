@@ -1,17 +1,26 @@
 import { app, globalShortcut, Menu, nativeImage, Tray, type BrowserWindow } from "electron"
+import { execFile } from "node:child_process"
+import { statSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { promisify } from "node:util"
 import type { MainSetup } from "../sdk/main"
 import { BACKGROUND_ARGUMENT, bringBack, called, putAway, staysBehind } from "./call"
-import { QuickCall, type Shortcut } from "./contract"
+import { QuickCall, type HandedOver, type Shortcut } from "./contract"
+import { handedOver, menuRegistry } from "./hand-over"
 import type definition from "./index"
+
+// Explorer starts the app once per selected file, one after another; they open one conversation together.
+const GATHER_MS = 600
 
 const setup: MainSetup<typeof definition> = (ctx) => {
   // 자비수's own feature; OpenCode's builds and the other systems keep their behavior.
   if (ctx.build.channel !== "jabisu" || process.platform !== "win32") return
 
-  const { shortcut, background } = ctx.stores
+  const { shortcut, background, menu } = ctx.stores
   const login = { path: process.execPath, args: [BACKGROUND_ARGUMENT] }
-  const status = { held: false, ending: false }
+  const status = { held: false, ending: false, menu: false }
+  const given = { paths: handedOver(process.argv), timer: undefined as NodeJS.Timeout | undefined }
 
   const window = () => ctx.windows.focused() ?? ctx.windows.list()[0]
 
@@ -82,12 +91,43 @@ const setup: MainSetup<typeof definition> = (ctx) => {
     status.ending = true
   }
 
+  // A second start only passes its arguments on to the app that is already running.
+  const receive = (_event: Electron.Event, argv: string[]) => {
+    const paths = handedOver(argv)
+
+    if (paths.length === 0) return
+    given.paths.push(...paths)
+    clearTimeout(given.timer)
+    given.timer = setTimeout(() => {
+      show()
+      provider.emit("given", null, window()?.id)
+    }, GATHER_MS)
+  }
+
+  const putMenu = async (enabled: boolean) => {
+    const folder = await mkdtemp(path.join(app.getPath("temp"), "jabisu-menu-"))
+
+    try {
+      const file = path.join(folder, "menu.reg")
+      await writeFile(file, Buffer.from(`\ufeff${menuRegistry(enabled ? process.execPath : undefined)}`, "utf16le"))
+      await run(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe"), ["import", file], {
+        windowsHide: true,
+      })
+      status.menu = enabled
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
+
+  app.on("second-instance", receive)
   app.on("before-quit", ending)
   ctx.windows.list().forEach(watch)
   ctx.windows.on("open", watch)
   hold(shortcut.value)
 
   ctx.scope.addFinalizer(() => {
+    clearTimeout(given.timer)
+    app.off("second-instance", receive)
     app.off("before-quit", ending)
     release()
     tray.destroy()
@@ -100,6 +140,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
       background: background.value,
       // Windows' own list is the truth: the person can also turn the entry off in the Task Manager.
       login: app.getLoginItemSettings(login).executableWillLaunchAtLogin,
+      menu: status.menu,
     }),
     setShortcut: (keys) => {
       release()
@@ -115,7 +156,31 @@ const setup: MainSetup<typeof definition> = (ctx) => {
       app.setLoginItemSettings({ ...login, openAtLogin: enabled })
       provider.changed()
     },
+    setMenu: async (enabled) => {
+      await putMenu(enabled)
+      menu.set(enabled)
+      provider.changed()
+    },
+    take: () => [...new Set(given.paths.splice(0))].flatMap(described),
   })
+
+  // Written at every start: an update may have moved the program, and a new install starts without the entry. A build
+  // from source has no program of its own for Explorer to start.
+  if (ctx.build.packaged && menu.value)
+    void putMenu(true).then(
+      () => provider.changed(),
+      // An office may forbid programs to write the registry; the setting then shows the entry as off.
+      (error: unknown) => ctx.log.write("warn", "Explorer menu entry not written", { error: String(error) }),
+    )
+}
+
+const run = promisify(execFile)
+
+/** What a path names now; nothing when it has gone since the person clicked it. */
+function described(file: string): HandedOver[] {
+  const stat = statSync(file, { throwIfNoEntry: false })
+
+  return stat ? [{ path: file, name: path.basename(file), folder: stat.isDirectory() }] : []
 }
 
 export default setup

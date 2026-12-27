@@ -8,7 +8,7 @@ import type definition from "./index"
 
 type Client = IpcClient<typeof QuickCall.spec>
 
-/** 「자비수 바로 부르기」: the keys that call the app, and whether it waits behind its icon and starts with Windows. */
+/** 「자비수 바로 부르기」: the keys that call the app, and whether it waits behind its icon, starts with Windows, and is in Explorer's menu. */
 export default function QuickCallSection(props: { quickCall: Accessor<Live<Client>> }) {
   const ctx = useExtension<typeof definition>()
 
@@ -68,6 +68,11 @@ export default function QuickCallSection(props: { quickCall: Accessor<Live<Clien
                   checked={current().login}
                   onChange={(enabled) => change((client) => client.setLogin(enabled))}
                 />
+              </div>
+            </Row>
+            <Row title={ctx.t("menu.title")} description={ctx.t("menu.description")}>
+              <div data-action="settings-quick-call-menu">
+                <Switch checked={current().menu} onChange={(enabled) => change((client) => client.setMenu(enabled))} />
               </div>
             </Row>
           </div>

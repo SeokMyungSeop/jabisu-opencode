@@ -39,7 +39,7 @@ import type {
   SessionMessageUser,
 } from "@opencode/client/promise"
 import type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
-import { attached, typeLabel } from "../components/message-file"
+import { attached, typeKey, typeLabel } from "../components/message-file"
 
 export async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
@@ -333,7 +333,7 @@ export function CurrentUserMessageDisplay(props: {
         <For each={references()}>
           {(file) => (
             <AttachmentCard title={file.name} hover={file.path}>
-              {typeLabel(file.name, file.mime, i18n.t("ui.common.file"))}
+              {typeLabel(file.name, file.mime, i18n.t(typeKey(file.mime)))}
             </AttachmentCard>
           )}
         </For>

@@ -30,7 +30,7 @@ import { AttachmentCard } from "@opencode/session-ui/attachment-card"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
 import type { Upload } from "../attachments/uploads"
 import { CommentCard } from "@opencode/session-ui/comment-card"
-import { typeLabel } from "@opencode/session-ui/message-file"
+import { typeKey, typeLabel } from "@opencode/session-ui/message-file"
 import { getFilename } from "@opencode/util/path"
 import { Skill } from "@opencode/schema/skill"
 import type {
@@ -683,7 +683,7 @@ export function ComposerAttachments(props: {
                     when={attachment.type === "image" && attachment.mime.startsWith("image/") ? attachment : undefined}
                     fallback={
                       <AttachmentCard title={attachment.filename}>
-                        {typeLabel(attachment.filename, attachment.mime, i18n.t("ui.common.file"))}
+                        {typeLabel(attachment.filename, attachment.mime, i18n.t(typeKey(attachment.mime)))}
                       </AttachmentCard>
                     }
                   >

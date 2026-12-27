@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Skill } from "@opencode/schema/skill"
-import type { ImageAttachmentPart, Prompt } from "@/composer/state"
+import { createMemoryComposerState, type ImageAttachmentPart, type Prompt } from "@/composer/state"
 import type { FileSelection } from "@/workspaces/files/model"
 import { buildPromptRequest } from "./request"
 
@@ -48,6 +48,27 @@ describe("buildPromptRequest", () => {
       // An external attachment keeps its source path so the model can name the original file.
       { uri: "data:application/pdf;base64,AAA", mime: "application/pdf", name: "C:\\x\\b.pdf" },
     ])
+  })
+
+  test("names what a draft was opened with, telling folders from files", () => {
+    const state = createMemoryComposerState({
+      attach: [
+        { path: "C:\\일\\회의록 최종본.hwpx", name: "회의록 최종본.hwpx" },
+        { path: "C:\\일\\2026.12 정산", name: "2026.12 정산", folder: true },
+      ],
+    })
+
+    const result = buildPromptRequest({
+      prompt: state.current(),
+      context: [],
+      images: [],
+      text: "",
+      sessionDirectory: "/repo",
+    })
+
+    expect(result.text).toBe("Attached file: `C:\\일\\회의록 최종본.hwpx`\nAttached folder: `C:\\일\\2026.12 정산`")
+    expect(result.files).toEqual([])
+    expect(result.attachments.map((item) => item.name)).toEqual(["회의록 최종본.hwpx", "2026.12 정산"])
   })
 
   test("preserves reference aliases as directory files", () => {

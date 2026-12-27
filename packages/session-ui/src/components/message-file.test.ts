@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { PromptFileAttachment } from "@opencode/client/promise"
-import { attached, typeLabel } from "./message-file"
+import { attached, typeKey, typeLabel } from "./message-file"
 
 function file(source: PromptFileAttachment["source"], mention = false): PromptFileAttachment {
   const item: PromptFileAttachment = {
@@ -31,5 +31,11 @@ describe("message-file", () => {
     expect(typeLabel("/home/user/my.project/Makefile", "text/plain", "File")).toBe("File")
     expect(typeLabel(".gitignore", "text/plain", "File")).toBe("File")
     expect(typeLabel("/repo/.env", "text/plain", "File")).toBe("File")
+  })
+
+  test("calls an attached folder a folder, whatever its name", () => {
+    expect(typeKey("inode/directory")).toBe("ui.common.folder")
+    expect(typeKey("application/octet-stream")).toBe("ui.common.file")
+    expect(typeLabel("2026.12 정산", "inode/directory", "Folder")).toBe("Folder")
   })
 })

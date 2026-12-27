@@ -145,6 +145,7 @@ export const dict = {
   "ui.common.add": "추가",
   "ui.common.clear": "지우기",
   "ui.common.file": "파일",
+  "ui.common.folder": "폴더",
   "ui.common.back": "뒤로",
   "ui.common.cancel": "취소",
   "ui.common.confirm": "확인",

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { app, BrowserWindow, screen } from "electron"
 import { Effect, FileSystem, Path } from "effect"
-import { BACKGROUND_ARGUMENT } from "@opencode/gui-extensions/quick-call"
+import { BACKGROUND_ARGUMENT, HAND_OVER_ARGUMENT } from "@opencode/gui-extensions/quick-call"
 import { openExternalURL } from "../files"
 import { scoped } from "../native/logging"
 import { DesktopPaths } from "../paths"
@@ -74,9 +74,14 @@ export function setRelaunchHandler(handler: () => void) {
   }
 }
 
-/** A restart the person asked for shows the window, even when Windows had started the app without one. */
+/**
+ * A restart the person asked for shows the window, even when Windows had started the app without one, and does not open
+ * again what Explorer handed over to the first start.
+ */
 export function relaunchArguments() {
-  return process.argv.slice(1).filter((argument) => argument !== BACKGROUND_ARGUMENT)
+  return process.argv
+    .slice(1)
+    .filter((argument) => argument !== BACKGROUND_ARGUMENT && !argument.startsWith(HAND_OVER_ARGUMENT))
 }
 
 export function setAppQuitting(quitting = true) {

@@ -1,6 +1,9 @@
 /** Starts the app without showing its window. The Windows sign-in entry passes it; `early.ts` reads it. */
 export const BACKGROUND_ARGUMENT = "--background"
 
+/** What Explorer's 「자비수에게 맡기기」 starts the app with, followed by the file or folder the person clicked. */
+export const HAND_OVER_ARGUMENT = "--hand-over="
+
 /** The parts of a window the decisions below read. */
 export type Shown = {
   isVisible(): boolean

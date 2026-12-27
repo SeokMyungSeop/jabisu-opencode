@@ -17,6 +17,7 @@ import { base64Encode } from "@opencode/util/encode"
 import {
   Panel,
   type Build,
+  type DraftOptions,
   type Layout,
   type MountedSession,
   type OpenOptions,
@@ -65,7 +66,7 @@ type Attached = {
   settings: (page?: string) => void
   connect: (integration?: string) => void
   project: (server: string, title: string, directory?: string) => void
-  draft: (server: string, directory: string, prompt?: string) => void
+  draft: Layout["draft"]
   open: (server: string, session: string) => void
   font: Accessor<string>
   routing: Accessor<boolean>
@@ -328,7 +329,7 @@ export function createHostApis() {
       settings: (page) => write((value) => value.settings(page)),
       connect: (integration) => write((value) => value.connect(integration)),
       project: (server, title, directory) => write((value) => value.project(server, title, directory)),
-      draft: (server, directory, prompt) => write((value) => value.draft(server, directory, prompt)),
+      draft: (server, directory, prompt, options) => write((value) => value.draft(server, directory, prompt, options)),
     }),
     embeds: () => embeds,
   }
@@ -737,7 +738,14 @@ export function createExtensionAttachment(apis: HostApis) {
   // opens a directory without adding it to the project list.
   const picker = useDirectoryPicker()
   const [projects, setProjects] = createSignal<
-    readonly { server: string; title: string; directory?: string; listed: boolean; prompt?: string }[]
+    readonly {
+      server: string
+      title: string
+      directory?: string
+      listed: boolean
+      prompt?: string
+      options?: DraftOptions
+    }[]
   >([])
   createEffect(() => {
     const pending = projects()
@@ -756,7 +764,13 @@ export function createExtensionAttachment(apis: HostApis) {
           const key = ServerConnection.key(server)
 
           if (request.listed) servers.projects.forServer(key).open(directory)
-          void tabs.newDraft({ server: key, directory }, request.prompt)
+          const workroom = request.options?.workroom ? { workroom: true } : {}
+          void tabs.newDraft(
+            { server: key, directory, ...workroom },
+            request.prompt,
+            undefined,
+            request.options?.attach,
+          )
         }
 
         if (request.directory) return open(request.directory)
@@ -815,8 +829,8 @@ export function createExtensionAttachment(apis: HostApis) {
     scoped: layout.sessionState.track,
     project: (server, title, directory) =>
       setProjects((pending) => [...pending, { server, title, directory, listed: true }]),
-    draft: (server, directory, prompt) =>
-      setProjects((pending) => [...pending, { server, title: "", directory, listed: false, prompt }]),
+    draft: (server, directory, prompt, options) =>
+      setProjects((pending) => [...pending, { server, title: "", directory, listed: false, prompt, options }]),
     open: (server, id) => {
       const conn = servers.list.find((item) => ServerConnection.key(item) === server)
 

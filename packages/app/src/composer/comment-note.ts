@@ -3,7 +3,7 @@ import { Option, Schema } from "effect"
 import { Persistence } from "@/runtime/persistence/schema"
 import { uuid } from "@/runtime/persistence/uuid"
 import { FileSelection } from "@/workspaces/files/types"
-import { durableNote, LegacyBrowserNote, NoteComment, type ContextItem } from "./schema"
+import { durableNote, FOLDER_MIME, LegacyBrowserNote, NoteComment, type ContextItem } from "./schema"
 
 export const PromptFileComment = Persistence.struct({
   type: Schema.optional(Schema.Literal("file")),
@@ -37,7 +37,9 @@ const decodePromptPresentation = Schema.decodeUnknownOption(
   }),
 )
 
-const decodePromptComment = Schema.decodeUnknownOption(Schema.Union([NoteComment, LegacyBrowserNote, PromptFileComment]))
+const decodePromptComment = Schema.decodeUnknownOption(
+  Schema.Union([NoteComment, LegacyBrowserNote, PromptFileComment]),
+)
 
 export function readPromptPresentation(metadata: SessionMessageUser["metadata"]) {
   return Option.getOrUndefined(
@@ -50,7 +52,7 @@ export function readPromptPresentation(metadata: SessionMessageUser["metadata"])
 }
 
 export function formatAttachmentReference(input: PromptAttachmentReference) {
-  return `Attached file: \`${input.path}\``
+  return `Attached ${input.mime === FOLDER_MIME ? "folder" : "file"}: \`${input.path}\``
 }
 
 /** A note reads with its live subject while it stays in the app process that attached it. */

@@ -15,6 +15,16 @@
   !endif
 !macroend
 
+; The app itself puts 「자비수에게 맡기기」 in Explorer's menu, by its settings.
+!macro removeExplorerMenu
+  !ifdef APP_ID
+    !if "${APP_ID}" == "io.github.seokmyungseop.jabisu"
+      DeleteRegKey HKCU "Software\Classes\*\shell\Jabisu"
+      DeleteRegKey HKCU "Software\Classes\Directory\shell\Jabisu"
+    !endif
+  !endif
+!macroend
+
 ; 「윈도우를 켤 때 자비수도 준비하기」 leaves an entry Windows runs at sign-in. An update removes the old version the same
 ; way, and keeps the entry.
 !macro customUnInstall
@@ -22,6 +32,7 @@
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
     !insertmacro removeSecondShortcut
+    !insertmacro removeExplorerMenu
   ${endIf}
 !macroend
 
