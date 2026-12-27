@@ -113,6 +113,25 @@ describe("personal details in a message", () => {
     expect(coverPersonal("044-300-1234, 010-1234-5678")).not.toMatch(/\d/)
   })
 
+  test("reads a very long text without holding the app up", () => {
+    const long = (piece: string) => piece.repeat(Math.ceil(300_000 / piece.length))
+    const started = performance.now()
+
+    for (const piece of [
+      "1234567890",
+      "1234 ",
+      " ",
+      "password: ",
+      "1동 ",
+      "010-1234-5678 ",
+      "4111 1111 1111 1112 ",
+      "-----BEGIN PRIVATE KEY-----\n",
+    ])
+      expect(coverPersonal(long(piece))).toHaveLength(long(piece).length)
+
+    expect(performance.now() - started).toBeLessThan(4_000)
+  })
+
   // 대화 연동 asks with `hasPersonal`. Whatever 1.6.1 held back is still held back; exceptions are for the composer only.
   test("holds back everything 1.6.1 did", () => {
     const seeds = [

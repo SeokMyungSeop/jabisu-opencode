@@ -35,8 +35,9 @@ const ACCOUNT = /(?<![\d-])\d{2,6}-\d{2,6}-\d{2,7}(?:-\d{1,3})?(?![\d-])/g
 const LICENSE =
   /(?<![\d-])(?:\d{2}|서울|부산|경기|강원|충북|충남|전북|전남|경북|경남|제주|대구|인천|광주|대전|울산)[- ]?\d{2}[- ]\d{6}[- ]\d{2}(?![\d-])/
 const PASSPORT = /(?<![A-Za-z0-9])[MSRODG](?:\d{8}|\d{3}[A-Z]\d{4})(?![A-Za-z0-9])/
-// 「1203호로」 and 「1203호에」 are the same home; 「2호선」 and 「3호기」 are something else.
-const UNIT = /\d+\s*동\s*\d+\s*호(?![선기차관점텔봉수])/
+// 「1203호로」 and 「1203호에」 are the same home; 「2호선」 and 「3호기」 are something else. The number
+// is looked at from its start only, or a long run of digits would be read again from each of them.
+const UNIT = /(?<!\d)\d+\s*동\s*\d+\s*호(?![선기차관점텔봉수])/
 const SECRET = new RegExp(
   [
     /\bsk-(?:or-v1-|ant-|proj-)?[A-Za-z0-9_-]{20,}/,
@@ -47,7 +48,7 @@ const SECRET = new RegExp(
     /\bAIza[0-9A-Za-z_-]{35}\b/,
     /\bjb[ar]_[A-Za-z0-9_-]{16,}/,
     /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?/,
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]{0,20000}?-----END [A-Z ]*PRIVATE KEY-----)?/,
     /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
     // A value given after its type in code, 「password: string = "hunter2"」, then any other.
     /(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)[\"']?\s*\??:\s*[\w\s|<>[\].]*=\s*\S{4,}/i,
@@ -131,11 +132,14 @@ export const hasPersonal = (kind: PersonalKind, text: string) => !matches(kind, 
 /** Every detail in a text worth covering, in reading order and never overlapping. */
 export function personalDetails(text: string): PersonalDetail[] {
   const found: PersonalDetail[] = []
+  const taken = new Uint8Array(text.length)
 
   for (const kind of PERSONAL_KINDS)
     for (const detail of matches(kind, text)) {
+      if (taken.subarray(detail.start, detail.end).includes(1)) continue
       if (RULES[kind].harmless?.(text.slice(detail.start, detail.end), text, detail.start)) continue
-      if (!found.some((other) => detail.start < other.end && other.start < detail.end)) found.push(detail)
+      taken.fill(1, detail.start, detail.end)
+      found.push(detail)
     }
 
   return found.sort((a, b) => a.start - b.start)
@@ -161,13 +165,15 @@ function covered(value: string, kind: PersonalKind) {
  * repeats them. Its length stays, so positions in it still hold.
  */
 export function coverPersonal(text: string) {
-  return personalDetails(text)
-    .toReversed()
-    .reduce(
-      (result, { kind, start, end }) =>
-        result.slice(0, start) + covered(result.slice(start, end), kind) + result.slice(end),
-      text,
+  const details = personalDetails(text)
+
+  return details
+    .map(
+      ({ kind, start, end }, index) =>
+        text.slice(details[index - 1]?.end ?? 0, start) + covered(text.slice(start, end), kind),
     )
+    .concat(text.slice(details.at(-1)?.end ?? 0))
+    .join("")
 }
 
 function luhn(digits: string) {

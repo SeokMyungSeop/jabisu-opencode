@@ -314,11 +314,12 @@ const any = (pattern: RegExp) => (text: string) => pattern.test(text)
 const count = (pattern: RegExp, at: number) => (text: string) => (text.match(pattern)?.length ?? 0) >= at
 
 const MARKER = /대외비|비공개|내부\s?결재|개인정보\s?포함|취급\s?주의/
-const DOCUMENT_NUMBER = /[가-힣]{2,}(?:과|팀|국|실|담당관|센터|사업소|본부|단)-\d{2,6}(?!\d)/
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
+// Read from the start of a run only: a pasted file in one long line would otherwise be read again from every letter.
+const DOCUMENT_NUMBER = /(?<![가-힣])[가-힣]{2,}(?:과|팀|국|실|담당관|센터|사업소|본부|단)-\d{2,6}(?!\d)/
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
 const PERSON =
   /[가-힣]{2,4}\s?(?:주무관|사무관|서기관|부이사관|이사관|과장|팀장|국장|실장|계장|대리|주임|부장|차장|본부장|교수|원장|센터장|위원장)/g
-const AMOUNT = /\d{1,3}(?:,\d{3})+\s*원|\d+(?:\.\d+)?\s*(?:만|억|천만|백만)\s*원/g
+const AMOUNT = /\d{1,3}(?:,\d{3})+\s*원|(?<!\d)\d+(?:\.\d+)?\s*(?:만|억|천만|백만)\s*원/g
 const DRAFT = [
   /수신자?\s*[:：]/,
   /붙임\s+\d?\.?\s*\S/,

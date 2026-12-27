@@ -420,6 +420,15 @@ describe("JabisuSync.classify", () => {
     })
   })
 
+  test("reads a very long line without holding the engine up", () => {
+    const started = performance.now()
+
+    for (const piece of ["1234567890", "abcdefghij0123456789", "가나다라마바사", "a.b-c_"])
+      judge([piece.repeat(Math.ceil(300_000 / piece.length))])
+
+    expect(performance.now() - started).toBeLessThan(4_000)
+  })
+
   test("asks about conversations that might be sensitive", () => {
     expect(judge(["메일은 someone@example.com"]).reasons).toEqual(["email"])
     expect(judge(["김민수 주무관, 이영희 사무관, 박철수 과장이 참석"]).reasons).toEqual(["people"])
