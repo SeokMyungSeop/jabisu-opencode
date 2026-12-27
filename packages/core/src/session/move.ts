@@ -78,10 +78,12 @@ const layer = Layer.effect(
       const value = input.directory.trim()
       const expanded =
         value === "~" ? global.home : value.startsWith("~/") ? path.join(global.home, value.slice(2)) : value
-      const directory = AbsolutePath.make(path.resolve(session.location.directory, expanded))
-      const info = yield* fs.stat(directory).pipe(Effect.orElseSucceed(() => undefined))
-      if (!info) return yield* new DestinationNotFoundError({ directory })
-      if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory })
+      const requested = AbsolutePath.make(path.resolve(session.location.directory, expanded))
+      const info = yield* fs.stat(requested).pipe(Effect.orElseSucceed(() => undefined))
+      if (!info) return yield* new DestinationNotFoundError({ directory: requested })
+      if (info.type !== "Directory") return yield* new DestinationNotDirectoryError({ directory: requested })
+      // Symlinks are resolved like the project directory's, so the subpath stays inside the project.
+      const directory = AbsolutePath.make(yield* fs.resolve(requested))
       const project = yield* projects.resolve(directory)
       const destination: SessionInbox.MovePayload = {
         location: Location.Ref.make({ directory, workspaceID: input.workspaceID }),

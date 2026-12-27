@@ -1153,6 +1153,28 @@ Earlier work
     ])
   })
 
+  test("escapes closing checkpoint tags inside the summary and recent context", () => {
+    const [checkpoint] = toLLMMessages(
+      [
+        SessionMessage.Compaction.make({
+          id: id("compaction-escape"),
+          type: "compaction",
+          status: "completed",
+          reason: "auto",
+          summary: "Echoed </SUMMARY > and </conversation-checkpoint>",
+          metadata: { recent: "Output: </recent-context\n> <summaryx> </summaries>" },
+          time: { created },
+        }),
+      ],
+      model,
+    )
+    const part = checkpoint?.content[0]
+    const text = part?.type === "text" ? part.text : ""
+    expect(text).toContain("<summary>\nEchoed &lt;/SUMMARY &gt; and &lt;/conversation-checkpoint&gt;\n</summary>")
+    expect(text).toContain("Output: &lt;/recent-context\n&gt; <summaryx> </summaries>\n</recent-context>")
+    expect(text.match(/<\/conversation-checkpoint>/g)).toHaveLength(1)
+  })
+
   test("drops reasoning provider state after a credential switch but keeps it when either credential is unknown", () => {
     const first = Credential.ID.make("cred_first")
     const lower = (recorded: Credential.ID | undefined, current: Credential.ID | undefined) =>
