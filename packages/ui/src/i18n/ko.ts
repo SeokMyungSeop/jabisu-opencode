@@ -236,7 +236,7 @@ export const dict = {
   "ui.sessionTimeline.notice.instructionsUpdated": "지침 업데이트됨",
   "ui.sessionTimeline.notice.restart": "다시 시작한 후 계속",
   "ui.promptInput.placeholder.followUp": "후속 메시지 추가, {{slash}} 명령어, {{at}} 컨텍스트...",
-  "ui.promptInput.steer": "방향 지시",
+  "ui.promptInput.steer": "바로 전하기",
   "ui.promptInput.queue": "대기열에 추가",
   "ui.promptInput.steerHint": "중단하지 않고 보내기",
   "ui.tool.loadedSkills.one": "{{name}} 일머리 불러옴",
