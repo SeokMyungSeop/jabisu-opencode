@@ -196,7 +196,16 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
         "--no-warnings",
         "--",
       ],
-      windows: {},
+      // What Windows calls the engine, in its task manager and when its firewall asks; without this it says "Bun".
+      windows:
+        Script.channel === "jabisu" && process.platform === "win32" && item.os === "win32"
+          ? {
+              title: "자비수",
+              description: "자비수 엔진",
+              publisher: "명상(明想)",
+              version: `${Script.version.replace("-", ".")}.0.0`.split(".").slice(0, 4).join("."),
+            }
+          : {},
     },
     define: {
       OPENCODE_VERSION: `'${Script.version}'`,

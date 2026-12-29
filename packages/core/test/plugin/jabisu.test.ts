@@ -1276,6 +1276,10 @@ describe("JabisuPlugin work assistant", () => {
       )
 
       expect(answer?.content).toContain("먼저 jabisu-guide 일머리(설명서)를 읽고")
+      // A cheap model told people that schedules run with the window closed, from what this tool said of itself.
+      expect(yield* Effect.promise(() => fs.readFile(source("schedule/tool.ts"), "utf8"))).toContain(
+        "Closing the window ends 자비수",
+      )
       expect(skills.find((item) => String(item.id) === "jabisu-guide")?.description).toContain("먼저 읽는 설명서")
       expect(skills.find((item) => String(item.id) === "opencode")?.description).toContain("that is in jabisu-guide")
       expect(skills.some((item) => String(item.id) === "report")).toBe(false)

@@ -68,6 +68,25 @@ test("the manual names places in the settings that are there", () => {
   expect(places).toBeGreaterThan(40)
 })
 
+// One who gives a PC away follows this, and what it left out would stay there with the person's keys and conversations.
+test("the manual names every place that keeps something of the person", () => {
+  const guide = read(`${folder}/SKILL.md`)
+  const given = guide.slice(guide.indexOf("PC를 반납하거나 남에게 줄 때"), guide.indexOf("대화 기록이 어디 있나"))
+  const app = /io\.github\.seokmyungseop\.jabisu/.exec(read("packages/desktop/resources/windows/installer.nsh"))![0]
+  for (const place of [
+    "share\\opencode",
+    ".config\\opencode",
+    "state\\opencode",
+    `%APPDATA%\\${app}`,
+    "자비수 작업실",
+    "자비수 업무",
+  ])
+    expect(given).toContain(place)
+  // The key of the law service goes to a place of its own.
+  expect(guide).toContain("법제처 인증키는 설정 → 환경 설정 → 법령 찾기")
+  expect(read("packages/gui-extensions/src/support/guide.tsx")).toContain("https://sejong-nexus.ai.kr/jabisu/guide/")
+})
+
 /** What is to be pressed elsewhere: in Windows, Edge, the installer, or on a page of the web. */
 const ELSEWHERE = [
   "추가 정보",

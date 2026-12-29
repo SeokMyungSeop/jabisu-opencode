@@ -6,7 +6,7 @@ import { useExtension } from "../sdk"
 import type definition from "./index"
 
 /** The guide on the web, for reading outside the app. */
-export const GUIDE = "https://github.com/SeokMyungSeop/jabisu-opencode#readme"
+export const GUIDE = "https://sejong-nexus.ai.kr/jabisu/guide/"
 
 type Section = "start" | "work" | "schedule" | "documents" | "admin" | "law" | "trouble" | "skills" | "safety" | "more"
 
