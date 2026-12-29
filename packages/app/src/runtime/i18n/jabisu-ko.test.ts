@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { describe, expect, test } from "bun:test"
 import { dict as app } from "./ko"
 import { dict as appEnglish } from "./en"
@@ -53,6 +54,25 @@ describe("자비수 Korean", () => {
     // A tidied conversation reads as the notice that offered it, not 「압축」.
     expect(shown["command.session.compact"]).toBe("대화 정리")
     expect(shown["ui.messagePart.compaction.running"]).toBe("정리하는 중")
+  })
+
+  test("names 자비수's own tools in Korean", async () => {
+    const shown: Record<string, string> = jabisuKorean({ ...app, ...ui })
+    const folder = new URL("../../../../core/src/plugin/jabisu/", import.meta.url)
+    const tools = (
+      await Promise.all(
+        [...new Bun.Glob("**/*.ts").scanSync(fileURLToPath(folder))].map(async (file) =>
+          [
+            ...(await Bun.file(new URL(file.replaceAll("\\", "/"), folder)).text()).matchAll(
+              /(?:export const name = |^ {4}name: )"([a-z]+(?:_[a-z]+)+)"/gm,
+            ),
+          ].map((match) => match[1]!),
+        ),
+      )
+    ).flat()
+
+    expect(tools.length).toBeGreaterThan(14)
+    expect(tools.filter((name) => !shown[`ui.tool.own.${name}`])).toEqual([])
   })
 
   test("fills in only strings upstream has not translated yet", () => {

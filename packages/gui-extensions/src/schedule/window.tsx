@@ -37,8 +37,10 @@ export function ScheduleWindow(props: WindowProps) {
 
   const template = (kind: (typeof TEMPLATES)[number]): Draft => {
     const base = blank(kind === "deadline" ? "remind" : "work", props.room, props.now())
+
     if (kind === "deadline") return base
     const times = { journal: "17:50", briefing: "08:50", weekly: "16:00" }[kind]
+
     return {
       ...base,
       name: props.t(`template.${kind}`),
@@ -160,9 +162,21 @@ export function ScheduleWindow(props: WindowProps) {
               {(value) => (
                 <div class="flex min-h-0 min-w-0 flex-col gap-4">
                   <Show when={!value.id && !value.text}>
-                    <div class="flex shrink-0 flex-col gap-1.5">
-                      <span class="text-13-medium text-text-strong">{props.t("template.title")}</span>
-                      {templates()}
+                    <div class="flex shrink-0 flex-wrap items-center gap-1.5" data-slot="schedule-templates">
+                      <span class="me-1 text-12-regular text-text-weak">{props.t("template.short")}</span>
+                      <For each={TEMPLATES}>
+                        {(kind) => (
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="neutral"
+                            title={props.t(`template.${kind}.hint`)}
+                            onClick={() => setDraft(template(kind))}
+                          >
+                            {props.t(`template.${kind}`)}
+                          </Button>
+                        )}
+                      </For>
                     </div>
                   </Show>
                   <ScheduleForm

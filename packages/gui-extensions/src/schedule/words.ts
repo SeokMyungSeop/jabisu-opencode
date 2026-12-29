@@ -3,11 +3,14 @@ import type { JabisuSchedule, JabisuScheduleRun, JabisuScheduleWhen } from "@ope
 // What the 「예약」 window works out for itself: how a time is chosen, and how a moment and a cost read.
 
 export const DAYS = ["월", "화", "수", "목", "금", "토", "일"] as const
+
 export type Day = (typeof DAYS)[number]
+
 const WEEKDAYS: readonly Day[] = DAYS.slice(0, 5)
 
 /** The ways to choose a time in the window. */
 export const MODES = ["once", "daily", "weekdays", "weekly", "monthly", "every"] as const
+
 export type Mode = (typeof MODES)[number]
 
 /** What the form holds, for every way at once, so that changing the way and back loses nothing. */
@@ -76,6 +79,7 @@ export function choiceOf(when: JabisuScheduleWhen, now: Date): Choice {
 /** The time a form says, or nothing while something it needs is empty. */
 export function whenOf(choice: Choice): JabisuScheduleWhen | undefined {
   const times = [...new Set(choice.times.filter(Boolean))].toSorted()
+
   const days = (list: readonly Day[]) =>
     times.length && list.length
       ? { type: "days" as const, days: DAYS.filter((day) => list.includes(day)), times }
@@ -106,13 +110,16 @@ const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.
 /** How many times a day a form's schedule runs. */
 export function perDay(choice: Choice) {
   if (choice.mode === "once") return 1
+
   if (choice.mode !== "every") return new Set(choice.times.filter(Boolean)).size
+
   return Math.max(0, Math.floor((minutesOf(choice.to) - minutesOf(choice.from)) / choice.minutes) + 1)
 }
 
 /** 1월 4일(월) 오전 9:00, with the year when it is another one, as the language writes it. */
 export function moment(at: number, now: Date, locale: string) {
   const date = new Date(at)
+
   return date.toLocaleString(locale, {
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
     month: "long",
@@ -128,6 +135,7 @@ const WON_PER_DOLLAR = 1400
 
 export const won = (dollars: number) => {
   const value = dollars * WON_PER_DOLLAR
+
   return value > 0 && value < 1 ? "1" : Math.round(value).toLocaleString("ko-KR")
 }
 

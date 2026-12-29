@@ -135,6 +135,32 @@ describe("the schedules' file", () => {
     db.close()
   })
 
+  test("puts back what an engine that is gone had changed", async () => {
+    const { open, root } = store()
+    const db = open()
+    const directory = path.join(root, "작업실")
+    mkdirSync(directory)
+    const schedule = db.add(
+      { kind: "work", name: "정리", when: weekly, text: "정리", directory, services: [] },
+      at("2026-12-29T20:00").getTime(),
+    )
+    const run = db.begin(schedule, 1, 2, "running")
+    const kept = path.join(ScheduleRunner.folder({ data: path.join(root, "data") }), String(run))
+    mkdirSync(kept, { recursive: true })
+    for (const [name, then, now] of [
+      ["가.txt", "처음", "바뀜"],
+      ["나.txt", "그대로", "그대로"],
+    ] as const) {
+      writeFileSync(path.join(kept, name), then)
+      writeFileSync(path.join(directory, name), now)
+    }
+    expect(db.abandoned(3, () => false).map((item) => [item.id, item.directory])).toEqual([[run, directory]])
+    expect(await ScheduleRunner.settle(kept, directory)).toBe(true)
+    expect(await ScheduleRunner.restore(kept, directory)).toEqual(["가.txt"])
+    expect(readFileSync(path.join(directory, "가.txt"), "utf8")).toBe("처음")
+    db.close()
+  })
+
   test("ends the runs of an engine that is gone, tells each piece of news once, and forgets a removed one's runs", () => {
     const { open } = store()
     const db = open()
@@ -241,7 +267,7 @@ describe("files kept as they were", () => {
     writeFileSync(path.join(directory, "가.txt"), "바뀜")
     rmSync(path.join(directory, "안쪽", "나.txt"))
     writeFileSync(path.join(directory, "새것.txt"), "새 파일")
-    expect(await ScheduleRunner.settle(run)).toBe(true)
+    expect(await ScheduleRunner.settle(run.folder, directory)).toBe(true)
     expect(await ScheduleRunner.changed(run.folder)).toEqual(["가.txt", path.join("안쪽", "나.txt")])
 
     await ScheduleRunner.restore(run.folder, directory)
@@ -259,7 +285,7 @@ describe("files kept as they were", () => {
     await ScheduleRunner.keep(run, "../밖.txt")
     await ScheduleRunner.keep(run, "없는 파일.txt")
     expect(readdirSync(run.folder)).toEqual(["가.txt"])
-    expect(await ScheduleRunner.settle(run)).toBe(false)
+    expect(await ScheduleRunner.settle(run.folder, directory)).toBe(false)
     expect(existsSync(run.folder)).toBe(false)
 
     const many = alone(directory)
@@ -290,10 +316,12 @@ describe("the runner", () => {
     const talks: Talk[] = []
     const asks: { id: string; sessionID: string; action: string; resources: string[] }[] = []
     const replies: unknown[] = []
+    const fail = { get: false, create: false }
     // SAFETY: the runner uses only these of a conversation's operations.
     const sessions = {
       create: (input: Record<string, unknown>) =>
         Effect.sync(() => {
+          if (fail.create) throw new Error("no such model")
           const talk: Talk = { id: `ses_${talks.length + 1}`, input, ended: false, end: () => void (talk.ended = true) }
           talks.push(talk)
           return talk
@@ -308,7 +336,10 @@ describe("the runner", () => {
         Effect.sync(
           () => void Object.assign(talks.find((talk) => talk.id === id)!, { interrupted: true, ended: true }),
         ),
-      get: (id: string) => Effect.succeed({ id, cost: 0.25, outcome: options.outcome ?? "succeeded" }),
+      get: (id: string) =>
+        fail.get
+          ? Effect.fail(new Error("gone"))
+          : Effect.succeed({ id, cost: 0.25, outcome: options.outcome ?? "succeeded" }),
       list: () => Effect.succeed({ data: [{ cost: 0.5 }], cursor: {} }),
       messages: () => Effect.succeed([{ error: { message: "잔액이 모자라요" } }]),
     } as unknown as ScheduleRunner.Dependencies["sessions"]
@@ -358,7 +389,7 @@ describe("the runner", () => {
         Date.now(),
       )
     return {
-      ...{ store, talks, asks, replies, directory, until, add },
+      ...{ store, talks, asks, replies, fail, directory, until, add },
       last: (id: string) => store.runs({ schedule: id, limit: 1 })[0],
       stop: async () => {
         controller.abort()
@@ -473,6 +504,22 @@ describe("the runner", () => {
     expect(it.store.get(failed)?.status).toBe("active")
     expect(it.store.get(gone)).toMatchObject({ status: "paused", reason: expect.stringContaining("없어졌어요") })
     expect(it.talks).toHaveLength(1)
+    await it.stop()
+  })
+
+  test("says so when its conversation is deleted or cannot begin, and does not stay at work", async () => {
+    const it = await start()
+    const { id } = it.add("지워진 대화")
+    it.fail.get = true
+    ScheduleRunner.now(id)
+    await it.until(() => it.talks[0]?.text)
+    it.talks[0]!.end()
+    await it.until(() => it.last(id)?.ended)
+    expect(it.last(id)).toMatchObject({ outcome: "stopped", note: "그 대화가 지워져서 멈췄어요." })
+    it.fail.create = true
+    ScheduleRunner.now(id)
+    await it.until(() => it.last(id)?.outcome === "failed")
+    expect(it.store.get(id)?.failures).toBe(1)
     await it.stop()
   })
 

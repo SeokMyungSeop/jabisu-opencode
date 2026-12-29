@@ -5,6 +5,36 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    version: "1.7.0",
+    items: [
+      {
+        title: "정한 시간에 알아서 일해요",
+        description:
+          "「매주 월요일 9시에 새로 온 문서를 표로 정리해 줘」라고 말하면, 언제 무엇을 할지 보여 주는 카드가 나와요. 「예약하기」를 누르면 그 시간에 자비수가 새 대화를 열어 일하고, 끝나면 알려 줘요. 왼쪽 목록의 「예약」에서 보고, 고치고, 멈춰요. 할 때마다 요금이 들고, 자비수가 켜져 있거나 뒤에서 기다리고 있을 때 돌아요.",
+      },
+      {
+        title: "업무 일지와 아침 브리핑을 저절로",
+        description:
+          "「예약 › 새 예약」에 업무 일지, 아침 브리핑, 주간 업무 보고가 준비돼 있어요. 오늘 나눈 대화와 만든 파일, 받은 문서를 이 PC에서 찾아 써 줘요. 기한만 잊지 않으면 될 때는 「알려 주기」로 하세요. 요금이 들지 않아요.",
+      },
+      {
+        title: "시킨 곳만 고치고, 틀린 곳은 알려 줘요",
+        description:
+          "맞춤법만 봐 달라고 하면 문장은 그대로 둬요. 고치다가 안 맞는 합계나 날짜와 다른 요일을 보면, 고치지 않고 답 끝의 「살펴볼 곳」에 적어 줘요. 해마다 쓰는 안내문이나 계획서는 지난번 것을 먼저 찾아 그 틀을 따라요.",
+      },
+      {
+        title: "문서를 더 꼼꼼히 읽어요",
+        description:
+          "워드의 체크 표시·각주·머리말·메모, 차트의 숫자, 엑셀 메모, PDF 양식에 채운 값까지 읽어요. 옛 메모장 파일의 한글도 찾고, 일부가 망가진 파일은 읽을 수 있는 데까지 읽고 그렇다고 알려 줘요.",
+      },
+      {
+        title: "업무 단추가 늘고, 무료 모델은 1월까지예요",
+        description:
+          "새 대화 화면의 「업무」에 「할 일 뽑기」, 「문서 견주기」, 「숫자 맞추기」가 생겼어요. 작은 창에서도 단추가 겹치지 않고, 바꾼 글자 크기를 다음에 켤 때도 기억해요. 「자비수 무료 모델」은 2027년 1월 31일까지만 쓸 수 있으니, 그 전에 「자비수 계정」으로 로그인하거나 내 키를 연결해 주세요.",
+      },
+    ],
+  },
+  {
     // People coming from 1.6.1 see these five pages only, so the last one tells what 1.6.2 changed under their hands.
     version: "1.6.9",
     items: [

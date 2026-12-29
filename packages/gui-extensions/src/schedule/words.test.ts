@@ -15,6 +15,7 @@ test("reads a schedule's time into the form and back as it was", () => {
     { type: "month", dates: [1, 15, 0], times: ["09:00"] },
     { type: "every", minutes: 25, from: "09:00", to: "18:00" },
   ]
+
   expect(all.map((when) => whenOf(choiceOf(when, now)))).toEqual(all)
   expect(all.map((when) => choiceOf(when, now).mode)).toEqual([
     "once",
@@ -37,6 +38,7 @@ test("waits for what a time still needs, and drops what is given twice", () => {
   })
   // A browser hands over seconds too when they are not zero.
   expect(whenOf({ ...base, mode: "once", at: "2027-01-04T09:00:30" })).toEqual({ type: "once", at: "2027-01-04T09:00" })
+
   for (const mode of MODES) expect(whenOf({ ...base, mode })).toBeDefined()
 })
 

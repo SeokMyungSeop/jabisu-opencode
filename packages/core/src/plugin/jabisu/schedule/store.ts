@@ -56,6 +56,8 @@ export interface Run {
   readonly note?: string
   /** US dollars. */
   readonly cost: number
+  /** The 작업실 it worked in, which its schedule may have left since. */
+  readonly directory: string
   /** The folder that holds the files it changed as they were. */
   readonly kept?: string
   readonly seen: boolean
@@ -102,8 +104,8 @@ export interface Store {
   /** The runs of a schedule, or of all, newest first. */
   readonly runs: (options: { readonly schedule?: string; readonly limit: number }) => readonly Run[]
   readonly run: (id: number) => Run | undefined
-  /** Ends the runs of processes that are gone; `alive` tells whether one still runs. */
-  readonly abandoned: (now: number, alive: (pid: number) => boolean) => void
+  /** Ends the runs of processes that are gone, and returns them; `alive` tells whether one still runs. */
+  readonly abandoned: (now: number, alive: (pid: number) => boolean) => readonly Run[]
   /** US dollars spent since a moment. */
   readonly spent: (since: number, schedule?: string) => number
   /** The runs the person should hear of and has not, each handed out once. */
@@ -140,6 +142,7 @@ const toRun = (row: Row): Run => ({
   ...(text(row.session) ? { session: String(row.session) } : {}),
   ...(text(row.note) ? { note: String(row.note) } : {}),
   cost: Number(row.cost),
+  directory: String(row.directory),
   ...(text(row.kept) ? { kept: String(row.kept) } : {}),
   seen: row.seen === 1,
 })
@@ -153,7 +156,7 @@ function prepare(db: WorkDatabase) {
   db.run(`create table if not exists runs (
     id integer primary key autoincrement, schedule text not null, due integer not null, started integer not null,
     ended integer, outcome text not null, session text, note text, cost real not null default 0, kept text,
-    seen integer not null default 0, pid integer not null
+    seen integer not null default 0, pid integer not null, directory text not null
   )`)
   db.run("create index if not exists schedules_due on schedules(status, due)")
   db.run("create index if not exists runs_schedule on runs(schedule, id)")
@@ -255,12 +258,13 @@ export function over(db: WorkDatabase): Store {
       let id = 0
       db.transaction(() => {
         db.run(
-          "insert into runs (schedule, due, started, outcome, pid) values (?, ?, ?, ?, ?)",
+          "insert into runs (schedule, due, started, outcome, pid, directory) values (?, ?, ?, ?, ?, ?)",
           schedule.id,
           due,
           now,
           outcome,
           process.pid,
+          schedule.directory,
         )
         id = db.get<{ id: number }>("select last_insert_rowid() as id")!.id
         db.run("delete from runs where started < ?", now - KEEP)
@@ -310,16 +314,16 @@ export function over(db: WorkDatabase): Store {
       return row && toRun(row)
     },
     abandoned: (now, alive) => {
-      const rows = db.all<{ id: number; pid: number }>(
-        "select id, pid from runs where outcome in ('running', 'waiting')",
-      )
+      const rows = db
+        .all<Row & { pid: number }>("select * from runs where outcome in ('running', 'waiting')")
+        .filter((row) => !alive(row.pid))
       for (const row of rows)
-        if (!alive(row.pid))
-          db.run(
-            "update runs set outcome = 'stopped', ended = ?, note = '자비수가 꺼져서 하던 데서 멈췄어요.' where id = ?",
-            now,
-            row.id,
-          )
+        db.run(
+          "update runs set outcome = 'stopped', seen = 0, ended = ?, note = '자비수가 꺼져서 하던 데서 멈췄어요.' where id = ?",
+          now,
+          Number(row.id),
+        )
+      return rows.map(toRun)
     },
     spent: (since, schedule) =>
       (schedule === undefined

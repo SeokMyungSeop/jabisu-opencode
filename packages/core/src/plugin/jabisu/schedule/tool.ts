@@ -49,7 +49,7 @@ export const AddInput = Schema.Struct({
   when: ScheduleWhen.When,
   text: Schema.String.annotate({
     description:
-      "For work: the whole request as the user would type it into a new conversation, with every detail needed, since that conversation knows nothing of this one (which files or folder, what to make, how to name it). For remind: the words to show",
+      "For work: the whole request as the user would type it into a new conversation, with every detail needed, since that conversation knows nothing of this one (which files or folder, what to make, how to name it), in the user's own plain words and without names of tools or skills, since the user reads it before agreeing. For remind: the words to show",
   }),
   services: Schema.optional(Schema.Array(Schema.String)).annotate({
     description: "MCP servers the request itself asks to use, such as a mail server to send with; leave out otherwise",

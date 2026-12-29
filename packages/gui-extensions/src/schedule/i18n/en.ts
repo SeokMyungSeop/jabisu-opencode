@@ -83,7 +83,7 @@ export default {
   "when.time.add": "Add a time",
   "when.time.remove": "Remove this time",
   "when.often": "Runs {{count}} times a day. Each run costs money.",
-  "template.title": "Start with one of these",
+  "template.short": "Ready-made",
   "template.journal": "Work journal",
   "template.journal.hint": "Weekday evenings, what you did today",
   "template.journal.text":

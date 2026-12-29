@@ -366,8 +366,13 @@ function toolTitle(tool: SessionMessageAssistantTool, i18n: UiI18n) {
       return i18n.t("ui.tool.questions")
     case "skill":
       return i18n.t("ui.tool.skill")
-    default:
-      return tool.name
+    default: {
+      // 자비수's Korean words name its own tools for a person; without one a tool goes by its own name.
+      const key = `ui.tool.own.${tool.name}`
+      const named: string = i18n.t(key as UiI18nOrdinaryKey)
+
+      return !named || named === key ? tool.name : named
+    }
   }
 }
 

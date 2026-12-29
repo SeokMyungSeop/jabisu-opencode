@@ -12,6 +12,7 @@ test("says what a schedule did, or what it reminds of, in Korean and English", (
   // A reminder says its own words.
   const remind = noticeOf({ ...news, kind: "remind", outcome: "reminded", text: "결과보고 내기" })
   expect(remind).toEqual({ title: "jabisu.schedule.remind", body: "결과보고 내기" })
+
   for (const title of [...titles, remind.title])
     for (const dict of [ko, en] as Record<string, string>[]) expect(dict[title]).toContain("{{name}}")
 })

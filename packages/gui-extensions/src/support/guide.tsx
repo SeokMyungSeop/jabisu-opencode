@@ -7,12 +7,23 @@ import type definition from "./index"
 /** The guide on the web, for reading outside the app. */
 export const GUIDE = "https://github.com/SeokMyungSeop/jabisu-opencode#readme"
 
-type Section = "start" | "work" | "documents" | "admin" | "law" | "jiphyeonjeon" | "skills" | "safety" | "more"
+type Section =
+  | "start"
+  | "work"
+  | "schedule"
+  | "documents"
+  | "admin"
+  | "law"
+  | "jiphyeonjeon"
+  | "skills"
+  | "safety"
+  | "more"
 
 // Each section, and the settings page that does what it describes, if any.
 const SECTIONS: readonly { id: Section; settings?: string }[] = [
   { id: "start", settings: "providers" },
   { id: "work", settings: "general" },
+  { id: "schedule" },
   { id: "documents" },
   { id: "admin" },
   { id: "law", settings: "general" },

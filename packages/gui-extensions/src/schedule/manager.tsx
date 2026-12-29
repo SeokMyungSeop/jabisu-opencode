@@ -14,6 +14,7 @@ const REFRESH_MS = 2_000
 /** The 「예약」 window over the desktop's own server, which keeps the schedules on this PC. */
 export default function Manager(props: { dialog: DialogHandle }) {
   const ctx = useExtension<typeof definition>()
+
   // SAFETY: every key the window asks for is in the extension's words; it is handed them so that a test can show it.
   const t = ((key: string, params?: Record<string, string | number>) =>
     ctx.t(key as Parameters<typeof ctx.t>[0], params as Parameters<typeof ctx.t>[1])) as Say
@@ -22,10 +23,12 @@ export default function Manager(props: { dialog: DialogHandle }) {
     () => builtin(ctx.servers),
     (server) => server.client.jabisu.schedule.list({ location: locationOf(server) }),
   )
+
   const [work] = createResource(
     () => builtin(ctx.servers),
     (server) => server.client.jabisu.work.get({ location: locationOf(server) }),
   )
+
   const timer = setInterval(() => void refetch(), REFRESH_MS)
 
   onCleanup(() => clearInterval(timer))
@@ -36,10 +39,12 @@ export default function Manager(props: { dialog: DialogHandle }) {
       const next = server && (await body(server))
 
       if (next) mutate(next)
+
       return next
     },
     onError: (error) => showToast({ variant: "error", title: ctx.t("failed"), description: error.message }),
   }))
+
   const run = (body: (server: ServerRef) => Promise<JabisuScheduleList | undefined>) =>
     change.mutateAsync(body).catch(() => undefined)
 
@@ -71,6 +76,7 @@ export default function Manager(props: { dialog: DialogHandle }) {
       }
       save={async (value) => {
         const before = new Set(list.latest?.schedules.map((item) => item.id))
+
         const next = await run((server) =>
           server.client.jabisu.schedule.save({ location: locationOf(server), ...value }),
         )
@@ -86,6 +92,7 @@ export default function Manager(props: { dialog: DialogHandle }) {
             title: ctx.t("restored.title"),
             description: ctx.t("restored.hint", { files: files.join(", ") }),
           })
+
           return undefined
         })
       }
@@ -97,6 +104,7 @@ export default function Manager(props: { dialog: DialogHandle }) {
           })
 
           open(session)
+
           return undefined
         })
       }

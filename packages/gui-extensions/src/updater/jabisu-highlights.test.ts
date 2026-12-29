@@ -77,6 +77,15 @@ describe("자비수 highlights after an update", () => {
     expect(highlightsOf("1.6.9-1")).toEqual(pages)
   })
 
+  test("1.7.0 tells of schedules first, and keeps saying until when the free model is there", () => {
+    const pages = highlightsSince("1.6.9", "1.7.0")
+    expect(pages).toHaveLength(5)
+    expect(pages[0]?.title).toBe("정한 시간에 알아서 일해요")
+    expect(pages[0]?.description).toContain("요금이 들고")
+    expect(pages.at(-1)?.description).toContain("2027년 1월 31일까지만")
+    expect(highlightsOf("1.7.0-1")).toEqual(pages)
+  })
+
   test("a test build such as 1.6.0-1 shows the pages of 1.6.0, also over the earlier test build 1.5.11-1", () => {
     expect(highlightsSince("1.5.10", "1.6.0-1")[0]?.title).toBe("자비수 계정으로 로그인")
     expect(highlightsSince("1.5.11-1", "1.6.0-1")).toHaveLength(5)

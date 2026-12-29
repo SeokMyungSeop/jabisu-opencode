@@ -83,7 +83,7 @@ export default {
   "when.time.add": "시간 더하기",
   "when.time.remove": "이 시간 빼기",
   "when.often": "하루에 {{count}}번 해요. 할 때마다 요금이 들어요.",
-  "template.title": "이런 일부터 시작해 보세요",
+  "template.short": "준비된 틀",
   "template.journal": "업무 일지 쓰기",
   "template.journal.hint": "평일 저녁, 오늘 한 일을 모아 일지로",
   "template.journal.text":
@@ -95,7 +95,7 @@ export default {
   "template.weekly": "주간 업무 보고",
   "template.weekly.hint": "금요일 오후, 이번 주에 한 일과 다음 주 계획",
   "template.weekly.text":
-    "이번 주 업무 보고를 만들어 줘. 월요일부터 오늘까지 나눈 대화와 만든 파일, 받은 문서를 찾아보고, 지난번 주간 보고가 있으면 그 틀을 따라 「주간 업무 보고 (오늘 날짜)」 문서를 만들어 줘. 이번 주에 한 일과 다음 주 계획으로 나누고, 확인되지 않은 것은 (확인 필요)로 둬.",
+    "이번 주 업무 보고를 만들어 줘. 월요일부터 오늘까지 나눈 대화와 만든 파일, 받은 문서를 찾아보고, 지난번 주간 보고가 있으면 그 틀을 따라 「주간 업무 보고 (오늘 날짜)」 한글 파일을 만들어 줘(한글 파일을 만들 수 없으면 .md로). 이번 주에 한 일과 다음 주 계획으로 나누고, 확인되지 않은 것은 (확인 필요)로 둬.",
   "template.deadline": "기한 알림",
   "template.deadline.hint": "내야 할 날 하루 앞서 알려 주기",
 }

@@ -40,6 +40,7 @@ export const draftOf = (schedule: JabisuSchedule, now: Date): Draft => ({
 })
 
 const APART = [10, 15, 30, 60, 120, 180, 360, 720]
+
 const DATES = [...Array.from({ length: 31 }, (_, index) => index + 1), 0]
 
 /** Makes a schedule, or changes one: what, in which 작업실, and when. */
@@ -56,12 +57,15 @@ export function ScheduleForm(props: {
     ...props.draft,
     choice: { ...props.draft.choice },
   })
+
   const choice = () => draft.choice
   const set = (changes: Partial<Choice>) => setDraft("choice", (old) => ({ ...old, ...changes }))
   const when = createMemo(() => whenOf(choice()))
   const [touched, setTouched] = createSignal(false)
+
   const ready = () =>
     !!when() && !!draft.name.trim() && !!draft.text.trim() && (draft.kind === "remind" || !!draft.directory)
+
   const toggle = <Value,>(list: readonly Value[], value: Value) =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 

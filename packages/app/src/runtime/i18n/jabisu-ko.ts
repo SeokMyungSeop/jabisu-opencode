@@ -242,7 +242,7 @@ const OVERRIDES: Record<string, string> = {
   "project.settings.folderMissing.title": "작업실 폴더를 찾을 수 없습니다",
   "project.settings.folderMissing.description": "폴더를 되살리거나 이 작업실을 닫으세요.",
   "project.settings.autoAccept.description":
-    "이 작업실의 권한 요청을 묻지 않고 승인합니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기는 그래도 묻습니다",
+    "이 작업실의 권한 요청을 묻지 않고 승인합니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기, 예약 만들기는 그래도 묻습니다",
   "project.settings.autoAccept.default.on": "기본값 따르기 (켜짐)",
   "project.settings.autoAccept.default.off": "기본값 따르기 (꺼짐)",
   "project.settings.autoAccept.on": "켜짐",
@@ -254,9 +254,9 @@ const OVERRIDES: Record<string, string> = {
   "provider.connect.models.list": "{{provider}}에서 쓸 수 있는 모델",
   "toast.permissions.autoaccept.project.title": "이 작업실의 권한을 자동 승인합니다",
   "toast.permissions.autoaccept.project.description":
-    "이 작업실의 권한 요청은 자동으로 승인됩니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기는 그래도 묻습니다",
+    "이 작업실의 권한 요청은 자동으로 승인됩니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기, 예약 만들기는 그래도 묻습니다",
   "toast.permissions.autoaccept.on.description":
-    "권한 요청이 자동으로 승인됩니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기는 그래도 묻습니다",
+    "권한 요청이 자동으로 승인됩니다. 파일 지우기·옮기기, 작업실 밖 파일 고치기, 돈이 드는 그림 만들기, 예약 만들기는 그래도 묻습니다",
   "session.location.unavailable": "대화의 작업실 폴더를 찾을 수 없습니다",
   "session.location.description": "이 대화를 이어 갈 다른 폴더를 고르세요.",
   "session.location.choose": "폴더 고르기",
@@ -296,6 +296,24 @@ const OVERRIDES: Record<string, string> = {
   "project.settings.extensions.empty.plugins.description": "자비수에서 쓸 수 있는 일머리묶음이 여기에 표시됩니다",
   "project.settings.extensions.empty.skills.description": "자비수에서 쓸 수 있는 일머리가 여기에 표시됩니다",
   "settings.workspaces.empty.description": "자비수에서 만든 작업 트리가 여기에 표시됩니다",
+  // 자비수's own tools, as the line of what an answer used names them.
+  "ui.tool.own.work_search": "업무 파일 찾기",
+  "ui.tool.own.work_card": "업무 카드",
+  "ui.tool.own.work_day": "하루 모아 보기",
+  "ui.tool.own.source_search": "자료 찾기",
+  "ui.tool.own.law_search": "법령 찾기",
+  "ui.tool.own.law_text": "법령 읽기",
+  "ui.tool.own.law_compare": "법령 견주기",
+  "ui.tool.own.law_amend": "신·구조문대비표",
+  "ui.tool.own.law_verify": "인용 확인",
+  "ui.tool.own.schedule_add": "예약 만들기",
+  "ui.tool.own.schedule_list": "예약 보기",
+  "ui.tool.own.schedule_change": "예약 고치기",
+  "ui.tool.own.make_image": "그림 만들기",
+  "ui.tool.own.svg_png": "행정 그림",
+  "ui.tool.own.sketchy_turn_on": "그림 도구 켜기",
+  "ui.tool.own.skill_turn_on": "일머리 켜기",
+  "ui.tool.own.mcp_turn_on": "일손빌림 켜기",
   // Shown while the AI answers; upstream's 「일하고 있는」 reads as half a sentence.
   "session.timeline.working": "일하는 중",
 }

@@ -49,10 +49,12 @@ const listed = (store: ScheduleStore.Store, now: Date) =>
         perDay: ScheduleWhen.perDay(schedule.when),
         spent: store.spent(month(now), schedule.id),
         runs: await Promise.all(
-          store.runs({ schedule: schedule.id, limit: RUNS }).map(async ({ schedule: _, seen: __, kept, ...run }) => ({
-            ...run,
-            changed: kept ? await ScheduleRunner.changed(kept) : [],
-          })),
+          store
+            .runs({ schedule: schedule.id, limit: RUNS })
+            .map(async ({ schedule: _, seen: __, directory: ___, kept, ...run }) => ({
+              ...run,
+              changed: kept ? await ScheduleRunner.changed(kept) : [],
+            })),
         ),
       })),
     ),
@@ -124,11 +126,10 @@ export const restore = (deps: Dependencies, id: number) =>
   within(deps, (store) =>
     Effect.gen(function* () {
       const run = store.run(id)
-      const schedule = run && store.get(run.schedule)
-      if (!run?.kept || !schedule) return yield* fail("남겨 둔 파일이 없어요.")
-      const kept = run.kept
+      if (!run?.kept) return yield* fail("남겨 둔 파일이 없어요.")
+      const { kept, directory } = run
       const files = yield* Effect.tryPromise({
-        try: () => ScheduleRunner.restore(kept, schedule.directory),
+        try: () => ScheduleRunner.restore(kept, directory),
         catch: () => fail("파일을 되돌리지 못했어요. 그 파일이 다른 프로그램에서 열려 있으면 닫고 다시 해 주세요."),
       })
       return { files }
