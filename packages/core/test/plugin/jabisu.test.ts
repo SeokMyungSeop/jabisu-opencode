@@ -17,6 +17,7 @@ import { JabisuMcp } from "@opencode/core/plugin/jabisu/mcp-switches"
 import { McpTurnOn } from "@opencode/core/plugin/jabisu/mcp-turn-on"
 import { Sketchy } from "@opencode/core/plugin/jabisu/sketchy"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
+import type { ScheduleTool } from "@opencode/core/plugin/jabisu/schedule/tool"
 import { SkillCatalog } from "@opencode/core/plugin/jabisu/skill-catalog"
 import { JabisuSafety } from "@opencode/core/plugin/jabisu/safety"
 import { JabisuSkills } from "@opencode/core/plugin/jabisu/skills"
@@ -251,8 +252,8 @@ const run = (
             }),
         },
         session: {
-          // SAFETY: only a conversation's parent is looked up, which none of these has.
-          get: () => Effect.succeed({} as never),
+          // SAFETY: only a conversation's parent, which none of these has, and its model are looked up.
+          get: () => Effect.succeed({ model: { providerID: FreeConsole.ID, id: "free" } } as never),
           // SAFETY: the fake only records the registration; the test calls the callback with the event it was made for.
           hook: ((name: string, callback: (event: never) => Effect.Effect<void>, options?: { providerID?: string }) =>
             Effect.sync(() => {
@@ -1107,7 +1108,7 @@ describe("JabisuPlugin work assistant", () => {
   it.live("holds what a schedule began to more, and lets the engine's own scratch folder be", () =>
     Effect.gen(function* () {
       const room = (yield* tmpdirScoped()).path
-      const { agents, evaluate } = yield* run("jabisu", {}, room)
+      const { agents, evaluate, added } = yield* run("jabisu", {}, room)
       const rules = agents.find((agent) => agent.id === "build")!.permissions
       const decide = (sessionID: string, action: string, resource: string) =>
         Effect.gen(function* () {
@@ -1140,6 +1141,17 @@ describe("JabisuPlugin work assistant", () => {
       expect(yield* decide("ses_ordinary", "edit", `${scratch}-other/a.py`)).toBe("ask a person")
       expect(yield* decide("ses_ordinary", "edit", `${scratch}/../a.py`)).toBe("ask a person")
       expect(yield* decide("ses_ordinary", "edit", path.join(room, "..", "a.py"))).toBe("ask a person")
+
+      // The free console is shared by everyone, so it is given no work to do over and over.
+      const add = added.get("schedule_add") as ReturnType<typeof ScheduleTool.tools>["add"]
+      const refused = yield* add
+        .execute(
+          { name: "정리", kind: "work", when: { type: "every", minutes: 60 }, text: "정리해 줘" },
+          // SAFETY: the tool reads only whose conversation it is.
+          { sessionID: Session.ID.make("ses_ordinary") } as never,
+        )
+        .pipe(Effect.flip)
+      expect(refused.message).toContain("무료 콘솔")
 
       // Only a person agrees to a schedule, to what an old one is made to do, and to its end.
       for (const action of ["schedule_add", "schedule_change", "schedule_remove"])

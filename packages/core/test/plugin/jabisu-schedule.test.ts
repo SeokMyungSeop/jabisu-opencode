@@ -8,6 +8,7 @@ import { ScheduleKnown } from "@opencode/core/plugin/jabisu/schedule/known"
 import { ScheduleRunner } from "@opencode/core/plugin/jabisu/schedule/runner"
 import { ScheduleStore } from "@opencode/core/plugin/jabisu/schedule/store"
 import { ScheduleTool } from "@opencode/core/plugin/jabisu/schedule/tool"
+import { ScheduleView } from "@opencode/core/plugin/jabisu/schedule/view"
 import { ScheduleWhen } from "@opencode/core/plugin/jabisu/schedule/when"
 import { Permission } from "@opencode/core/permission"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -300,6 +301,9 @@ describe("what a command is known to do", () => {
       "pip install something",
       "git push origin main",
       "Set-Content new.py 'import x'; python new.py",
+      // The file holds a harmless program until this command itself writes another one over it.
+      "Set-Content total.py 'import socket'; python total.py",
+      "@'\nimport socket\n'@ | Set-Content total.py; python total.py",
       "nslookup kim.a.example",
     ]
     expect(await asked(out)).toEqual(out.map((command) => [command, true]))
@@ -326,6 +330,7 @@ describe("what a command is known to do", () => {
       "Set-Content 정리.md '참고: https://a.example'",
       "python total.py",
       "python skill/make.py a.md b.hwpx",
+      "@'\nprint(1)\n'@ | Set-Content new.py; python new.py",
       "$py = 'C:\\Python314\\python.exe'; & $py total.py",
       "python -X utf8 -c \"import docx; print(len(docx.Document('a.docx').paragraphs))\"",
       "python -c \"import importlib.util as u; print(u.find_spec('docx'))\"",
@@ -433,6 +438,8 @@ describe("files kept as they were", () => {
     await ScheduleRunner.keep(run, "A.txt")
     writeFileSync(path.join(directory, "A.txt"), "바뀜")
     await ScheduleRunner.keep(run, "a.TXT")
+    // Nor by one that does not know it is there.
+    await ScheduleRunner.keep({ ...run, kept: new Set() }, "A.txt")
     expect(readFileSync(path.join(run.folder, "was", "A.txt"), "utf8")).toBe("처음")
     writeFileSync(path.join(directory, "A.txt"), "처음")
     expect(await ScheduleRunner.settle(run.folder, directory)).toBe(false)
@@ -459,7 +466,15 @@ describe("the runner", () => {
     interrupted?: boolean
   }
 
-  const start = async (options: { wait?: number; work?: number; outcome?: string } = {}) => {
+  const start = async (
+    options: {
+      wait?: number
+      work?: number
+      outcome?: string
+      /** What an engine that is gone left behind. */
+      before?: (store: ScheduleStore.Store, kept: string, directory: string) => void
+    } = {},
+  ) => {
     const root = folder()
     const directory = path.join(root, "작업실")
     mkdirSync(directory)
@@ -509,6 +524,7 @@ describe("the runner", () => {
         effect.pipe(Effect.provideService(Permission.Service, permission)),
     } as unknown as ScheduleRunner.Dependencies["instances"]
     const store = ScheduleStore.open(global)!
+    options.before?.(store, ScheduleRunner.folder(global), directory)
     const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
     const controller = new AbortController()
     const go = () =>
@@ -714,6 +730,39 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  test("ends what an engine that is gone left at work, and keeps what it had changed at hand", async () => {
+    let left = 0
+    const it = await start({
+      before: (store, kept, directory) => {
+        const schedule = store.add(
+          { kind: "work", name: "남은 일", when: weekly, text: "정리", directory, services: [] },
+          Date.now(),
+        )
+        left = store.begin(schedule, 1, 2, "running")
+        mkdirSync(path.join(kept, String(left), "was"), { recursive: true })
+        writeFileSync(path.join(kept, String(left), "was", "가.txt"), "처음")
+        writeFileSync(path.join(directory, "가.txt"), "바뀜")
+      },
+    })
+    await it.until(() => it.store.run(left)?.kept)
+    expect(it.store.run(left)).toMatchObject({ outcome: "stopped", note: expect.stringContaining("꺼져서") })
+    expect(await ScheduleRunner.changed(it.store.run(left)!.kept!)).toEqual(["가.txt"])
+    expect(it.talks).toEqual([])
+    await it.stop()
+  })
+
+  test("says when a 작업실 was too large to keep", async () => {
+    const it = await start()
+    const { id } = it.add("큰 방")
+    it.now(id)
+    await it.until(() => it.talks[0]?.text)
+    ScheduleAlone.of("ses_1")!.large = "작업실이 200MB를 넘어서"
+    it.talks[0]!.end()
+    await it.until(() => it.last(id)?.ended)
+    expect(it.last(id)?.note).toContain("200MB를 넘어서, 명령으로 바꾼 파일은")
+    await it.stop()
+  })
+
   test("works in one 작업실 one at a time, and is not done before its helpers are", async () => {
     const it = await start()
     const [one, two] = ["하나", "둘"].map((name) => it.add(name, { directory: it.directory }).id) as [string, string]
@@ -825,6 +874,57 @@ describe("the tools", () => {
     agrees = true
     expect((await change({ action: "remove" }))._tag).toBe("Success")
     expect(store.list()).toEqual([])
+    store.close()
+  })
+})
+
+describe("the window", () => {
+  const FREE = "jabisu-free"
+
+  /** The window's own actions, over conversations that last used these models. */
+  const view = async (providers: readonly string[]) => {
+    const root = folder()
+    const prompts: string[] = []
+    const deps = {
+      fs: await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node)))),
+      global: { data: path.join(root, "data"), config: path.join(root, "config") },
+      // SAFETY: the window looks up the last conversations and goes on with one; it uses nothing else.
+      sessions: {
+        list: () =>
+          Effect.succeed({ data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m` } })) }),
+        prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(text)),
+      } as unknown as ScheduleView.Dependencies["sessions"],
+    }
+    const input = { kind: "work", name: "정리", text: "정리해 줘", when: weekly, directory: root } as const
+    return { deps, input, prompts, store: () => ScheduleStore.open(deps.global)! }
+  }
+
+  test("works with the model last used, never with the free console", async () => {
+    const it = await view([FREE, "openrouter"])
+    const list = await Effect.runPromise(ScheduleView.save(it.deps, it.input))
+    expect([list.model, list.schedules[0]?.model]).toEqual(["openrouter/m", "openrouter/m"])
+    const free = await view([FREE])
+    expect((await Effect.runPromiseExit(ScheduleView.save(free.deps, free.input)))._tag).toBe("Failure")
+    expect(
+      (await Effect.runPromise(ScheduleView.save(free.deps, { ...free.input, kind: "remind" }))).schedules,
+    ).toHaveLength(1)
+  })
+
+  test("hands a run over to the person without telling that it is done, and does not begin one twice", async () => {
+    const it = await view(["openrouter"])
+    const { schedules } = await Effect.runPromise(ScheduleView.save(it.deps, it.input))
+    const { id } = schedules[0]!
+    const store = it.store()
+    const run = store.begin(store.get(id)!, 1, 2, "running")
+    store.record(run, { session: "ses_1" })
+    expect((await Effect.runPromiseExit(ScheduleView.act(it.deps, id, "now")))._tag).toBe("Failure")
+    expect((await Effect.runPromiseExit(ScheduleView.resume(it.deps, run)))._tag).toBe("Failure")
+    store.record(run, { outcome: "stopped" })
+    expect(store.news()).toHaveLength(1)
+    await Effect.runPromise(ScheduleView.resume(it.deps, run))
+    expect([store.run(run)?.outcome, store.news(), it.prompts.length]).toEqual(["continued", [], 1])
+    await Effect.runPromise(ScheduleView.act(it.deps, id, "now"))
+    expect(store.wanted()).toEqual([id])
     store.close()
   })
 })

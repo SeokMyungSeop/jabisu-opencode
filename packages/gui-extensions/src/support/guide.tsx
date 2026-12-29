@@ -12,9 +12,10 @@ type Section = "start" | "work" | "schedule" | "documents" | "admin" | "law" | "
 
 // Each section, and the settings page that does what it describes, if any.
 const SECTIONS: readonly { id: Section; settings?: string }[] = [
-  { id: "start", settings: "providers" },
-  // Readable without an AI, since the first thing that fails is often the connection to one.
+  // First, since help is mostly opened when something fails, and readable without an AI, since what fails is often the
+  // connection to one.
   { id: "trouble", settings: "providers" },
+  { id: "start", settings: "providers" },
   { id: "work", settings: "general" },
   { id: "schedule" },
   { id: "documents" },
