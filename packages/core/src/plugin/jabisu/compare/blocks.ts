@@ -24,7 +24,7 @@ export interface Block {
   readonly cells?: readonly string[]
   /** The first row of the table it is in, which mostly names the columns. */
   readonly head?: string
-  /** The number it starts with, whether that counts on from the one before, and its key without it. */
+  /** The number it starts with, whether that is the next of a list that counts up from one, and its key without it. */
   readonly item?: { readonly kind: string; readonly number: number; readonly follows: boolean; readonly rest: string }
   /** What its spacing is compared in: a row's cells, or the whole text; without the number it starts with. */
   readonly pieces: readonly string[]
@@ -360,8 +360,8 @@ export function read(source: Source): Blocks {
   if (lines.length > 4 * MAX_BLOCKS) throw new TooLong(lines.length)
   const headings = HEADINGS.map(() => "")
   const blocks: Block[] = []
-  // The last number of each kind of list.
-  const last = new Map<string, number>()
+  // The number the last list of each kind has come to, counting up from one without a gap.
+  const counted = new Map<string, number>()
   let part = ""
   let page: number | undefined
   // The first row of the table the lines are in.
@@ -383,6 +383,7 @@ export function read(source: Source): Blocks {
     if (!key) return
     const found = numbered(line)
     const pieces = (found?.pieces ?? line.pieces).map(unnoted)
+    const follows = !!found && (found.number === 1 || found.number === (counted.get(found.kind) ?? 0) + 1)
     const level = levelOf(line)
 
     blocks.push({
@@ -393,19 +394,12 @@ export function read(source: Source): Blocks {
       ...(line.cells ? { cells: line.cells } : {}),
       ...(top ? { head: top } : {}),
       ...(found
-        ? {
-            item: {
-              kind: found.kind,
-              number: found.number,
-              follows: found.number === 1 || last.get(found.kind) === found.number - 1,
-              rest: joined(pieces),
-            },
-          }
+        ? { item: { kind: found.kind, number: found.number, follows, rest: joined(pieces) } }
         : {}),
       place: [part, ...headings.slice(0, level)].filter(Boolean).join(" > "),
       ...(page ? { page } : {}),
     })
-    if (found) last.set(found.kind, found.number)
+    if (found && follows) counted.set(found.kind, found.number)
     if (level === undefined) return
     headings.fill("", level)
     headings[level] = short(line.text, 30)

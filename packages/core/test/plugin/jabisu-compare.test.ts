@@ -377,6 +377,10 @@ describe("comparing two versions of a document", () => {
       expect([result.changes.length, result.renumbered.length]).toEqual([before!.length, 0])
       expect(result.changes.every((change) => change.numbers)).toBe(true)
     }
+    // How many of each: only the first says that these are not a list's numbers.
+    const wanted = (first: number) =>
+      ["의자", "책상", "천막", "현수막", "물"].map((name, index) => `| ${index + first} | ${name} |`).join("\n")
+    expect(compare(paper, wanted(1), wanted(2))).toMatchObject({ changes: { length: 5 }, renumbered: [] })
     // An item whose number and spacing both changed is not only renumbered.
     const counts = (first: number, value: string) =>
       Array.from({ length: 4 }, (_, index) => `| ${index + first} | 부서${index} | ${value} |`).join("\n")
