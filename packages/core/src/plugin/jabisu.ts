@@ -64,7 +64,7 @@ import { WorkSettings } from "./jabisu/work/settings.js"
 const MYUNGKYUNG_URL = "https://myungkyung.sejong-nexus.ai.kr/api/mcp"
 
 const OPENCODE_DESCRIPTION =
-  "Only for editing the settings files 자비수 shares with OpenCode when the user asks for that by name: opencode.json, agents, commands, plugins, MCP servers. Never for how to use 자비수, its menus, errors, conversations or files; that is in jabisu-guide."
+  "Only for editing the settings files 자비수 shares with OpenCode when the user asks for that by name: opencode.json, agents, commands, plugins, MCP servers. 자비수 reads only the person's own, in ~/.config/opencode, and none in a 작업실 folder. Never for how to use 자비수, its menus, errors, conversations or files; that is in jabisu-guide."
 
 // A folder another 자비수 version wrote may still be in use by that version for a while.
 const STALE_MS = 86_400_000
