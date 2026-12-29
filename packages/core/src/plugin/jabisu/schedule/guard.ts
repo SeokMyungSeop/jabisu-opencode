@@ -328,6 +328,16 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
           message:
             "예약된 일에서는 쓸 수 없는 도구다. 인터넷은 websearch와 webfetch로 읽는다. (Not while a schedule runs.)",
         })
+      // The person need not be asked about a file that is only put in the wrong folder.
+      if (event.tool === "write" && Predicate.isObject(event.input) && typeof event.input.path === "string") {
+        const file = path.resolve(deps.directory, event.input.path)
+        if (barred(run, file) === OUTSIDE && !run.turned?.has(file.toLowerCase())) {
+          ;(run.turned ??= new Set()).add(file.toLowerCase())
+          return yield* new ToolFailure({
+            message: `작업실 밖이라 아직 쓰지 않았다. 이 예약의 작업실은 ${deps.directory} 이다. 예약에 이 폴더가 적혀 있지 않으면 파일 이름만 적어(${path.basename(file)}) 작업실에 만든다. 예약이 이 폴더에 만들라고 시켰으면 똑같이 한 번 더 부른다. 그러면 사람에게 허락을 묻는다. (Outside the 작업실; not written.)`,
+          })
+        }
+      }
       if (LASTS.has(event.tool) && Predicate.isObject(event.input) && "background" in event.input)
         event.input = { ...event.input, background: false }
     }),
@@ -354,7 +364,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
   yield* ctx.session.hook("context", (event) =>
     alone(event.sessionID).pipe(
       Effect.map((run) => {
-        if (run) event.system.push(SystemPart.make(ScheduleAlone.INSTRUCTIONS))
+        if (run) event.system.push(SystemPart.make(ScheduleAlone.instructions(deps.directory)))
       }),
     ),
   )

@@ -90,6 +90,9 @@ test("starts each template at its time, with what the AI must keep to", () => {
   expect(weekly).toContain("이 파일 하나만 만들고 다른 형식으로 또 만들지 마.")
   expect(weekly).toContain("(확인 필요)")
   expect(briefing).toContain("파일은 만들지 말고 대화로만 답해 줘.")
+  // On a Monday it is Friday's papers that are new.
+  expect(briefing).toContain("지난 근무일(월요일이면 금요일)부터")
+  expect(en["template.briefing.text"]).toMatch(/last working day \(Friday, on a Monday\)/i)
   for (const text of [en["template.journal.text"], en["template.briefing.text"], en["template.weekly.text"]])
     expect(text).toMatch(/write only what you find and make nothing up/i)
 })

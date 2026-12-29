@@ -54,8 +54,11 @@ export const Output = Schema.Struct({
   indexed: Schema.Boolean,
 })
 
-const LIMIT = { conversations: 25, made: 40, received: 40, sessions: 200, requests: 3, deep: 3, seen: 5_000 }
-const SKIPPED = new Set(["node_modules", ".git", ".opencode"])
+const LIMIT = { conversations: 25, made: 40, received: 40, sessions: 200, requests: 3, deep: 3, seen: 5_000, rooms: 20 }
+/** A 작업실 no one has talked in for longer than this is not looked through for files. */
+const LATELY = 14 * 86_400_000
+// What programs keep for themselves, which is most of what changes in a person's own folder.
+const SKIPPED = new Set(["node_modules", ".git", ".opencode", "AppData"])
 
 const two = (value: number) => String(value).padStart(2, "0")
 const day = (at: Date) => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
@@ -165,7 +168,7 @@ export function toModelContent(result: typeof Output.Type) {
     ...(result.indexed
       ? []
       : [
-          "받은 파일 폴더와 업무 저장 폴더가 아직 정해지지 않았다(설정 → 환경 설정 → 업무 비서). 작업실의 파일만 찾았다.",
+          "받은 파일 폴더와 업무 저장 폴더가 아직 정해지지 않았다(설정 → 환경 설정 → 업무 비서). 지금 작업실과 최근에 대화한 작업실의 파일만 찾았다. 다른 폴더에서 한 일은 여기에 없다.",
         ]),
     // With nothing here, a model went through the person's folders and asked to open the file conversations are kept in.
     ...(result.listed !== "none" &&
@@ -174,7 +177,7 @@ export function toModelContent(result: typeof Output.Type) {
     !result.received.length &&
     !result.scheduled.length
       ? [
-          "이 기간에는 기록이 없다. 여기에 없으면 다른 곳에도 없으니 사용자 폴더나 대화 저장 파일을 뒤지지 않는다. 파일을 만들라는 부탁이면 항목마다 「없음」이라고 적은 파일을 만들고 끝낸다.",
+          "이 기간에는 기록이 없다. 사용자 폴더나 대화 저장 파일을 뒤지지 않는다. 파일을 만들라는 부탁이면 항목마다 「없음」이라고 적은 파일을 만들고 끝낸다. 사용자가 일을 안 했다는 뜻은 아니니, 자비수가 찾을 수 있는 곳에는 기록이 없었다고 적는다.",
         ]
       : []),
     "대화는 제목과 앞뒤 한 줄뿐이다. 문서에 적힌 내용이나 기한은 read로 읽어 확인하고, 여기에 없는 일은 지어내지 않는다.",
@@ -186,6 +189,8 @@ export function toModelContent(result: typeof Output.Type) {
 export function tool(deps: {
   readonly global: Pick<Global.Interface, "data" | "config">
   readonly session: PluginContext["session"]
+  /** The 작업실 it is asked in, whose files count whether or not anyone talked there on those days. */
+  readonly directory: string
 }) {
   /**
    * What was asked and said last in a conversation between two moments. One gone back to after days has an older request
@@ -265,7 +270,8 @@ export function tool(deps: {
     output: Output,
     execute: (input: typeof Input.Type, context?: { readonly sessionID: SessionSchema.ID }) =>
       Effect.gen(function* () {
-        const today = day(new Date(yield* Clock.currentTimeMillis))
+        const now = yield* Clock.currentTimeMillis
+        const today = day(new Date(now))
         const [from, to] = [input.from ?? input.to ?? today, input.to ?? today]
         const start = new Date(`${from}T00:00`)
         const last = new Date(`${to}T00:00`)
@@ -316,8 +322,23 @@ export function tool(deps: {
           { concurrency: 5 },
         )
         const conversations = looked.flatMap((item) => item.conversations)
+        // What the schedule that asks has written so far is its own as well.
+        const self = (page ?? []).find(
+          (session) => session.id === context?.sessionID && session.metadata?.schedule !== undefined,
+        )
+        const runs = [
+          ...looked,
+          ...(self
+            ? [
+                {
+                  room: self.location.directory.toLowerCase() + path.sep,
+                  spans: [{ start: DateTime.toEpochMillis(self.time.created), end: now }],
+                },
+              ]
+            : []),
+        ]
         const byRun = (file: { readonly path: string; readonly at: number }) =>
-          looked.some(
+          runs.some(
             (item) => file.path.toLowerCase().startsWith(item.room) && item.spans.some((span) => within(file.at, span)),
           )
 
@@ -347,7 +368,17 @@ export function tool(deps: {
           } finally {
             db.close()
           }
-        for (const room of new Set(held.map(({ session }) => session.location.directory)))
+        // A paper begun with 자비수 is often finished in 한글 on a day no one talks there.
+        const lately = (page ?? []).filter(
+          (session) => DateTime.toEpochMillis(session.time.updated) >= start.getTime() - LATELY,
+        )
+        const rooms = new Map(
+          [
+            deps.directory,
+            ...[...held.map(({ session }) => session), ...lately].map((session) => session.location.directory),
+          ].map((room) => [room.toLowerCase(), room]),
+        )
+        for (const room of [...rooms.values()].slice(0, LIMIT.rooms))
           for (const file of yield* Effect.promise(() => changed(room, start.getTime(), end)))
             if (!received.has(file.path.toLowerCase())) files.set(file.path.toLowerCase(), file)
         const own = [...files.values()].filter((file) => !byRun(file))

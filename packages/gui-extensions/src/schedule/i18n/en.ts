@@ -24,6 +24,7 @@ export default {
   "detail.next": "Next",
   "detail.room": "Workroom",
   "detail.model": "Model",
+  "detail.unasked": "Used without asking",
   "detail.spent": "This month",
   "detail.won": "about ₩{{won}}",
   "detail.won.more": "about ₩{{won}} (the run at work is added when it ends)",

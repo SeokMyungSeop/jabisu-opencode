@@ -425,7 +425,7 @@ export const Plugin = define({
     yield* ctx.tool.transform((editor) => {
       editor.add(WorkSearch.tool(global))
       editor.add(WorkCard.tool({ fs, global }))
-      editor.add(WorkDay.tool({ global, session: ctx.session }))
+      editor.add(WorkDay.tool({ global, session: ctx.session, directory: ctx.location.directory }))
     })
 
     // Every session can look up laws in the official database and check the articles an answer cites. A comparison

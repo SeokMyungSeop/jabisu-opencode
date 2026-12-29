@@ -74,7 +74,7 @@ const Item = Schema.Struct({
   status: Schema.String,
   next: Schema.optional(Schema.String),
   last: Schema.optional(Schema.String),
-  // The connected services it uses without asking, which the 「예약」 window does not show.
+  // The connected services it uses without asking.
   unasked: Schema.optional(Schema.Array(Schema.String)),
 })
 
@@ -143,7 +143,7 @@ export function tools(deps: Dependencies) {
     options: { codemode: false },
     description: [
       "Keep something to be done at a set time: 「매주 월요일 9시에 받은 문서를 표로 정리해 줘」, 「매일 아침 …」, 「내일 3시에 … 알려 줘」. The user sees a card with the time, the request and the cost, and only then is it kept; do not ask in words as well.",
-      "A work schedule runs in a new conversation in this 작업실 with the model used now, and may read, search the web, and make and change files there; it asks before deleting, moving or changing files outside. It runs only while 자비수 is on. Closing the window ends 자비수, and with it every schedule, unless the user has turned on 설정 → 환경 설정 → 자비수 바로 부르기 → 「창을 닫아도 뒤에서 기다리기」, which is off at first. What was missed while it was off is done once when it is next opened.",
+      "A work schedule runs in a new conversation in this 작업실 with the model used now, and may read, search the web, and make and change files there; it asks before deleting, moving or changing files outside. It runs only while 자비수 is on. Closing the window turns 자비수 off, unless the user has turned on 설정 → 환경 설정 → 자비수 바로 부르기 → 「창을 닫아도 뒤에서 기다리기」, which is off at first. Schedules are kept all the same, and what was missed while it was off is done once when it is next opened.",
       "When you have just told the user of a deadline in their paper, you may offer once to remind them of it, and add it with kind remind if they say yes.",
     ].join(" "),
     input: AddInput,
@@ -226,10 +226,11 @@ export function tools(deps: Dependencies) {
                       `- 「${item.name}」 (${item.id}) ${item.when}`,
                       item.status === "active" ? `다음: ${item.next}` : item.status === "paused" ? "멈춰 둠" : "끝남",
                       ...(item.last ? [`지난번: ${item.last}`] : []),
+                      ...(item.unasked ? [`묻지 않고 쓸 서비스: ${item.unasked.join(", ")}`] : []),
                     ].join(" · "),
                   )
                   .join("\n")
-              : "예약이 없다.",
+              : "예약이 하나도 없다. 폴더나 대화 저장 파일을 뒤지지 말고, 왼쪽 목록의 「예약」에 저장된 것이 없다고 알린 뒤 무엇을 말하는지 묻는다. 창을 닫거나 PC를 꺼도 예약은 지워지지 않는다.",
           }
         }),
       ),

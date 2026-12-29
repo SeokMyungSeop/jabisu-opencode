@@ -285,6 +285,9 @@ story("shows what each schedule did, and does what is pressed", async ({ page })
   const detail = page.locator('[data-slot="schedule-detail"]')
   await expect(detail.getByText("매주 월·수요일 오전 9시·오후 2시 30분")).toBeVisible()
   await expect(page.getByText("허락을 기다려요")).toBeVisible()
+  // What may go out unasked can be seen, and nothing is said of it where there is none.
+  await expect(detail.getByText("묻지 않고 쓸 서비스")).toBeVisible()
+  await expect(detail.getByText("gmail")).toBeVisible()
   // What the run at work costs is not known yet, and the list has no room for a long time.
   await expect(detail.getByText("약 17원 (지금 하는 일은 끝나면 더해요)")).toBeVisible()
   await expect(page.getByRole("button", { name: /결과보고 내기/ })).toContainText("2027. 1. 4.(월) 오전 9:00")
@@ -302,6 +305,7 @@ story("shows what each schedule did, and does what is pressed", async ({ page })
 
   await page.getByRole("button", { name: /아주 긴 이름/ }).click()
   await expect(page.getByRole("status")).toContainText("잔액이 모자라요")
+  await expect(detail.getByText("묻지 않고 쓸 서비스")).toHaveCount(0)
   await page.getByRole("button", { name: "다시 시작" }).click()
   await expect(pressed).toHaveText('act "sch_3" resume')
   await expect(page.getByText("★", { exact: false })).toHaveCount(0)

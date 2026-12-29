@@ -10,8 +10,11 @@ import { JabisuSafety } from "../safety.js"
 /** More than these are not gone through, and may be anything. */
 const LIMIT = { names: 5_000, bytes: 256 * 1024 * 1024 }
 
+/** A name such as `GIT~1`, by which Windows finds a file that has a longer one, or with what no name may have. */
+const HIDES = /^[^.]{1,7}~\d{1,6}(?:\.[^.]{0,3})?[. ]*$|[\0-\x1f]/
+
 const steers = (name: string) =>
-  JabisuSafety.steers(name) || name.split(/[\\/]/).some((part) => part.toLowerCase() === ".git")
+  JabisuSafety.steers(name) || name.split(/[\\/]/).some((part) => /^\.git(?:[. ]*$|:)/i.test(part) || HIDES.test(part))
 
 /** Whether one of the files or folders, each a whole path that may have wildcards, has such a file in it. */
 export const copied = (files: readonly string[]) => files.some((file) => names(file)?.some(steers) ?? true)
@@ -24,7 +27,8 @@ function names(file: string): string[] | undefined {
   const walk = (directory: string, under: string): boolean => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const name = path.join(under, entry.name)
-      if (found.push(name) > LIMIT.names) return false
+      // What a folder joined to another holds is copied with it, and is not gone through.
+      if (found.push(name) > LIMIT.names || entry.isSymbolicLink()) return false
       if (entry.isDirectory() && !walk(path.join(directory, entry.name), name)) return false
     }
     return true
@@ -47,6 +51,7 @@ function names(file: string): string[] | undefined {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!fits.test(entry.name)) continue
       found.push(entry.name)
+      if (entry.isSymbolicLink()) return undefined
       if (entry.isDirectory() && !walk(path.join(directory, entry.name), entry.name)) return undefined
     }
     return found
@@ -63,8 +68,8 @@ function entries(file: string): string[] | undefined {
     const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
     if (end < 0) return undefined
     const [count, start] = [bytes.readUInt16LE(end + 10), bytes.readUInt32LE(end + 16)]
-    // One larger than these numbers can say has them elsewhere.
-    if (count === 0xffff || start === 0xffffffff) return undefined
+    // One larger than these numbers can say, or in more than one file, has its list elsewhere.
+    if (count === 0xffff || start === 0xffffffff || bytes.readUInt32LE(end + 4) !== 0) return undefined
     const found: string[] = []
     let at = start
     for (let index = 0; index < count; index++) {

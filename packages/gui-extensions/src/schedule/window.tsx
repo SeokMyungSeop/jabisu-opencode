@@ -304,6 +304,9 @@ function Detail(props: {
               {nameOf(props.item.directory)}
             </Line>
             <Show when={props.item.model}>{(model) => <Line name={t("detail.model")}>{model()}</Line>}</Show>
+            <Show when={props.item.unasked?.length}>
+              <Line name={t("detail.unasked")}>{props.item.unasked?.join(", ")}</Line>
+            </Show>
             <Line name={t("detail.spent")}>{spent()}</Line>
           </Show>
         </dl>

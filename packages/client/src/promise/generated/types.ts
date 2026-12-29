@@ -959,6 +959,7 @@ export type JabisuSchedule = {
   text: string
   directory: string
   model?: string | undefined
+  unasked?: Array<string> | undefined
   when: JabisuScheduleWhen
   says: string
   perDay: number

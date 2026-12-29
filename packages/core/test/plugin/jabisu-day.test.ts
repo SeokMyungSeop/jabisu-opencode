@@ -35,7 +35,15 @@ const SAID: Readonly<Record<string, readonly { at: string; until?: string; user?
 
 const at = (text: string) => new Date(text).getTime()
 
-function setup(options: { readonly unread?: boolean; readonly many?: number; readonly briefed?: boolean } = {}) {
+function setup(
+  options: {
+    readonly unread?: boolean
+    readonly many?: number
+    readonly briefed?: boolean
+    /** When the schedule began that asks in a conversation of its own. */
+    readonly own?: string
+  } = {},
+) {
   const root = mkdtempSync(path.join(os.tmpdir(), "jabisu-day-"))
   folders.push(root)
   const global = { data: path.join(root, "data"), config: path.join(root, "config") }
@@ -59,13 +67,16 @@ function setup(options: { readonly unread?: boolean; readonly many?: number; rea
     session("이어서", "2026-12-30T09:00", "2027-01-04T11:00"),
     session("묵은", "2026-12-28T09:00", "2027-01-04T10:40"),
     session("어제", "2027-01-03T09:00", "2027-01-03T09:10"),
-    session("나", "2027-01-04T17:50", "2027-01-04T17:50"),
+    session("나", options.own ?? "2027-01-04T17:50", options.own ?? "2027-01-04T17:50", {
+      ...(options.own ? { metadata: { schedule: "sch_3" } } : {}),
+    }),
     ...(options.briefed
       ? [session("브리핑", "2027-01-04T08:50", "2027-01-04T09:33", { metadata: { schedule: "sch_2" } })]
       : []),
   ]
   const tool = WorkDay.tool({
     global,
+    directory: path.join(root, "예약방"),
     // SAFETY: the tool lists conversations and reads what each says; it uses nothing else.
     session: {
       list: () =>
@@ -239,9 +250,40 @@ test("tells received documents from the person's own, over days", async () => {
   expect(output.conversations.map((item) => item.title)).toContain("어제 대화")
 })
 
-test("says that a day without anything has nothing elsewhere either, and what to do then", async () => {
+test("counts the files of the 작업실 it is asked in and of one talked in lately, on a day no one talked", async () => {
+  const it = setup()
+  it.file("예약방/추진 실적(초안).hwpx", "2027-01-06T16:30")
+  it.file("작업실/간담회 계획.xlsx", "2027-01-06T17:00")
+  it.file("예약방/AppData/남.log", "2027-01-06T17:00")
+  it.file("모르는 폴더/남.txt", "2027-01-06T17:00")
+  const { output, content } = await it.run({ from: "2027-01-06", to: "2027-01-06" })
+  expect(output.conversations).toEqual([])
+  expect(output.made.map((file) => path.basename(file.path))).toEqual(["간담회 계획.xlsx", "추진 실적(초안).hwpx"])
+  expect(content).not.toContain("기록이 없다")
+  // What it may not have found it does not say is not there.
+  expect(content).toContain("다른 폴더에서 한 일은 여기에 없다")
+  // Long after anyone talked there, only the 작업실 it is asked in counts.
+  it.file("작업실/묵은.txt", "2027-02-01T10:00")
+  it.file("예약방/새것.txt", "2027-02-01T10:00")
+  const later = await it.run({ from: "2027-02-01", to: "2027-02-01" })
+  expect(later.output.made.map((file) => path.basename(file.path))).toEqual(["새것.txt"])
+})
+
+test("does not count what the schedule that asks has just written as the person's", async () => {
+  const [began, wrote] = [180_000, 60_000].map((ago) => new Date(Date.now() - ago).toISOString())
+  const it = setup({ own: began })
+  it.file("작업실/업무 일지.md", wrote!)
+  const from = new Date(Date.now() - 86_400_000).toLocaleDateString("sv")
+  const { output } = await it.run({ from })
+  expect(output.scheduled.map((file) => path.basename(file.path))).toEqual(["업무 일지.md"])
+  expect(output.made.map((file) => path.basename(file.path))).not.toContain("업무 일지.md")
+})
+
+test("says that there is no record of a day without anything, and what to do then", async () => {
   const empty = await setup().run({ from: "2027-01-05", to: "2027-01-05" })
   expect(empty.content).toContain("이 기간에는 기록이 없다")
+  expect(empty.content).toContain("사용자가 일을 안 했다는 뜻은 아니니")
+  expect(empty.content).not.toContain("다른 곳에도 없으니")
   expect(empty.content).toContain("대화 저장 파일을 뒤지지 않는다")
   expect((await setup().run({ from: "2027-01-04", to: "2027-01-04" })).content).not.toContain("기록이 없다")
   expect((await setup({ unread: true }).run({ from: "2027-01-05", to: "2027-01-05" })).content).not.toContain(

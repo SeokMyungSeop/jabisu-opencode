@@ -28,6 +28,8 @@ export interface Dependencies {
 
 /** Runs shown for each schedule. */
 const RUNS = 5
+/** How many conversations are looked through for the last one of the person's, and how many times. */
+const LOOKED = { limit: 100, pages: 20 }
 
 const fail = (reason: string) => new ScheduleError({ reason })
 
@@ -50,8 +52,9 @@ const every = (store: ScheduleStore.Store, now: Date) =>
   Effect.promise(async () => ({
     spent: store.spent(month(now)),
     schedules: await Promise.all(
-      store.list().map(async ({ failures: _, created: __, services: ___, model, ...schedule }) => ({
+      store.list().map(async ({ failures: _, created: __, services, model, ...schedule }) => ({
         ...schedule,
+        ...(services.length ? { unasked: services } : {}),
         ...(model ? { model: ScheduleTool.named(model.id) } : {}),
         says: ScheduleWhen.say(schedule.when, now),
         perDay: ScheduleWhen.perDay(schedule.when),
@@ -71,23 +74,28 @@ const every = (store: ScheduleStore.Store, now: Date) =>
 
 export const list = (deps: Dependencies) => within(deps, (store) => listed(deps, store, new Date()))
 
+/** The model the person last used, however many conversations their schedules have begun since. */
+const chosen = Effect.fnUntraced(function* (deps: Dependencies) {
+  const { limit, pages } = LOOKED
+  let page = yield* deps.sessions.list({ parentID: null, limit, order: "desc" })
+  for (let looked = 1; ; looked++) {
+    const found = page.data.find(
+      // What a schedule's own conversation went on with is not what the person chose.
+      (session) =>
+        session.model && session.model.providerID !== FreeConsole.ID && session.metadata?.schedule === undefined,
+    )
+    if (found || page.data.length < limit || !page.cursor.next || looked === pages) return found?.model
+    page = yield* deps.sessions.list({ limit, cursor: page.cursor.next })
+  }
+})
+
 /**
  * The model for a schedule made outside a conversation: the one last used in one, or else the one a first conversation
  * would start with. The free console may not work on schedules.
  */
 const model = (deps: Dependencies) =>
   Effect.gen(function* () {
-    const last = yield* deps.sessions.list({ parentID: null, limit: 30, order: "desc" }).pipe(
-      Effect.map(
-        (page) =>
-          page.data.find(
-            // What a schedule's own conversation went on with is not what the person chose.
-            (session) =>
-              session.model && session.model.providerID !== FreeConsole.ID && session.metadata?.schedule === undefined,
-          )?.model,
-      ),
-      Effect.orElseSucceed(() => undefined),
-    )
+    const last = yield* chosen(deps).pipe(Effect.orElseSucceed(() => undefined))
     if (last || !deps.initial) return last
     const first = yield* deps.initial
     return first?.providerID === FreeConsole.ID ? undefined : first

@@ -2748,6 +2748,7 @@ export type JabisuScheduleListOutput = {
     readonly text: string
     readonly directory: string
     readonly model?: string | undefined
+    readonly unasked?: ReadonlyArray<string> | undefined
     readonly when:
       | { readonly type: "once"; readonly at: string }
       | {
@@ -2829,6 +2830,7 @@ export type JabisuScheduleSaveOutput = {
     readonly text: string
     readonly directory: string
     readonly model?: string | undefined
+    readonly unasked?: ReadonlyArray<string> | undefined
     readonly when:
       | { readonly type: "once"; readonly at: string }
       | {
@@ -2892,6 +2894,7 @@ export type JabisuScheduleActOutput = {
     readonly text: string
     readonly directory: string
     readonly model?: string | undefined
+    readonly unasked?: ReadonlyArray<string> | undefined
     readonly when:
       | { readonly type: "once"; readonly at: string }
       | {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { ScheduleBrought } from "@opencode/core/plugin/jabisu/schedule/brought"
@@ -38,7 +38,29 @@ function setup() {
   for (const file of ["받은/AGENTS.md", "받은/.git/config", "받은/글.txt", "자료/안/글.txt", "a.txt", "a.py"]) put(file)
   put("나쁨.zip", zip("b.txt", ".git/hooks/pre-commit"))
   put("설정.zip", zip("안/opencode.json"))
-  put("좋음.zip", zip("b.txt", "안/c.txt"))
+  put("좋음.zip", zip("b.txt", "안/c.txt", "보고서.v2/안.내.txt"))
+  // Windows leaves out the stops and spaces at the end of a name, and finds a file by its short one as well.
+  const hidden = [
+    "AGENTS.md.",
+    "안/AGENTS.md ",
+    ".git./config",
+    ".GIT. /config",
+    ".opencode./plugin/x.ts",
+    "GIT~1/config",
+  ]
+  for (const [index, name] of [
+    ...hidden,
+    "OPENCO~1.JSO",
+    "AGENTS.md::$DATA",
+    ".git::$INDEX_ALLOCATION/config",
+  ].entries())
+    put(`숨김${index}.zip`, zip("b.txt", name))
+  const spread = zip("b.txt")
+  spread.writeUInt32LE(0xffffffff, spread.length - 18)
+  put("나뉨.zip", spread)
+  symlinkSync(path.join(room, "받은"), path.join(room, "이음"), "junction")
+  mkdirSync(path.join(room, "묶음"))
+  symlinkSync(path.join(room, "받은"), path.join(room, "묶음", "이음"), "junction")
   put("깨짐.zip", "PK")
   const under = (folder: string, file: string) => !path.relative(folder, file).startsWith("..")
   const ask = async (command: string, steers = false) => {
@@ -78,6 +100,10 @@ test("asks before a folder or an archive brings what tells an AI or a program ho
     ["Expand-Archive -DestinationPath 새 -Path 설정.zip", true],
     ["Expand-Archive 깨짐.zip 새", true],
     ["Expand-Archive 없음.zip 새", true],
+    ...Array.from({ length: 9 }, (_, index): [string, boolean] => [`Expand-Archive 숨김${index}.zip . -Force`, true]),
+    ["Expand-Archive 나뉨.zip 새", true],
+    ["Copy-Item 묶음 사본 -Recurse", true],
+    ["Copy-Item 묶음\\* 사본 -Recurse", true],
     ["[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $PWD '나쁨.zip'), (Join-Path $PWD '새'))", true],
     ["Copy-Item 받은\\*.txt 자료", false],
     ["Copy-Item 자료 사본 -Recurse", false],

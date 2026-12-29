@@ -24,6 +24,7 @@ export default {
   "detail.next": "다음",
   "detail.room": "작업실",
   "detail.model": "쓰는 AI",
+  "detail.unasked": "묻지 않고 쓸 서비스",
   "detail.spent": "이번 달",
   "detail.won": "약 {{won}}원",
   "detail.won.more": "약 {{won}}원 (지금 하는 일은 끝나면 더해요)",

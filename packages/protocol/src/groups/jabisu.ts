@@ -196,6 +196,8 @@ export const JabisuSchedule = Schema.Struct({
   text: Schema.String,
   directory: Schema.String,
   model: Schema.optional(Schema.String),
+  // The connected services it uses without asking.
+  unasked: Schema.optional(Schema.Array(Schema.String)),
   when: JabisuScheduleWhen,
   // The time in words, such as 평일마다 오전 9시.
   says: Schema.String,

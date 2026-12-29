@@ -26,9 +26,12 @@ async function view(used: readonly (typeof DEEPSEEK & { readonly schedule?: stri
     global: { data: path.join(root, "data"), config: path.join(root, "config") },
     // SAFETY: the window looks up the last conversations; it uses nothing else here.
     sessions: {
-      list: () =>
+      list: ({ limit = 50, cursor = 0 }: { limit?: number; cursor?: number }) =>
         Effect.succeed({
-          data: used.map(({ schedule, ...model }) => ({ model, ...(schedule ? { metadata: { schedule } } : {}) })),
+          data: used
+            .slice(cursor, cursor + limit)
+            .map(({ schedule, ...model }) => ({ model, ...(schedule ? { metadata: { schedule } } : {}) })),
+          cursor: { next: cursor + limit },
         }),
     } as unknown as ScheduleView.Dependencies["sessions"],
     initial: Effect.succeed(initial),
@@ -61,6 +64,11 @@ test("keeps to the model last used, and never works with the free console", asyn
   expect(await it.shown()).toBe("claude-haiku-5.5")
   expect((await it.save())._tag).toBe("Success")
   expect(it.kept()).toEqual(used)
+
+  // One that comes round every half hour begins hundreds of conversations between two of the person's.
+  const often = Array.from({ length: 700 }, () => ({ ...DEEPSEEK, schedule: "sch_1" }))
+  expect(await (await view([...often, used], DEEPSEEK)).shown()).toBe("claude-haiku-5.5")
+  expect(await (await view(often, FREE)).shown()).toBeUndefined()
 
   for (const free of [await view([], FREE), await view([FREE], FREE), await view([])]) {
     expect(await free.shown()).toBeUndefined()

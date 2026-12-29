@@ -181,6 +181,7 @@ function Schedule(props: {
     {
       ...{ ...base, id: "sch_1", kind: "work", name: "받은 문서 정리", status: "active", due: props.now + 15 * HOUR },
       text: "이 폴더에 새로 들어온 문서를 읽고, 제목·보낸 곳·기한을 표로 정리해 줘.",
+      unasked: ["gmail"],
       when: { type: "days", days: ["월", "수"], times: ["09:00", "14:30"] },
       says: "매주 월·수요일 오전 9시·오후 2시 30분",
       runs: [

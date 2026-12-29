@@ -1437,6 +1437,39 @@ describe("the tools", () => {
   })
 })
 
+describe("the list of schedules", () => {
+  test("tells the model and the window what may go out unasked, and that there is none", async () => {
+    const root = folder()
+    const global = { data: path.join(root, "data"), config: path.join(root, "config") }
+    const { list } = ScheduleTool.tools({
+      store: () => ScheduleStore.open(global),
+      directory: root,
+      model: () => Effect.succeed(undefined),
+      refused: () => undefined,
+      ask: () => Effect.void,
+    })
+    const said = async () => (await Effect.runPromise(list.execute())).content
+    expect(await said()).toContain("예약이 하나도 없다")
+    expect(await said()).toContain("예약은 지워지지 않는다")
+    const store = ScheduleStore.open(global)!
+    const made = { kind: "work", text: "보내 줘", when: weekly, directory: root } as const
+    store.add({ ...made, name: "소식", services: ["gmail"] }, 1)
+    store.add({ ...made, name: "정리", services: [] }, 2)
+    store.close()
+    const lines = (await said()).split("\n")
+    expect(lines.find((line) => line.includes("「소식」"))).toContain("묻지 않고 쓸 서비스: gmail")
+    expect(lines.find((line) => line.includes("「정리」"))).not.toContain("서비스")
+    // SAFETY: the window looks up the last conversations, and there are none here.
+    const sessions = { list: () => Effect.succeed({ data: [], cursor: {} }) } as never
+    const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
+    const { schedules } = await Effect.runPromise(ScheduleView.list({ fs, global, sessions }))
+    expect(Object.fromEntries(schedules.map((item) => [item.name, item.unasked]))).toEqual({
+      소식: ["gmail"],
+      정리: undefined,
+    })
+  })
+})
+
 describe("the window", () => {
   const FREE = "jabisu-free"
 
@@ -1452,6 +1485,7 @@ describe("the window", () => {
         list: () =>
           Effect.succeed({
             data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m-${providerID}` } })),
+            cursor: {},
           }),
         prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(text)),
       } as unknown as ScheduleView.Dependencies["sessions"],
@@ -1911,6 +1945,25 @@ describe("the guard", () => {
     })
     expect(await it.before("browser_navigate", { url: "https://a.example" })).toBe("refused")
     expect(await it.before("browser_navigate", { url: "x" }, "ses_other")).toEqual({ url: "x" })
+    it.end()
+  })
+
+  test("says where the 작업실 is before anyone is asked about a new file one folder up", async () => {
+    const it = await guarded()
+    expect(ScheduleAlone.instructions(it.directory)).toContain(it.directory)
+    const up = { path: path.join(path.dirname(it.directory), "업무 일지.md"), content: "x" }
+    // Once only: a schedule that was told to write there does it again, and then the person is asked.
+    expect(await it.before("write", up)).toBe("refused")
+    expect(await it.before("write", up)).toEqual(up)
+    expect(await it.before("write", { ...up, path: "../다른 일지.md" })).toBe("refused")
+    for (const input of [
+      { ...up, path: "업무 일지.md" },
+      { ...up, path: path.join(it.directory, "안", "a.md") },
+    ])
+      expect(await it.before("write", input)).toEqual(input)
+    const scratch = { ...up, path: path.join(path.dirname(it.directory), "tmp", "a.md") }
+    expect(await it.before("write", scratch)).toEqual(scratch)
+    expect(await it.before("write", { ...up, path: "../셋째.md" }, "ses_other")).toEqual({ ...up, path: "../셋째.md" })
     it.end()
   })
 })
