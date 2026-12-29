@@ -54,9 +54,11 @@ const SKIPPED = new Set(["node_modules", ".git", ".jabisu"])
 export const folder = (global: Pick<Global.Interface, "data">) => path.join(global.data, "jabisu", "schedule", "kept")
 
 export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies) {
+  const pace = { ...PACE, ...deps.pace }
+  // Most people, and every engine that lives for one command, have no schedules: nothing is made or held open for them.
+  while (!ScheduleStore.there(deps.global)) yield* Effect.sleep(pace.look)
   const store = ScheduleStore.open(deps.global)
   if (!store) return
-  const pace = { ...PACE, ...deps.pace }
   // The schedules that have a run, and the 작업실 of each run at work.
   const busy = new Set<string>()
   const working = new Map<number, string>()
