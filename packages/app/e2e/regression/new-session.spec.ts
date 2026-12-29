@@ -51,6 +51,40 @@ test("the new session screen does not show session details", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Session details", exact: true })).toHaveCount(0)
 })
 
+// 자비수 puts chips under the composer, which leaves a low window no room: the screen then scrolls.
+for (const [width, height] of [
+  [1100, 640],
+  [935, 522],
+  [420, 640],
+] as const)
+  test(`the new session screen keeps its parts apart and within reach at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await openDraft(page, { name: "LowWindow" })
+    const screen = page.locator('[data-component="new-session"]')
+    await expect(screen.locator('[data-component="composer-editor"]')).toBeVisible()
+
+    const parts = () =>
+      screen.evaluate((root) => {
+        const found = [
+          "[data-component='new-session-wordmark'], [data-component='new-workroom'], svg",
+          "[data-component='composer-editor']",
+          "[data-component='new-session-starters']",
+          "[data-component='new-session-tip']",
+        ].flatMap((selector) => root.querySelector(selector)?.getBoundingClientRect() ?? [])
+
+        const scroller = [...root.children].find((item) => item.scrollHeight > item.clientHeight)
+        const hidden = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
+        const end = root.getBoundingClientRect().bottom + hidden
+
+        return {
+          overlapping: found.some((one, index) => found.slice(index + 1).some((other) => other.top < one.bottom - 1)),
+          beyondReach: found.some((one) => one.bottom > end + 1),
+        }
+      })
+
+    await expect.poll(parts).toEqual({ overlapping: false, beyondReach: false })
+  })
+
 test("the dark new session panel exposes no lighter background at its rounded corners", async ({ page }) => {
   await page.setViewportSize({ width: 935, height: 522 })
   await openDraft(page, { name: "PanelCorner", seed: { theme: { id: "oc-2", scheme: "dark" } } })
