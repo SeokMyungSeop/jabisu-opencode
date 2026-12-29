@@ -812,6 +812,7 @@ describe("JabisuPlugin work assistant", () => {
       const { tools } = yield* run("jabisu", {})
 
       expect(tools).toContain("work_search")
+      expect(tools).toContain("doc_compare")
       expect(tools).toEqual(
         expect.arrayContaining(["law_search", "law_text", "law_compare", "law_amend", "law_verify"]),
       )

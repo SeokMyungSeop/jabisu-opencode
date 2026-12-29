@@ -115,8 +115,13 @@ function levelOf(text: string) {
   return 0
 }
 
+/** The heading over each of the two columns. */
+export type Columns = readonly [before: string, after: string]
+
+const COLUMNS: Columns = ["현      행", "개   정   안"]
+
 /** Writes the section, numbering its paragraphs as it goes; every paragraph id in a document is its own. */
-function section(titles: readonly string[], articles: readonly (readonly LawAmendment.Row[])[]) {
+function section(titles: readonly string[], articles: readonly (readonly LawAmendment.Row[])[], columns: Columns) {
   let next = 1
   const paragraph = (para: number, runs: string) =>
     `<hp:p id="${next++}" paraPrIDRef="${para}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runs || `<hp:run charPrIDRef="${CHAR.body}"><hp:t/></hp:run>`}</hp:p>`
@@ -138,7 +143,7 @@ function section(titles: readonly string[], articles: readonly (readonly LawAmen
   const rest = titles.slice(1).map((title) => paragraph(PARA.center, run(CHAR.title, title)))
   const space = paragraph(PARA.center, "")
   const rows = [
-    `<hp:tr>${cell(0, 0, BORDER.box, paragraph(PARA.center, run(CHAR.body, "현      행")), true)}${cell(1, 0, BORDER.box, paragraph(PARA.center, run(CHAR.body, "개   정   안")), true)}</hp:tr>`,
+    `<hp:tr>${cell(0, 0, BORDER.box, paragraph(PARA.center, run(CHAR.body, columns[0])), true)}${cell(1, 0, BORDER.box, paragraph(PARA.center, run(CHAR.body, columns[1])), true)}</hp:tr>`,
   ]
   const flat = articles.flatMap((article) =>
     article.map((row, index) => ({ row, first: index === 0, last: index === article.length - 1 })),
@@ -250,8 +255,15 @@ export function zip(files: readonly { readonly name: string; readonly data: Uint
   return out
 }
 
-/** The table as an HWPX file: the title lines (the draft's name, then 신·구조문대비표) and each article's rows. */
-export function document(titles: readonly string[], articles: readonly (readonly LawAmendment.Row[])[]) {
+/**
+ * The table as an HWPX file: the title lines (the draft's name, then 신·구조문대비표) and each article's rows, under
+ * 현행 and 개정안 unless it compares something other than a law.
+ */
+export function document(
+  titles: readonly string[],
+  articles: readonly (readonly LawAmendment.Row[])[],
+  columns: Columns = COLUMNS,
+) {
   const encoder = new TextEncoder()
 
   return zip([
@@ -260,7 +272,7 @@ export function document(titles: readonly string[], articles: readonly (readonly
     { name: "META-INF/container.xml", data: encoder.encode(CONTAINER) },
     { name: "Contents/content.hpf", data: encoder.encode(content(titles[0] ?? "")) },
     { name: "Contents/header.xml", data: encoder.encode(header()) },
-    { name: "Contents/section0.xml", data: encoder.encode(section(titles, articles)) },
+    { name: "Contents/section0.xml", data: encoder.encode(section(titles, articles, columns)) },
     { name: "settings.xml", data: encoder.encode(SETTINGS) },
     { name: "Preview/PrvText.txt", data: encoder.encode(titles.join("\r\n")) },
   ])

@@ -48,6 +48,7 @@ const KINDS: Record<string, WorkflowKind> = {
   grep: "read",
   work_search: "read",
   source_search: "read",
+  doc_compare: "read",
   webfetch: "lookup",
   websearch: "lookup",
   law_search: "law",
