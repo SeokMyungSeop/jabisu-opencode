@@ -1322,6 +1322,12 @@ describe("the guard", () => {
     expect(await ScheduleHeld.takes(["no-such-python"], env, held)).toBe(true)
     ScheduleHeld.hold(env, held, [folder()], undefined)
     expect(await ScheduleHeld.takes(["python"], env, held)).toBe(true)
+    // Windows' launcher is there, and the version it is told is not.
+    if (!Bun.which("py")) return
+    const it = await guarded()
+    writeFileSync(path.join(it.directory, "a.py"), "print(1)")
+    expect(await it.ask("shell", "py -3.99 a.py")).toEqual(person)
+    it.end()
   }, 60_000)
 
   test("clears away what the run made, and asks before what was there", async () => {
