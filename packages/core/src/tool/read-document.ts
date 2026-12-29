@@ -58,19 +58,47 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       throw new DocumentText.Unreadable("it is password-protected (encrypted)")
     throw error
   })
-  const result = await extractText(document, { mergePages: false }).finally(() => document.loadingTask.destroy())
+  const [result, fields] = await Promise.all([
+    extractText(document, { mergePages: false }),
+    // A form's answers are drawn over the page and are not part of its text.
+    document.getFieldObjects().catch(() => null),
+  ]).finally(() => document.loadingTask.destroy())
   const pages = result.text.map((page) => page.trim())
-  if (!pages.some(readable))
+  const answers = formAnswers(fields)
+  if (!pages.some(readable) && !answers.length)
     throw new DocumentText.Unreadable(
       "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
     )
   return {
-    text: pages
-      .map(
+    text: [
+      ...pages.map(
         (page, index) =>
           `## Page ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
-      )
-      .join("\n\n"),
+      ),
+      ...(answers.length ? [["## Form fields", ...answers].join("\n")] : []),
+    ].join("\n\n"),
     blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
   }
+}
+
+/** What a filled-in form says, a line for each field with an answer. */
+function formAnswers(fields: unknown) {
+  if (!fields || typeof fields !== "object") return []
+
+  return Object.entries(fields).flatMap(([name, widgets]) => {
+    if (!Array.isArray(widgets)) return []
+    // A field drawn in several places has the same answer in each; a parent of other fields has none.
+    const widget = widgets.findLast((item) => item && typeof item === "object" && "value" in item)
+    if (!widget || widget.type === "button") return []
+    const value = Array.isArray(widget.value) ? widget.value.join(", ") : widget.value
+
+    if (widget.type === "checkbox") return [`- ${name}: ${value && value !== "Off" ? "☑" : "☐"}`]
+    if ((typeof value !== "string" && typeof value !== "number") || !String(value).trim()) return []
+
+    return [
+      `- ${name}: ${String(value)
+        .trim()
+        .replace(/\s*[\r\n]+\s*/g, " ")}`,
+    ]
+  })
 }

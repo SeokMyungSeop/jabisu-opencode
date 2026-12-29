@@ -132,7 +132,21 @@ async function sheet(bytes: Uint8Array) {
   return workbook.SheetNames.map((name, index) => {
     const hidden = workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""
     const csv = utils.sheet_to_csv(workbook.Sheets[name], { blankrows: false, strip: true }).trimEnd()
-    return `## Sheet: ${name}${hidden}\n${csv || "(empty)"}`
+    const rows: readonly (readonly ({ readonly c?: readonly { readonly t?: string }[] } | undefined)[] | undefined)[] =
+      workbook.Sheets[name]["!data"] ?? []
+    const comments = rows.flatMap((row, r) =>
+      (row ?? []).flatMap((cell, c) =>
+        (cell?.c ?? []).flatMap((comment) => {
+          const text = comment.t?.trim().replace(/\s*\n\s*/g, " ")
+          return text ? [`- ${utils.encode_cell({ r, c })}: ${text}`] : []
+        }),
+      ),
+    )
+    return [
+      `## Sheet: ${name}${hidden}`,
+      csv || "(empty)",
+      ...(comments.length ? ["### Comments", ...comments] : []),
+    ].join("\n")
   }).join("\n\n")
 }
 
@@ -157,35 +171,89 @@ async function docx(archive: Zip) {
       ] as const
     }),
   )
-  return lines(docxBlocks(body, styles))
+  const relations = [...(await relationships(archive, "word/document.xml")).values()]
+  // Notes are numbered as the text refers to them, as Word numbers them.
+  const numbered: Record<NoteKind, string[]> = { footnote: [], endnote: [] }
+  const reader = { styles, inline: docxInline(numbered) }
+  const content = docxBlocks(body, reader)
+  const part = async (type: string) => {
+    const target = relations.find((relation) => relation.type.endsWith(`/${type}`))?.target
+    return (target !== undefined && (await archive.xml(target))) || EMPTY
+  }
+  const said = (node: Element) => docxBlocks(node, reader).filter(Boolean).join("\n").trim()
+  const notes = async (kind: NoteKind) => {
+    const all = new Map(
+      elements(await part(`${kind}s`), `w:${kind}s`, `w:${kind}`).map((note) => [note.attributes["w:id"], said(note)]),
+    )
+    return numbered[kind].flatMap((id, index) =>
+      all.get(id) ? [`${noteMark(kind, index + 1)}: ${all.get(id)!.replace(/\s*\n\s*/g, " ")}`] : [],
+    )
+  }
+  // First, even and other pages each have a header of their own, often the same one, and often a page number alone.
+  const repeated = async (type: "header" | "footer") => {
+    const targets = relations.flatMap((relation) => (relation.type.endsWith(`/${type}`) ? [relation.target] : []))
+    const texts = await Promise.all(targets.map(async (target) => said((await archive.xml(target)) ?? EMPTY)))
+    return [...new Set(texts.filter((text) => /\p{L}/u.test(text)))]
+  }
+
+  return lines([
+    ...content,
+    ...section("Footnotes", await notes("footnote")),
+    ...section("Endnotes", await notes("endnote")),
+    ...section(
+      "Comments",
+      elements(await part("comments"), "w:comments", "w:comment").flatMap((comment) => {
+        const text = said(comment).replace(/\s*\n\s*/g, " ")
+        return text ? [`- ${comment.attributes["w:author"] ? `${comment.attributes["w:author"]}: ` : ""}${text}`] : []
+      }),
+    ),
+    ...section("Header", await repeated("header")),
+    ...section("Footer", await repeated("footer")),
+    ...(await charts(archive, relations)),
+  ])
 }
+
+type NoteKind = "footnote" | "endnote"
+
+const noteMark = (kind: NoteKind, number: number) => `[^${kind === "endnote" ? "e" : ""}${number}]`
+
+// What a document says outside its body, under a heading of its own after it.
+const section = (title: string, content: readonly string[]) => (content.length ? ["", `### ${title}`, ...content] : [])
 
 type DocxStyles = Map<string, { readonly heading: number; readonly list?: number }>
 
-function docxBlocks(node: Element, styles: DocxStyles): string[] {
+type DocxReader = { readonly styles: DocxStyles; readonly inline: Inline }
+
+function docxBlocks(node: Element, reader: DocxReader): string[] {
   return node.children.flatMap((child) => {
     if (typeof child === "string") return []
-    if (child.name === "w:p") return [docxParagraph(child, styles)]
+    if (child.name === "w:p") return [docxParagraph(child, reader)]
     if (child.name === "w:tbl")
       return [
         table(
-          elements(child, "w:tr").map((row) =>
-            elements(row, "w:tc").flatMap((cell) => {
-              const span = Number(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"] ?? 1)
-              const content = docxBlocks(cell, styles).filter(Boolean).join("\n")
-              return [content, ...Array<string>(Math.max(0, span - 1)).fill("")]
-            }),
-          ),
+          elements(child, "w:tr")
+            .filter((row) => !first(row, "w:trPr", "w:del"))
+            .map((row) =>
+              elements(row, "w:tc").flatMap((cell) => {
+                const span = Number(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"] ?? 1)
+                const down = first(cell, "w:tcPr", "w:vMerge")
+                const content =
+                  down && down.attributes["w:val"] !== "restart"
+                    ? DITTO
+                    : docxBlocks(cell, reader).filter(Boolean).join("\n")
+                return [content, ...Array<string>(Math.max(0, span - 1)).fill("")]
+              }),
+            ),
         ),
       ]
     // Content controls, custom XML and similar wrappers hold ordinary blocks.
-    return docxBlocks(child, styles)
+    return docxBlocks(child, reader)
   })
 }
 
-function docxParagraph(paragraph: Element, styles: DocxStyles) {
+function docxParagraph(paragraph: Element, { styles, inline: rules }: DocxReader) {
   const properties = first(paragraph, "w:pPr")
-  const content = inline(paragraph, DOCX_INLINE).trimEnd()
+  const content = inline(paragraph, rules).trimEnd()
   if (content.trim() === "") return ""
   const style = styles.get(first(properties, "w:pStyle")?.attributes["w:val"] ?? "")
   const level = style?.heading || outline(properties)
@@ -208,13 +276,78 @@ function outline(properties: Element | undefined) {
   return level < 9 ? level + 1 : 0
 }
 
-const DOCX_INLINE: Inline = {
-  text: new Set(["w:t"]),
-  breaks: { "w:tab": "\t", "w:br": "\n", "w:cr": "\n", "w:noBreakHyphen": "-" },
-  // Properties hold tab stops, not tabs; deleted revisions and field codes are not visible text, and a
-  // fallback repeats its alternate content for older readers.
-  skip: new Set(["w:pPr", "w:rPr", "w:del", "w:instrText", "w:delInstrText", "mc:Fallback"]),
-  paragraph: "w:p",
+function docxInline(numbered: Record<NoteKind, string[]>): Inline {
+  const note = (kind: NoteKind) => (node: Element) => {
+    // A note that numbers itself with a mark of its own has the mark as text.
+    if (node.attributes["w:customMarkFollows"]) return ""
+    return noteMark(kind, numbered[kind].push(node.attributes["w:id"] ?? ""))
+  }
+  const rules: Inline = {
+    text: new Set(["w:t", "m:t"]),
+    breaks: {
+      "w:tab": "\t",
+      "w:br": "\n",
+      "w:cr": "\n",
+      "w:noBreakHyphen": "-",
+      "w:footnoteReference": note("footnote"),
+      "w:endnoteReference": note("endnote"),
+      "w:sym": (node) => symbol(node.attributes["w:font"], Number.parseInt(node.attributes["w:char"] ?? "", 16)),
+      // The box of a form made before content controls, whose state is a property rather than text.
+      "w:checkBox": (node) => (docxOn(first(node, "w:checked") ?? first(node, "w:default")) ? "☑" : "☐"),
+      "w:r": (node) => {
+        const text = inline(node, rules)
+        const fonts = first(node, "w:rPr", "w:rFonts")?.attributes
+        const font = fonts?.["w:ascii"] ?? fonts?.["w:hAnsi"] ?? ""
+        // Letters set in a symbol font are drawn as its marks, such as þ for a ticked box.
+        return font in SYMBOLS
+          ? [...text].map((letter) => (letter.trim() ? symbol(font, letter.charCodeAt(0)) : letter)).join("")
+          : text
+      },
+      "m:f": (node) => {
+        const side = (name: string) => inline(first(node, name) ?? EMPTY, rules)
+        return `(${side("m:num")})/(${side("m:den")})`
+      },
+      "m:sup": (node) => `^${inline(node, rules)}`,
+      "m:sub": (node) => `_${inline(node, rules)}`,
+    },
+    // Properties hold tab stops, not tabs; deleted revisions, the place text was moved from and field codes are not
+    // visible text, and a fallback repeats its alternate content for older readers.
+    skip: new Set(["w:pPr", "w:rPr", "w:del", "w:moveFrom", "w:instrText", "w:delInstrText", "mc:Fallback"]),
+    paragraph: "w:p",
+  }
+  return rules
+}
+
+/** An on-off property, which is on when it is there and says nothing else. */
+const docxOn = (node: Element | undefined) =>
+  node !== undefined && !["0", "false", "off"].includes(node.attributes["w:val"] ?? "")
+
+// The marks of the symbol fonts Korean forms tick their boxes with.
+const SYMBOLS: Readonly<Record<string, Readonly<Record<number, string>>>> = {
+  Wingdings: {
+    0x6c: "●",
+    0x6e: "■",
+    0x6f: "☐",
+    0x75: "◆",
+    0xa1: "○",
+    0xa7: "▪",
+    0xa8: "☐",
+    0xd8: "➢",
+    0xe0: "→",
+    0xfb: "✗",
+    0xfc: "✓",
+    0xfd: "☒",
+    0xfe: "☑",
+  },
+  "Wingdings 2": { 0x4f: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0xa3: "☐" },
+  Symbol: { 0xa3: "≤", 0xb1: "±", 0xb3: "≥", 0xb4: "×", 0xb7: "•", 0xb8: "÷", 0xb9: "≠" },
+}
+
+/** A symbol font's character, by its code there or in the private area Word stores it in; one not known keeps its code. */
+function symbol(font: string | undefined, code: number) {
+  const place = code & 0xff
+  const mark = SYMBOLS[font ?? ""]?.[place]
+  return mark ?? (Number.isNaN(code) ? "" : `[symbol ${place.toString(16).toUpperCase()}]`)
 }
 
 async function pptx(archive: Zip) {
@@ -229,13 +362,16 @@ async function pptx(archive: Zip) {
     parts.map(async (part, index) => {
       const slide = (await archive.xml(part)) ?? EMPTY
       const title = descendants(slide, "p:sp").find((shape) => ["title", "ctrTitle"].includes(placeholder(shape) ?? ""))
-      const notes = [...(await relationships(archive, part)).values()].find((item) => item.type.endsWith("/notesSlide"))
+      const relations = [...(await relationships(archive, part)).values()]
+      const notes = relations.find((item) => item.type.endsWith("/notesSlide"))
       const notesText = descendants((await archive.xml(notes?.target ?? "")) ?? EMPTY, "p:sp")
         .filter((shape) => placeholder(shape) === "body")
         .flatMap((shape) => drawing(shape))
       return [
         `## Slide ${index + 1}${title ? `: ${drawing(title).join(" ")}` : ""}`,
         ...drawing(slide, title),
+        ...(await diagrams(archive, relations)),
+        ...(await charts(archive, relations)),
         ...(notesText.length === 0 ? [] : ["### Notes", ...notesText]),
       ].join("\n")
     }),
@@ -260,14 +396,59 @@ function drawing(node: Element, omit?: Element): string[] {
         table(
           elements(child, "a:tr").map((row) =>
             elements(row, "a:tc").map((cell) =>
-              // Merged-over cells repeat nothing; their text stays in the cell that spans them.
-              cell.attributes.hMerge || cell.attributes.vMerge ? "" : drawing(cell).join("\n"),
+              cell.attributes.hMerge ? "" : cell.attributes.vMerge ? DITTO : drawing(cell).join("\n"),
             ),
           ),
         ),
       ]
     return drawing(child, omit)
   })
+}
+
+// A cell merged with the one above it, which an empty cell is not.
+const DITTO = "〃"
+
+type Relation = { readonly type: string; readonly target: string }
+
+/** The words of a slide's SmartArt, which it keeps in parts of their own. */
+async function diagrams(archive: Zip, relations: readonly Relation[]) {
+  const parts = relations.filter((relation) => relation.type.endsWith("/diagramData"))
+  return (await Promise.all(parts.map(async (part) => drawing((await archive.xml(part.target)) ?? EMPTY)))).flat()
+}
+
+/** The numbers each chart of a part draws, as it keeps them beside the drawing. */
+async function charts(archive: Zip, relations: readonly Relation[]) {
+  const parts = relations.filter((relation) => relation.type.endsWith("/chart"))
+  const rendered = await Promise.all(
+    parts.map(async (part) => {
+      const root = (await archive.xml(part.target)) ?? EMPTY
+      const points = (node: Element | undefined) =>
+        node
+          ? descendants(node, "c:pt").map((point) => inline(first(point, "c:v") ?? EMPTY, DRAWING_INLINE, true).trim())
+          : []
+      const series = descendants(root, "c:ser").map((item) => ({
+        name: points(first(item, "c:tx")).join(" "),
+        labels: points(first(item, "c:cat") ?? first(item, "c:xVal")),
+        values: points(first(item, "c:val") ?? first(item, "c:yVal")),
+      }))
+      if (series.every((item) => item.values.length === 0)) return []
+      const title = descendants(root, "c:title").flatMap((node) => drawing(node))[0] ?? ""
+      const length = Math.max(...series.map((item) => item.values.length))
+      const labels = series.find((item) => item.labels.length)?.labels ?? []
+      return [
+        "",
+        `### Chart${title ? `: ${title}` : ""}`,
+        table([
+          ["", ...series.map((item) => item.name)],
+          ...Array.from({ length }, (_, index) => [
+            labels[index] ?? "",
+            ...series.map((item) => item.values[index] ?? ""),
+          ]),
+        ]),
+      ]
+    }),
+  )
+  return rendered.flat()
 }
 
 const DRAWING_INLINE: Inline = {
@@ -479,7 +660,9 @@ function doc(streams: Map<string, Uint8Array>) {
   // The FIB's variable-length arrays each follow their own count: FibRgW, FibRgLw, then FibRgFcLcb.
   const longs = 34 + data.getUint16(32, true) * 2 + 2
   const pairs = longs + data.getUint16(longs - 2, true) * 4 + 2
-  const characters = data.getUint32(longs + 12, true)
+  // The body comes first, then the footnotes, headers, macros, comments, endnotes and text boxes, each with a length.
+  const lengths = [12, 16, 20, 24, 28, 32, 36, 40].map((offset) => data.getUint32(longs + offset, true))
+  const characters = lengths.reduce((sum, length) => sum + length, 0)
   const clxStart = data.getUint32(pairs + 33 * 8, true)
   const clx = tableStream.subarray(clxStart, clxStart + data.getUint32(pairs + 33 * 8 + 4, true))
   const clxData = view(clx)
@@ -489,20 +672,91 @@ function doc(streams: Map<string, Uint8Array>) {
   const plc = clx.subarray(position + 5, position + 5 + clxData.getUint32(position + 1, true))
   const plcData = view(plc)
   const count = Math.floor((plc.length - 4) / 12)
+  const gone = wordDeletions(
+    word,
+    tableStream,
+    data.getUint32(pairs + 12 * 8, true),
+    data.getUint32(pairs + 12 * 8 + 4, true),
+  )
   const pieces: string[] = []
   for (let index = 0, remaining = characters; index < count && remaining > 0; index++) {
     const length = Math.min(plcData.getUint32((index + 1) * 4, true) - plcData.getUint32(index * 4, true), remaining)
     const location = plcData.getUint32((count + 1) * 4 + index * 8 + 2, true)
-    const offset = location & 0x3fffffff
     // Compressed pieces store one Windows-1252 byte per character at half the recorded offset.
+    const size = location & 0x40000000 ? 1 : 2
+    const offset = size === 1 ? (location & 0x3fffffff) / 2 : location & 0x3fffffff
+    const end = offset + length * size
+    // Deleted text keeps its place, so that the lengths of what follows still count from the start.
+    const content = (size === 1 ? WINDOWS_1252 : UTF16).decode(word.subarray(offset, end))
     pieces.push(
-      location & 0x40000000
-        ? WINDOWS_1252.decode(word.subarray(offset / 2, offset / 2 + length))
-        : UTF16.decode(word.subarray(offset, offset + length * 2)),
+      gone
+        .filter(([from, to]) => from < end && to > offset)
+        .reduce((text, [from, to]) => {
+          const [start, stop] = [Math.max(0, (from - offset) / size), Math.min(length, (to - offset) / size)]
+          return text.slice(0, start) + "\x00".repeat(stop - start) + text.slice(stop)
+        }, content),
     )
     remaining -= length
   }
-  return lines([wordText(pieces.join(""))])
+  const text = pieces.join("")
+  const [body, footnotes, headers, , comments, endnotes, boxes, headerBoxes] = lengths.map((length, index) => {
+    const start = lengths.slice(0, index).reduce((sum, before) => sum + before, 0)
+    return wordText(text.slice(start, start + length))
+  })
+  // Each section keeps headers of its own, often the same ones, with the lines that set notes apart among them.
+  const said = (content: string) => [
+    ...new Set(
+      content
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /\p{L}/u.test(line)),
+    ),
+  ]
+  return lines([
+    body,
+    ...section("Text boxes", said(boxes)),
+    ...section("Footnotes", said(footnotes)),
+    ...section("Endnotes", said(endnotes)),
+    ...section("Comments", said(comments)),
+    ...section("Header and footer", said(`${headers}\n${headerBoxes}`)),
+  ])
+}
+
+const WORD_PAGE = 512
+// How long the value of a property is, by the top three bits of its code; the seventh kind says so itself.
+const WORD_VALUES = [1, 1, 2, 4, 2, 2, 0, 3]
+
+/** Where text was deleted with changes tracked, as file offsets, from the pages that give each run its properties. */
+function wordDeletions(word: Uint8Array, table: Uint8Array, start: number, size: number) {
+  const data = view(word)
+  const pages = Math.floor((size - 4) / 8)
+  if (pages < 1 || start + size > table.length) return []
+  const index = view(table.subarray(start, start + size))
+
+  return Array.from(
+    { length: pages },
+    (_, page) => (index.getUint32((pages + 1 + page) * 4, true) & 0x3fffff) * WORD_PAGE,
+  )
+    .filter((page) => page + WORD_PAGE <= word.length)
+    .flatMap((page) => {
+      const runs = word[page + WORD_PAGE - 1]
+      return Array.from({ length: runs }, (_, run) => run).flatMap((run) => {
+        const at = page + word[page + (runs + 1) * 4 + run] * 2
+        if (at === page || !wordDeleted(word.subarray(at + 1, at + 1 + word[at]))) return []
+        return [[data.getUint32(page + run * 4, true), data.getUint32(page + (run + 1) * 4, true)] as const]
+      })
+    })
+}
+
+function wordDeleted(properties: Uint8Array) {
+  const data = view(properties)
+  for (let position = 0; position + 3 <= properties.length; ) {
+    const code = data.getUint16(position, true)
+    // sprmCFRMarkDel
+    if (code === 0x0800) return properties[position + 2] === 1
+    position += 2 + (code >>> 13 === 6 ? 1 + properties[position + 2] : WORD_VALUES[code >>> 13])
+  }
+  return false
 }
 
 // Fields keep their result and drop their instructions; a cell ends with 0x07 and a row with one more.
@@ -517,10 +771,55 @@ function wordText(content: string) {
     if (code === 0x13 || code === 0x14 || code === 0x15 || fields.includes(false)) continue
     output.push(code === 0x07 || code === 0x09 || code >= 0x20 ? character : (WORD_CHARACTERS.get(code) ?? ""))
   }
-  return output
-    .join("")
-    .replace(/\x07\x07/g, "\n")
-    .replace(/\x07/g, "\t")
+  return wordRows(output.join(""))
+}
+
+const MAX_WORD_COLUMNS = 63
+
+/**
+ * The text with each table row on a line and its cells set apart by tabs. A cell ends with 0x07 and a row with one more,
+ * so an empty cell looks like the end of its row; the number of cells that fits the most rows in a run tells them apart.
+ */
+function wordRows(text: string) {
+  const cells = text.split("\x07")
+  const last = cells.length - 1
+  const output: string[] = []
+  let at = 0
+
+  while (at < last) {
+    // The paragraphs between two tables stand in front of the second one's first cell.
+    const start = cells[at].lastIndexOf("\n") + 1
+    const rowsOf = (width: number) => {
+      let rows = 0
+      for (let row = at; row + width < last && cells[row + width] === ""; row += width + 1) {
+        if (row > at && cells[row].includes("\n")) break
+        rows++
+      }
+      return rows
+    }
+    const best = Array.from({ length: Math.min(MAX_WORD_COLUMNS, last - at) }, (_, index) => index + 1).reduce(
+      (found, width) => {
+        const covers = rowsOf(width) * (width + 1)
+        return covers > found.covers ? { width, covers } : found
+      },
+      { width: 0, covers: 0 },
+    )
+    if (start > 0) output.push(cells[at].slice(0, start - 1))
+    if (best.covers === 0) {
+      output.push(cells[at].slice(start))
+      at++
+      continue
+    }
+    for (let row = at; row < at + best.covers; row += best.width + 1)
+      output.push(
+        cells
+          .slice(row, row + best.width)
+          .map((cell, index) => (row === at && index === 0 ? cell.slice(start) : cell).trim().replace(/\s*\n\s*/g, " "))
+          .join("\t"),
+      )
+    at += best.covers
+  }
+  return [...output, cells[last]].join("\n")
 }
 
 // PowerPoint 97-2003: the current user's edit chain maps persist IDs to the slide records in slide order.
@@ -758,7 +1057,8 @@ function descendants(node: Element, name: string): Element[] {
 
 type Inline = {
   readonly text: Set<string>
-  readonly breaks: Record<string, string>
+  /** What an element stands for in the text, as it is or read from it. */
+  readonly breaks: Readonly<Record<string, string | ((node: Element) => string)>>
   readonly skip: Set<string>
   readonly paragraph: string
 }
@@ -770,7 +1070,8 @@ function inline(node: Element, rules: Inline, inText = false): string {
     .map((child) => {
       if (typeof child === "string") return inText ? child : ""
       if (rules.skip.has(child.name)) return ""
-      if (child.name in rules.breaks) return rules.breaks[child.name]
+      const stands = rules.breaks[child.name]
+      if (stands !== undefined) return typeof stands === "string" ? stands : stands(child)
       if (child.name === rules.paragraph) return `\n${inline(child, rules)}`
       return inline(child, rules, inText || rules.text.has(child.name))
     })
