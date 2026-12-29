@@ -81,6 +81,13 @@ describe.skipIf(process.platform !== "win32")("commands that change files", () =
     expect(changes("Get-ChildItem", { directory })).toBe(false)
   })
 
+  test("reads a name by the numbers of its letters as that name, and no place at the root of a drive", () => {
+    const open = (name: string) => changes(`python -c "open('${name}', 'w').write('x')"`)
+    expect(open("\\uc608\\uc0b0.csv")).toBe(false)
+    expect(open("..\\uc608.csv")).toBe(true)
+    expect(open("\\Users\\a.csv")).toBe(true)
+  })
+
   // The engine answers nothing else while it reads a command. An examiner found 25 lines like the first taking 68 seconds.
   test("reads a long command without stalling", () => {
     const started = performance.now()

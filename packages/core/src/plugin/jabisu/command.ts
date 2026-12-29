@@ -57,6 +57,15 @@ const ALIASES = new Set(["set-alias", "new-alias", "sal", "nal", "alias"])
 const SHELLS = new Set(["cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash"])
 const MOVES = new Set(["cd", "chdir", "pushd", "push-location", "set-location", "sl"])
 const LANGUAGE = /^(?:pythonw?|pyw?|node|bun|deno|tsx|ts-node|ruby|perl|php)[\d.]*$/
+const PROGRAM = /(?<![\w-])(?:python[\d.]*|py|node|bun|deno)(?:\.exe)?(?![\w-])/i
+/**
+ * A program may name a file by the numbers of its letters, as one model does with Korean ones: `'\uc608\uc0b0.csv'` is
+ * no place at the root of a drive.
+ */
+const spelled = (text: string) =>
+  text.replace(/(?<=['"]|\\u[0-9a-f]{4}|[^\s\\/.:'"])\\u([0-9a-f]{4})/gi, (all, code) =>
+    Number.parseInt(code, 16) >= 0x80 ? String.fromCharCode(Number.parseInt(code, 16)) : all,
+  )
 
 // Commands that write to the last file named, to every file named, or into the folder they run in.
 const LAST = new Set([
@@ -368,7 +377,8 @@ export function scan(source: string, options: Pick<Options, "powershell">) {
 }
 
 /** Whether a command would delete, move or overwrite files, or write a file outside the 작업실. */
-export function changes(source: string, options: Options, left = { readings: 200, letters: 2_000_000 }): boolean {
+export function changes(written: string, options: Options, left = { readings: 200, letters: 2_000_000 }): boolean {
+  const source = PROGRAM.test(written) ? spelled(written) : written
   // Commands within commands are read again for each one around them, so a text made of many is only looked over.
   if (left.readings-- <= 0) return loose(source)
   const { commands, nested, documents, open, code, restore } = scan(source, options)
@@ -748,7 +758,7 @@ export function changes(source: string, options: Options, left = { readings: 200
     if (
       LANGUAGE.test(name) &&
       [args.join("\n"), ...documents, ...(options.scripts ?? [])].some((text) =>
-        script(text, /^p(?:erl|hp)/.test(name)),
+        script(spelled(text), /^p(?:erl|hp)/.test(name)),
       )
     )
       return true

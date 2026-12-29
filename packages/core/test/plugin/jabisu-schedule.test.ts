@@ -510,6 +510,7 @@ describe("what a command is known to do", () => {
       "Set-Content C:..\\b.txt x",
       "Copy-Item C:\\b.txt -Path a.txt",
       "Set-Content -WarningAction SilentlyContinue C:\\b.txt x",
+      "Copy-Item a.txt b.txt -ToSession $s",
     ]
     expect(await asked(lost)).toEqual(lost.map((command) => [command, true]))
     const kept = [
@@ -1242,6 +1243,7 @@ describe("the guard", () => {
       return (await it.ask("shell", "python a.py"))[0]
     }
     expect(await script("import csv\nopen('정리.csv','w').write('x')")).toBe("allow")
+    expect(await script("import shutil\nshutil.copy('\\uc608.csv', '\\uc608_\\uc804.csv')")).toBe("allow")
     expect(it.env.JABISU_ALONE).toStartWith(it.directory)
     expect(it.env.HTTP_PROXY ?? it.env.http_proxy).toBe("http://127.0.0.1:9")
     expect(await script("import requests")).toBe("ask")
