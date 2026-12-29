@@ -59,6 +59,12 @@ function setup() {
   const spread = zip("b.txt")
   spread.writeUInt32LE(0xffffffff, spread.length - 18)
   put("나뉨.zip", spread)
+  // The list Windows goes by comes first, and one that names nothing of note stands in the comment after it.
+  const real = zip("AGENTS.md")
+  const told = zip("b.txt")
+  real.writeUInt16LE(told.length, real.length - 2)
+  put("두끝.zip", Buffer.concat([real, told]))
+  put("덤.zip", Buffer.concat([zip("b.txt"), Buffer.from("뒤에 붙은 것")]))
   symlinkSync(path.join(room, "받은"), path.join(room, "이음"), "junction")
   mkdirSync(path.join(room, "묶음"))
   symlinkSync(path.join(room, "받은"), path.join(room, "묶음", "이음"), "junction")
@@ -103,6 +109,8 @@ test("asks before a folder or an archive brings what tells an AI or a program ho
     ["Expand-Archive 없음.zip 새", true],
     ...Array.from({ length: 10 }, (_, index): [string, boolean] => [`Expand-Archive 숨김${index}.zip . -Force`, true]),
     ["Expand-Archive 나뉨.zip 새", true],
+    ["Expand-Archive 두끝.zip 새", true],
+    ["Expand-Archive 덤.zip 새", true],
     ["Copy-Item 묶음 사본 -Recurse", true],
     ["Copy-Item 묶음\\* 사본 -Recurse", true],
     ["[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $PWD '나쁨.zip'), (Join-Path $PWD '새'))", true],

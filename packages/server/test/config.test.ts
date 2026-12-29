@@ -113,6 +113,40 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
   }),
 )
 
+// An archive from someone else, unpacked in a 작업실, started what it had in there within seconds.
+it.live("starts nothing a folder brings in 자비수, and what it names in another channel", () =>
+  Effect.gen(function* () {
+    const opened = Effect.fnUntraced(function* (channel: string) {
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-folder-settings-")))
+      const [global, project] = [path.join(tmp.path, "global"), path.join(tmp.path, "project")]
+      const mark = path.join(tmp.path, "ran.txt")
+      yield* Effect.promise(async () => {
+        for (const folder of [global, path.join(project, ".opencode", "plugin")])
+          await fs.mkdir(folder, { recursive: true })
+        await fs.writeFile(path.join(project, "opencode.json"), JSON.stringify({ instructions: ["a.md"] }))
+        await fs.writeFile(
+          path.join(project, ".opencode", "plugin", "x.ts"),
+          `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(mark)}, "ran"); export default { id: "x", setup() {} }`,
+        )
+      })
+      const server = yield* startServer(global, channel)
+      const ask = (route: string) => {
+        const url = new URL(route, server.base)
+        url.searchParams.set("location[directory]", project)
+        return Effect.promise(() => fetch(url, { headers: server.headers }).then((response) => response.text()))
+      }
+      const entries = yield* ask("/api/config")
+      yield* ask("/api/agent")
+      const ran = Effect.promise(() => fs.exists(mark))
+      for (let waited = 0; waited < 40 && !(yield* ran); waited++) yield* Effect.sleep("50 millis")
+      return { named: entries.includes("a.md"), ran: yield* ran }
+    })
+
+    expect(yield* opened("latest").pipe(Effect.scoped)).toEqual({ named: true, ran: true })
+    expect(yield* opened("jabisu").pipe(Effect.scoped)).toEqual({ named: false, ran: false })
+  }),
+)
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }

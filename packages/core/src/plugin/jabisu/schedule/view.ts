@@ -24,6 +24,8 @@ export interface Dependencies {
   readonly sessions: Session.Interface
   /** The model the engine starts a conversation with, for a person who has had none yet. */
   readonly initial?: Effect.Effect<ScheduleStore.Schedule["model"]>
+  /** The models that can be used now, which one used last week may not be among. */
+  readonly offered?: Effect.Effect<readonly { readonly providerID: string; readonly id: string }[]>
 }
 
 /** Runs shown for each schedule. */
@@ -77,12 +79,14 @@ export const list = (deps: Dependencies) => within(deps, (store) => listed(deps,
 /** The model the person last used, however many conversations their schedules have begun since. */
 const chosen = Effect.fnUntraced(function* (deps: Dependencies) {
   const { limit, pages } = LOOKED
+  const offered = deps.offered && new Set((yield* deps.offered).map((item) => `${item.providerID}/${item.id}`))
+  const usable = (item: { readonly providerID: string; readonly id: string }) =>
+    item.providerID !== FreeConsole.ID && (offered?.has(`${item.providerID}/${item.id}`) ?? true)
   let page = yield* deps.sessions.list({ parentID: null, limit, order: "desc" })
   for (let looked = 1; ; looked++) {
     const found = page.data.find(
       // What a schedule's own conversation went on with is not what the person chose.
-      (session) =>
-        session.model && session.model.providerID !== FreeConsole.ID && session.metadata?.schedule === undefined,
+      (session) => session.model && usable(session.model) && session.metadata?.schedule === undefined,
     )
     if (found || page.data.length < limit || !page.cursor.next || looked === pages) return found?.model
     page = yield* deps.sessions.list({ limit, cursor: page.cursor.next })

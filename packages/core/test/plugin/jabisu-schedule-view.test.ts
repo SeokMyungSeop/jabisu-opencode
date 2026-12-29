@@ -18,7 +18,11 @@ const DEEPSEEK = { providerID: "openrouter", id: "deepseek/deepseek-v4.1-flash" 
 const FREE = { providerID: "jabisu-free", id: "jabisu-free" }
 
 /** The window for a person whose conversations used these models, where a first one would start with `initial`. */
-async function view(used: readonly (typeof DEEPSEEK & { readonly schedule?: string })[], initial?: typeof DEEPSEEK) {
+async function view(
+  used: readonly (typeof DEEPSEEK & { readonly schedule?: string })[],
+  initial?: typeof DEEPSEEK,
+  offered?: readonly (typeof DEEPSEEK)[],
+) {
   const root = mkdtempSync(path.join(os.tmpdir(), "jabisu-view-"))
   folders.push(root)
   const deps: ScheduleView.Dependencies = {
@@ -35,6 +39,7 @@ async function view(used: readonly (typeof DEEPSEEK & { readonly schedule?: stri
         }),
     } as unknown as ScheduleView.Dependencies["sessions"],
     initial: Effect.succeed(initial),
+    ...(offered ? { offered: Effect.succeed(offered) } : {}),
   }
   const when = { type: "days", days: ["월"], times: ["09:00"] } as const
   const save = () =>
@@ -69,6 +74,15 @@ test("keeps to the model last used, and never works with the free console", asyn
   const often = Array.from({ length: 700 }, () => ({ ...DEEPSEEK, schedule: "sch_1" }))
   expect(await (await view([...often, used], DEEPSEEK)).shown()).toBe("claude-haiku-5.5")
   expect(await (await view(often, FREE)).shown()).toBeUndefined()
+
+  // One that was taken away, or whose key was, would only fail, and again when the schedule is made anew.
+  const gone = { providerID: "openai", id: "gpt-6.3-astra" }
+  const without = await view([gone, used], DEEPSEEK, [used, DEEPSEEK])
+  expect(await without.shown()).toBe("claude-haiku-5.5")
+  expect((await without.save())._tag).toBe("Success")
+  expect(without.kept()).toEqual(used)
+  expect(await (await view([gone], DEEPSEEK, [DEEPSEEK])).shown()).toBe("deepseek-v4.1-flash")
+  expect((await (await view([gone], undefined, [])).save())._tag).toBe("Failure")
 
   for (const free of [await view([], FREE), await view([FREE], FREE), await view([])]) {
     expect(await free.shown()).toBeUndefined()

@@ -126,7 +126,7 @@ function makeRoutes<AuthError, AuthServices>(
     Global.node.replace(Global.layerWith(options.config?.directory ? { config: options.config.directory } : {})),
     Config.node.replace(
       Config.configured({
-        project: options.config?.project,
+        project: App.heedsFolders(options.app) ? options.config?.project : false,
         claude: options.config?.claude,
         file: options.config?.file,
         content: options.config?.content,

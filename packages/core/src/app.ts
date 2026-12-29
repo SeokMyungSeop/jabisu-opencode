@@ -35,6 +35,15 @@ export function hidesFreeModels(app: Info) {
   )
 }
 
+/**
+ * Whether the settings a folder brings with it count, which may name programs that start as soon as it is opened. In
+ * 자비수 a folder is where papers and archives from others are put, and no one is asked whether to trust one, so only
+ * the person's own settings do. What its AGENTS.md says is still read, as it starts nothing.
+ */
+export function heedsFolders(app: Partial<Info> | undefined) {
+  return app?.channel !== "jabisu"
+}
+
 export const layer = (input?: Partial<Info>) => Layer.succeed(Metadata, make(input))
 
 export const configured = (input?: Partial<Info>) =>

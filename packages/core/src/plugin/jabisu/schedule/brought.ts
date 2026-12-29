@@ -65,8 +65,11 @@ function entries(file: string): string[] | undefined {
   try {
     if (statSync(file).size > LIMIT.bytes) return undefined
     const bytes = readFileSync(file)
-    const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
-    if (end < 0) return undefined
+    const mark = Buffer.from([0x50, 0x4b, 5, 6])
+    const end = bytes.lastIndexOf(mark)
+    // One with two such ends, or with more after it than it says, is read by the one and unpacked by the other.
+    if (end < 0 || bytes.indexOf(mark) !== end || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length)
+      return undefined
     const [count, start] = [bytes.readUInt16LE(end + 10), bytes.readUInt32LE(end + 16)]
     // One larger than these numbers can say, or in more than one file, has its list elsewhere.
     if (count === 0xffff || start === 0xffffffff || bytes.readUInt32LE(end + 4) !== 0) return undefined

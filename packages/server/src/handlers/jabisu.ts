@@ -166,7 +166,8 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
         Effect.andThen(models.default()),
         Effect.map((model) => model && { providerID: model.providerID, id: model.id }),
       )
-      return { ...schedules, initial }
+      const offered = plugins.awaitActivation.pipe(Effect.andThen(models.available()))
+      return { ...schedules, initial, offered }
     })
 
     // The file of memory brought from another AI, as the settings screen shows it.
