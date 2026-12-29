@@ -18,6 +18,7 @@ test("a notice stands clear of a card that asks and of a dialog's buttons", () =
   const dialog = rule('body:has([data-component="dialog-v2"]) .toast-v2-region')
   expect(dialog).toContain("right: auto !important")
   expect(dialog).toContain("left: 24px !important")
+  expect(dialog).toContain("bottom: 24px !important")
   // The names the rules go by are those the parts carry.
   expect(read("packages/ui/src/feedback/toast/toast.tsx")).toContain('"toast-v2-region"')
   expect(read("packages/ui/src/overlays/dialog/dialog.tsx")).toContain('data-component="dialog-v2"')
