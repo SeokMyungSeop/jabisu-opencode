@@ -5,8 +5,11 @@ import { Checkbox } from "@opencode/ui/checkbox"
 import { DialogProvider, useDialog } from "@opencode/ui/context/dialog"
 import { Logo, Mark, Splash } from "@opencode/ui/logo"
 import { Wordmark } from "@opencode/ui/wordmark"
-import { For, onMount, type Component, type JSX } from "solid-js"
+import { createSignal, For, onMount, type Component, type JSX } from "solid-js"
 import { render } from "solid-js/web"
+import type { Prompt } from "@/composer/state"
+import type { ComposerStateTarget } from "@/composer/submission-state"
+import { NewSessionStarters } from "@/new-session/starters"
 import { NewSessionWordmark } from "@/new-session/wordmark"
 import { FirstStartDialog } from "@/providers/connect/first-start"
 import { LanguageProvider, UiI18nBridge } from "@/runtime/i18n/language"
@@ -30,6 +33,7 @@ export type Shown =
   | { type: "notes" }
   | { type: "logo" }
   | { type: "choices" }
+  | { type: "starters"; width: number }
   | { type: "refused"; error: string }
 
 /** The pages of what changed, passed in by the spec, as another package's source is outside this project. */
@@ -82,6 +86,7 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
   })
 
   if (shown.type === "toast") return <ToastRegion />
+  if (shown.type === "starters") return <Starters width={shown.width} />
   if (shown.type === "logo")
     return (
       <div class="flex flex-col gap-6 p-6 bg-v2-background-bg-base">
@@ -139,5 +144,28 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
       responding={false}
       onDecide={() => {}}
     />
+  )
+}
+
+/** The chips over a box that says what they put in the composer. */
+function Starters(props: { width: number }) {
+  const [prompt, setPrompt] = createSignal<Prompt>([{ type: "text", content: "", start: 0, end: 0 }])
+  const [cursor, setCursor] = createSignal(0)
+  const state = {
+    current: prompt,
+    set: (next: Prompt, at?: number) => {
+      setPrompt(next)
+      setCursor(at ?? 0)
+    },
+  }
+  const text = () => prompt().flatMap((part) => ("content" in part ? [part.content] : [])).join("")
+
+  return (
+    <div class="bg-v2-background-bg-base p-6" style={{ width: `${props.width}px` }}>
+      {/* SAFETY: the chips read and set the prompt and use nothing else of the composer. */}
+      <NewSessionStarters state={state as unknown as ComposerStateTarget} onFilled={() => {}} />
+      <pre data-testid="filled">{text()}</pre>
+      <output data-testid="caret">{text().slice(cursor())}</output>
+    </div>
   )
 }

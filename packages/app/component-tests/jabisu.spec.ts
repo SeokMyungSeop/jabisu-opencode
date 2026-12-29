@@ -195,3 +195,36 @@ story("draws no focus line around the pages of what changed", async ({ page }) =
   // The keys reach the pages because this element holds the focus.
   expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("none")
 })
+
+story("shows every office chip whole, in a wide window and a narrow one, and fills in its question", async ({ page }) => {
+  for (const width of [900, 420]) {
+    await show(page, { type: "starters", width })
+    await page.getByRole("button", { name: "업무", exact: true }).click()
+    const chips = page.locator('[data-component="new-session-starters"] > div').last().getByRole("button")
+    await expect(chips).toHaveText([
+      "보고서",
+      "회의록",
+      "보도자료",
+      "할 일 뽑기",
+      "문서 견주기",
+      "숫자 맞추기",
+      "법령 찾기",
+      "내 업무 한눈에",
+      "반복 업무 자동화",
+      "그려서 설명하기",
+    ])
+    const box = (await page.getByTestId("jabisu").locator("> div").first().boundingBox())!
+    for (const chip of await chips.all()) {
+      const place = (await chip.boundingBox())!
+      expect(place.x).toBeGreaterThanOrEqual(box.x)
+      expect(place.x + place.width).toBeLessThanOrEqual(box.x + width)
+      // One line each: a label that wraps makes the chip taller.
+      expect(place.height).toBe(32)
+      expect(await chip.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    }
+    if (process.env.JABISU_SHOT) await page.getByTestId("jabisu").screenshot({ path: `${process.env.JABISU_SHOT}-${width}.png` })
+  }
+  await page.getByRole("button", { name: "문서 견주기" }).click()
+  await expect(page.getByTestId("filled")).toContainText("두 문서에서 달라진 곳을 찾아 주세요.")
+  await expect(page.getByTestId("caret")).toHaveText(/^\(파일을 이 입력창에 끌어다 놓아 주세요/)
+})
