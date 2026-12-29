@@ -1252,6 +1252,33 @@ describe("JabisuPlugin work assistant", () => {
 
       expect(safety?.content).toContain("다른 도구로 바꿔서 다시 하지 않는다")
       expect(safety?.content).toContain("work_search")
+      // What is written in a conversation goes to the AI's maker.
+      expect(safety?.content).toContain("비밀번호, 문서의 암호, 인증서 암호, API 키를 대화에 적으라고 하지 않는다")
+      expect(safety?.content).toContain("보안 기능을 끄거나 피하라고 권하지 않는다")
+    }),
+  )
+
+  it.live("answers for 자비수 from its own manual, and not from the original's", () =>
+    Effect.gen(function* () {
+      const skill = yield* Skill.Service
+      yield* skill.transform((editor) => {
+        for (const id of ["opencode", "report"])
+          editor.add(
+            Skill.Info.make({
+              ...{ id: Skill.ID.make(id), name: Skill.Name.make(id), description: "any question about OpenCode" },
+              ...{ path: AbsolutePath.make(`/builtin/${id}.md`), content: "" },
+            }),
+          )
+      })
+      const { skills, instructions } = yield* run("jabisu", {})
+      const [answer] = (Array.isArray(instructions) ? instructions : []).filter((item: { content: string }) =>
+        item.content.startsWith("# 자비수를 물으면 설명서부터"),
+      )
+
+      expect(answer?.content).toContain("먼저 jabisu-guide 일머리(설명서)를 읽고")
+      expect(skills.find((item) => String(item.id) === "jabisu-guide")?.description).toContain("먼저 읽는 설명서")
+      expect(skills.find((item) => String(item.id) === "opencode")?.description).toContain("that is in jabisu-guide")
+      expect(skills.some((item) => String(item.id) === "report")).toBe(false)
     }),
   )
 })

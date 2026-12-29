@@ -62,6 +62,9 @@ import { WorkSearch } from "./jabisu/work/search-tool.js"
 // 명경(明鏡) computes saju charts on 명상's server; its tool names and inputs are a public promise and only grow.
 const MYUNGKYUNG_URL = "https://myungkyung.sejong-nexus.ai.kr/api/mcp"
 
+const OPENCODE_DESCRIPTION =
+  "Only for editing the settings files 자비수 shares with OpenCode when the user asks for that by name: opencode.json, agents, commands, plugins, MCP servers. Never for how to use 자비수, its menus, errors, conversations or files; that is in jabisu-guide."
+
 // A folder another 자비수 version wrote may still be in use by that version for a while.
 const STALE_MS = 86_400_000
 
@@ -200,6 +203,12 @@ export const Plugin = define({
       const hidden = new Set(off())
 
       for (const { folder, skill } of skills) editor.add(hidden.has(folder) ? { ...skill, autoinvoke: false } : skill)
+      // The original's own two would answer for 자비수: one sends a report to the original's makers, and the other tells
+      // of menus that are not here. What it says of the files of the settings holds here too.
+      editor.remove("report")
+      editor.update("opencode", (skill) => {
+        skill.description = OPENCODE_DESCRIPTION
+      })
     })
     yield* ctx.tool.transform((editor) => editor.add(SkillTurnOn.tool({ fs, global })))
 

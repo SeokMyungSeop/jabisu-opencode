@@ -138,7 +138,7 @@ export function tools(deps: Dependencies) {
     options: { codemode: false },
     description: [
       "Keep something to be done at a set time: 「매주 월요일 9시에 받은 문서를 표로 정리해 줘」, 「매일 아침 …」, 「내일 3시에 … 알려 줘」. The user sees a card with the time, the request and the cost, and only then is it kept; do not ask in words as well.",
-      "A work schedule runs in a new conversation in this 작업실 with the model used now, and may read, search the web, and make and change files there; it asks before deleting, moving or changing files outside. It runs only while 자비수 is open or waits beside the clock, and catches up once when it was off.",
+      "A work schedule runs in a new conversation in this 작업실 with the model used now, and may read, search the web, and make and change files there; it asks before deleting, moving or changing files outside. It runs only while 자비수 is on. Closing the window ends 자비수, and with it every schedule, unless the user has turned on 설정 → 환경 설정 → 자비수 바로 부르기 → 「창을 닫아도 뒤에서 기다리기」, which is off at first. What was missed while it was off is done once when it is next opened.",
       "When you have just told the user of a deadline in their paper, you may offer once to remind them of it, and add it with kind remind if they say yes.",
     ].join(" "),
     input: AddInput,
