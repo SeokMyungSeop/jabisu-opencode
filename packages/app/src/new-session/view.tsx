@@ -74,84 +74,92 @@ export function NewSessionView(props: {
           active={props.composer.state.drag === "active"}
           input={props.composer.model.selection.current()?.capabilities.input}
         />
-        <div class="absolute inset-x-0 top-[25.375%] flex justify-center px-6">
-          <div class={NEW_SESSION_CONTENT_WIDTH}>
-            <Show when={props.workroom} fallback={<NewSessionWordmark />}>
-              <div data-component="new-workroom" class="mx-auto flex max-w-[560px] flex-col items-center text-center">
-                <h1
-                  class="m-0 text-[34px] font-[800] leading-[1.14] tracking-[-0.05em] text-v2-text-text-base"
-                  style={{ "font-family": '"Nanum Myeongjo", Batang, "바탕", serif' }}
-                >
-                  {language.t("jabisu.workroom.hero.title")}
-                </h1>
-                <p class="mt-3 max-w-[480px] text-[15px] leading-[1.75] text-v2-text-text-muted">
-                  {language.t("jabisu.workroom.hero.lead")}
-                </p>
-              </div>
-            </Show>
-            <div class="mt-8 flex flex-col gap-8">
-              <div class="flex flex-col gap-4">
-                <Composer model={props.composer} />
-                <Show when={props.starters}>
-                  {(state) => <NewSessionStarters state={state()} onFilled={props.composer.restoreFocus} />}
+        {/* In a low window the space above gives way first, then all of it scrolls, so that nothing covers anything. */}
+        <div class="absolute inset-0 overflow-y-auto">
+          <div class="grid h-full grid-rows-[minmax(24px,25.375%)_auto_minmax(24px,1fr)_auto]">
+            <div class="row-start-2 flex min-w-0 justify-center px-6">
+              <div class={NEW_SESSION_CONTENT_WIDTH}>
+                <Show when={props.workroom} fallback={<NewSessionWordmark />}>
+                  <div
+                    data-component="new-workroom"
+                    class="mx-auto flex max-w-[560px] flex-col items-center text-center"
+                  >
+                    <h1
+                      class="m-0 text-[34px] font-[800] leading-[1.14] tracking-[-0.05em] text-v2-text-text-base"
+                      style={{ "font-family": '"Nanum Myeongjo", Batang, "바탕", serif' }}
+                    >
+                      {language.t("jabisu.workroom.hero.title")}
+                    </h1>
+                    <p class="mt-3 max-w-[480px] text-[15px] leading-[1.75] text-v2-text-text-muted">
+                      {language.t("jabisu.workroom.hero.lead")}
+                    </p>
+                  </div>
                 </Show>
-              </div>
-              <Show when={props.workroom}>
-                <div class="flex min-h-7 items-center justify-center gap-1.5 text-[13px] text-v2-text-text-faint">
-                  <Icon name="folder" size="small" />
-                  {language.t("jabisu.workroom.pending")}
-                </div>
-              </Show>
-              <Show when={!props.workroom && props.project.empty()}>
-                <PromptProjectAddButton controller={props.project} />
-              </Show>
-              <Show when={!props.workroom && props.project.selected()}>
-                <div class="flex min-h-7 min-w-0 flex-row flex-wrap items-center justify-center gap-0 text-v2-text-text-faint">
-                  <PromptProjectSelector controller={props.project} placement="bottom" />
-                  {/* 자비수 is for office work, so it shows neither git status nor git workspaces. */}
-                  <Show
-                    when={!JABISU && props.workspace.bar.visible()}
-                    fallback={
-                      <Show when={!JABISU}>
-                        <PromptGitStatus
+                <div class="mt-8 flex flex-col gap-8">
+                  <div class="flex flex-col gap-4">
+                    <Composer model={props.composer} />
+                    <Show when={props.starters}>
+                      {(state) => <NewSessionStarters state={state()} onFilled={props.composer.restoreFocus} />}
+                    </Show>
+                  </div>
+                  <Show when={props.workroom}>
+                    <div class="flex min-h-7 items-center justify-center gap-1.5 text-[13px] text-v2-text-text-faint">
+                      <Icon name="folder" size="small" />
+                      {language.t("jabisu.workroom.pending")}
+                    </div>
+                  </Show>
+                  <Show when={!props.workroom && props.project.empty()}>
+                    <PromptProjectAddButton controller={props.project} />
+                  </Show>
+                  <Show when={!props.workroom && props.project.selected()}>
+                    <div class="flex min-h-7 min-w-0 flex-row flex-wrap items-center justify-center gap-0 text-v2-text-text-faint">
+                      <PromptProjectSelector controller={props.project} placement="bottom" />
+                      {/* 자비수 is for office work, so it shows neither git status nor git workspaces. */}
+                      <Show
+                        when={!JABISU && props.workspace.bar.visible()}
+                        fallback={
+                          <Show when={!JABISU}>
+                            <PromptGitStatus
+                              branch={props.workspace.bar.branch()}
+                              noGit={!props.workspace.project.git()}
+                              class="ms-1"
+                            />
+                          </Show>
+                        }
+                      >
+                        <PromptWorkspaceSelector
+                          value={props.workspace.selection.value()}
+                          projectRoot={props.workspace.project.root()}
+                          workspaces={props.workspace.project.workspaces()}
+                          branches={props.workspace.project.branches()}
                           branch={props.workspace.bar.branch()}
-                          noGit={!props.workspace.project.git()}
-                          class="ms-1"
+                          onboarding={onboardingReady() && !onboarding.used}
+                          onChange={select}
+                          onCreate={props.workspace.selection.create}
+                          onSearch={props.workspace.project.searchBranches}
+                          onDone={props.composer.restoreFocus}
+                          onViewAll={props.workspace.project.openAll}
                         />
                       </Show>
-                    }
-                  >
-                    <PromptWorkspaceSelector
-                      value={props.workspace.selection.value()}
-                      projectRoot={props.workspace.project.root()}
-                      workspaces={props.workspace.project.workspaces()}
-                      branches={props.workspace.project.branches()}
-                      branch={props.workspace.bar.branch()}
-                      onboarding={onboardingReady() && !onboarding.used}
-                      onChange={select}
-                      onCreate={props.workspace.selection.create}
-                      onSearch={props.workspace.project.searchBranches}
-                      onDone={props.composer.restoreFocus}
-                      onViewAll={props.workspace.project.openAll}
-                    />
+                    </div>
                   </Show>
                 </div>
-              </Show>
+              </div>
             </div>
+            <NewSessionTips
+              selection={props.composer.model.selection}
+              onDone={props.composer.restoreFocus}
+              workspaceEligible={
+                !JABISU &&
+                !!props.project.selected() &&
+                props.workspace.bar.visible() &&
+                props.workspace.selection.value() !== "create" &&
+                props.workspace.project.managed() === 0
+              }
+              onWorkspace={() => select("create")}
+            />
           </div>
         </div>
-        <NewSessionTips
-          selection={props.composer.model.selection}
-          onDone={props.composer.restoreFocus}
-          workspaceEligible={
-            !JABISU &&
-            !!props.project.selected() &&
-            props.workspace.bar.visible() &&
-            props.workspace.selection.value() !== "create" &&
-            props.workspace.project.managed() === 0
-          }
-          onWorkspace={() => select("create")}
-        />
       </div>
     </div>
   )
@@ -260,7 +268,7 @@ function NewSessionTips(props: {
 
   return (
     <Show when={presence.present()}>
-      <div class="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-10">
+      <div class="pointer-events-none row-start-4 flex min-w-0 justify-center px-10 pb-4">
         <div
           ref={setRef}
           data-component="new-session-tip"
