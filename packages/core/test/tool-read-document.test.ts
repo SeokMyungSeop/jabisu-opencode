@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
-import { deflateRawSync } from "zlib"
+import { constants, crc32, deflateRawSync, type ZlibOptions } from "zlib"
 import { Environment } from "@opencode/core/environment/index"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
@@ -112,10 +112,13 @@ describe("ReadTool documents", () => {
               `<w:body>${[
                 `${run("동의함 ")}${symbol("Wingdings", "F0FE")}${run(" 동의하지 않음 ")}${symbol("Wingdings", "00A8")}`,
                 `${run("þ", "Wingdings")}${run(" 확인 ")}${run("£", "Wingdings 2")}${symbol("Webdings", "F061")}`,
+                // Word leaves Hangul typed in a symbol font as it is, and so do digits a mark is not known for.
+                `${run("þ 신청에 동의함", "Wingdings")}${run(" ≥ 100", "Symbol")}`,
                 `${box(`<w:default w:val="1"/><w:checked w:val="0"/>`)}${run(" 차량 ")}${box("<w:checked/>")}${run(" 숙박")}`,
                 `<w:moveFrom><w:r><w:t>옮긴 글</w:t></w:r></w:moveFrom>${run("남은 글")}`,
                 `<w:moveTo><w:r><w:t>옮긴 글</w:t></w:r></w:moveTo>`,
-                `<m:oMath><m:f><m:num>${math("금액")}</m:num><m:den>${math("30")}</m:den></m:f>${math("×")}<m:sSup><m:e>${math("a")}</m:e><m:sup>${math("2")}</m:sup></m:sSup></m:oMath>`,
+                `<m:oMath><m:f><m:num>${math("금액+이자")}</m:num><m:den>${math("30")}</m:den></m:f>${math("×")}<m:sSup><m:e>${math("a")}</m:e><m:sup>${math("2")}</m:sup></m:sSup></m:oMath>`,
+                `<m:oMath><m:sSup><m:e><m:d><m:e>${math("a+b")}</m:e></m:d></m:e><m:sup>${math("2")}</m:sup></m:sSup>${math("=")}<m:rad><m:deg/><m:e>${math("V")}</m:e></m:rad>${math("+")}<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>${math("i=1")}</m:sub><m:sup>${math("n")}</m:sup><m:e>${math("x")}</m:e></m:nary></m:oMath>`,
                 `${run("보조율")}<w:r><w:footnoteReference w:id="2"/></w:r>${run("과 기한")}<w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r>`,
               ]
                 .map(paragraph)
@@ -131,9 +134,10 @@ describe("ReadTool documents", () => {
               "comments",
               `<w:comment w:id="0" w:author="김민수">${paragraph(run("금액 다시 볼 것"))}${paragraph(run("급함"))}</w:comment>`,
             ),
-            "word/header1.xml": part("hdr", paragraph(run("대외비 2026"))),
-            "word/header2.xml": part("hdr", paragraph(run("대외비 2026"))),
+            "word/header1.xml": part("hdr", paragraph(run("2026. 3. 2."))),
+            "word/header2.xml": part("hdr", paragraph(run("2026. 3. 2."))),
             "word/footer1.xml": part("ftr", paragraph(run("- 3 -"))),
+            "word/diagrams/data1.xml": SMART_ART,
             "word/charts/chart1.xml": CHART,
             "word/_rels/document.xml.rels": relations([
               ["footnotes", "footnotes.xml"],
@@ -142,6 +146,7 @@ describe("ReadTool documents", () => {
               ["header", "header1.xml"],
               ["header", "header2.xml"],
               ["footer", "footer1.xml"],
+              ["diagramData", "diagrams/data1.xml"],
               ["chart", "charts/chart1.xml"],
             ]),
           }),
@@ -150,25 +155,31 @@ describe("ReadTool documents", () => {
         expect(result).toMatchObject({
           content: [
             "동의함 ☑ 동의하지 않음 ☐",
-            "☑ 확인 ☐[symbol 61]",
+            "☑ 확인 ☐(기호)",
+            "☑ 신청에 동의함 ≥ 100",
             "☐ 차량 ☑ 숙박",
             "남은 글",
             "옮긴 글",
-            "(금액)/(30)×a^2",
+            "(금액+이자)/30×a^2",
+            "(a+b)^2=√(V)+∑[i=1~n](x)",
             "보조율[^1]과 기한[^2][^e1]",
             "",
-            "### Footnotes",
+            "### 각주",
             "[^1]: 국비 50%",
             "[^2]: 연말까지",
             "",
-            "### Endnotes",
+            "### 미주",
             "[^e1]: 지침 참고",
             "",
-            "### Comments",
+            "### 메모",
             "- 김민수: 금액 다시 볼 것 급함",
             "",
-            "### Header",
-            "대외비 2026",
+            "### 머리말",
+            "2026. 3. 2.",
+            "",
+            "### 스마트아트",
+            "신청",
+            "심사",
             "",
             ...CHARTED,
           ].join("\n"),
@@ -191,19 +202,126 @@ describe("ReadTool documents", () => {
           "ppt/slides/_rels/slide1.xml.rels": relations([
             ["chart", "../charts/chart1.xml"],
             ["diagramData", "../diagrams/data1.xml"],
+            ["comments", "../comments/comment1.xml"],
           ]),
           "ppt/charts/chart1.xml": CHART,
-          "ppt/diagrams/data1.xml": xml(
-            `<dgm:dataModel ${P}><dgm:pt><dgm:t><a:p><a:r><a:t>신청</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:t><a:p><a:r><a:t>심사</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:dataModel>`,
+          "ppt/diagrams/data1.xml": SMART_ART,
+          "ppt/comments/comment1.xml": xml(
+            `<p:cmLst ${P}><p:cm authorId="0" idx="1"><p:pos x="1" y="1"/><p:text>금액 다시 볼 것</p:text></p:cm></p:cmLst>`,
           ),
         }),
       )
 
       expect(result).toMatchObject({
-        content: ["## Slide 1: 집행 현황", "신청", "심사", "", ...CHARTED].join("\n"),
+        content: ["## Slide 1: 집행 현황", "신청", "심사", "", ...CHARTED, "", "### 메모", "- 금액 다시 볼 것"].join(
+          "\n",
+        ),
       })
     }),
   )
+
+  it.live("leaves a chart's empty months empty and says its dates as dates", () =>
+    Effect.gen(function* () {
+      const points = (all: Record<number, string | number>) =>
+        Object.entries(all)
+          .map(([index, value]) => `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`)
+          .join("")
+      const chart = xml(
+        `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser>
+          <c:tx><c:strRef><c:strCache>${points({ 0: "민원" })}</c:strCache></c:strRef></c:tx>
+          <c:cat><c:numRef><c:numCache><c:formatCode>yyyy\-mm\-dd</c:formatCode>${points({ 0: 46023, 1: "46054.0", 2: 46082, 3: 46113 })}</c:numCache></c:numRef></c:cat>
+          <c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode>${points({ 0: 10, 2: 40 })}</c:numCache></c:numRef></c:val>
+        </c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`,
+      )
+      const result = yield* readDocument(
+        "report.docx",
+        zip({
+          "word/document.xml": xml(
+            `<w:document ${W}><w:body><w:p><w:r><w:t>민원 추이</w:t></w:r></w:p></w:body></w:document>`,
+          ),
+          "word/charts/chart1.xml": chart,
+          "word/_rels/document.xml.rels": relations([["chart", "charts/chart1.xml"]]),
+        }),
+      )
+
+      expect(result).toMatchObject({
+        content: [
+          "민원 추이",
+          "",
+          "### 차트",
+          "|  | 민원 |",
+          "| --- | --- |",
+          "| 2026-01-01 | 10 |",
+          "| 2026-02-01 |  |",
+          "| 2026-03-01 | 40 |",
+          "| 2026-04-01 |  |",
+        ].join("\n"),
+      })
+    }),
+  )
+
+  test("unzips every way a part can be packed, as zlib does", async () => {
+    const words = Array.from({ length: 6000 }, (_, index) => `부서 ${index % 97} 금액 ${(index * 7919) % 100003}`)
+    const text = `${words.join(", ")} ${"가".repeat(40_000)}`
+    const document = xml(`<w:document ${W}><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`)
+
+    for (const options of [
+      { level: 0 },
+      { level: 1 },
+      { level: 9 },
+      { strategy: constants.Z_FIXED },
+      { strategy: constants.Z_HUFFMAN_ONLY },
+      { strategy: constants.Z_RLE },
+    ])
+      expect(await DocumentText.text("docx", zip({ "word/document.xml": document }, options))).toBe(text)
+  })
+
+  // SheetJS's inflater never ends on some of these, which would hold every conversation of the engine.
+  test("reads a damaged document as far as it goes, says so, and never hangs", async () => {
+    const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
+    const noise = Array.from({ length: 300 }, (_, index) => paragraph(`머리 ${(index * 7919) % 10007}`)).join("")
+    const file = (header: (packed: Buffer) => Buffer) =>
+      zip(
+        {
+          "word/document.xml": xml(`<w:document ${W}><w:body>${paragraph("노선 조정 계획")}</w:body></w:document>`),
+          "word/header1.xml": xml(`<w:hdr ${W}>${noise}</w:hdr>`),
+          "word/_rels/document.xml.rels": relations([["header", "header1.xml"]]),
+        },
+        {},
+        (name, packed) => (name === "word/header1.xml" ? header(packed) : packed),
+      )
+    const workbook = utils.book_new()
+    utils.book_append_sheet(
+      workbook,
+      utils.aoa_to_sheet(Array.from({ length: 200 }, (_, index) => [`항목 ${index}`, (index * 7919) % 10007])),
+      "예산",
+    )
+    const book: Uint8Array = write(workbook, { type: "buffer", bookType: "xlsx", compression: true })
+    const broken = (bytes: Uint8Array, seed: number) => {
+      const copy = Buffer.from(bytes)
+      for (let index = 0; index < 3; index++)
+        copy[(seed * 7919 + index * 104729) % copy.length] ^= 1 + ((seed + index) % 255)
+      return copy
+    }
+
+    for (let seed = 1; seed <= 60; seed++) {
+      const read = await DocumentText.text(
+        "docx",
+        file((packed) => broken(packed, seed)),
+      )
+      expect(read).toStartWith("노선 조정 계획")
+      expect(read).toEndWith("(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)")
+    }
+    // These three are ones on which it never ends.
+    for (const seed of [1, 2, 3, 130, 197, 250])
+      await DocumentText.text("sheet", broken(book, seed)).catch((error) => expect(error).toBeInstanceOf(Error))
+    expect(
+      await DocumentText.text(
+        "docx",
+        file((packed) => packed),
+      ),
+    ).not.toContain("망가져")
+  })
 
   it.live("reads a presentation's slides in order with titles, tables and notes", () =>
     Effect.gen(function* () {
@@ -297,6 +415,23 @@ describe("ReadTool documents", () => {
     }),
   )
 
+  it.live("reads an HWP section with bytes after its end, and one cut short as far as it goes", () =>
+    Effect.gen(function* () {
+      const longer = yield* readDocument(
+        "공문.hwp",
+        hwp(1, (packed) => Buffer.concat([packed, Buffer.from([1, 2, 3])])),
+      )
+      const cut = yield* readDocument(
+        "공문.hwp",
+        hwp(1, (packed) => packed.subarray(0, packed.length - 12)),
+      )
+
+      expect(longer).toMatchObject({ content: expect.stringContaining("가\t나") })
+      expect(longer).not.toMatchObject({ content: expect.stringContaining("망가져") })
+      expect(cut).toMatchObject({ content: expect.stringMatching(/^보고서[^]*망가져/) })
+    }),
+  )
+
   it.live("reports a distribution HWP document instead of reading its encrypted text", () =>
     Effect.gen(function* () {
       const error = yield* readDocument("배포.hwp", hwp(0b101)).pipe(Effect.flip)
@@ -320,11 +455,21 @@ describe("ReadTool documents", () => {
   )
 
   it.live(
-    "keeps the empty cells of an old Word table, leaves out deleted text and adds what stands outside the body",
+    "keeps the rows and empty cells of old Word tables, leaves out deleted text and adds what stands outside the body",
     () =>
       Effect.gen(function* () {
-        const body =
-          "이름\x07찬성\x07반대\x07\x07김민수\x07\x07○\x07\x07\x07\x07\x07\x07이영희\x07○\x07\x07\x07위약금은 300만원500만원이다.\r"
+        // Two tables of different widths, a cell of two paragraphs and some deleted text.
+        const body = [
+          "이름\x07찬성\x07반대\x07\n",
+          "김민수\x07\x07○\x07\n",
+          "\x07\x07\x07\n",
+          "이영희\x07○\x07\x07\n",
+          "나. 일정\r",
+          "단계\x07담당\x07\n",
+          "모집\v접수\x07\x07\f",
+          "심사\x07총무과\x07\n",
+          "위약금은 300만원500만원이다.\r",
+        ].join("")
         const result = yield* readDocument(
           "old.doc",
           oldWord({
@@ -332,7 +477,7 @@ describe("ReadTool documents", () => {
             footnotes: "\x02 국비 50%\r",
             headers: "\x03\r대외비 2026\r대외비 2026\r- 3 -\r",
             comments: "\x05금액 확인\r",
-            boxes: "접수 마감 6월 30일\r",
+            boxes: "2,500,000\r",
             deleted: [body.indexOf("300만원"), "300만원".length],
           }),
         )
@@ -343,18 +488,22 @@ describe("ReadTool documents", () => {
             "김민수\t\t○",
             "\t\t",
             "이영희\t○\t",
+            "나. 일정",
+            "단계\t담당",
+            "모집 / 접수\t",
+            "심사\t총무과",
             "위약금은 500만원이다.",
             "",
-            "### Text boxes",
-            "접수 마감 6월 30일",
+            "### 글상자",
+            "2,500,000",
             "",
-            "### Footnotes",
+            "### 각주",
             "국비 50%",
             "",
-            "### Comments",
+            "### 메모",
             "금액 확인",
             "",
-            "### Header and footer",
+            "### 머리말과 꼬리말",
             "대외비 2026",
           ].join("\n"),
         })
@@ -407,9 +556,23 @@ describe("ReadTool documents", () => {
       utils.book_append_sheet(workbook, sheet, "예산")
 
       expect(yield* readDocument("budget.xlsx", write(workbook, { type: "buffer", bookType: "xlsx" }))).toMatchObject({
-        content: ["## Sheet: 예산", "항목,금액", "인건비,1500000", "### Comments", "- B2: 확정 전 다시 볼 것"].join(
-          "\n",
-        ),
+        content: ["## Sheet: 예산", "항목,금액", "인건비,1500000", "### 메모", "- B2: 확정 전 다시 볼 것"].join("\n"),
+      })
+    }),
+  )
+
+  it.live("reads the threaded comments newer Excel writes", () =>
+    Effect.gen(function* () {
+      const workbook = utils.book_new()
+      const sheet = utils.aoa_to_sheet([
+        ["항목", "금액"],
+        ["인건비", 1500000],
+      ])
+      sheet.B2.c = Object.assign([{ a: "김민수", t: "단가를 확인해 주세요", T: true }], { T: true })
+      utils.book_append_sheet(workbook, sheet, "예산")
+
+      expect(yield* readDocument("budget.xlsx", write(workbook, { type: "buffer", bookType: "xlsx" }))).toMatchObject({
+        content: expect.stringContaining("- B2: 단가를 확인해 주세요"),
       })
     }),
   )
@@ -490,12 +653,15 @@ describe("ReadDocument text to search", () => {
     const pdf = Buffer.from(
       [
         "%PDF-1.4",
-        "1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R] >> >> endobj",
+        "1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 9 0 R 10 0 R 11 0 R] >> >> endobj",
         "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Annots [5 0 R 6 0 R 7 0 R] >> endobj",
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Annots [5 0 R 6 0 R 7 0 R 9 0 R 10 0 R 11 0 R] >> endobj",
         field(5, "/FT /Tx /T (amount) /V (5,000,000)"),
         field(6, "/FT /Btn /T (agree) /V /Yes /AS /Yes /AP << /N << /Yes 8 0 R /Off 8 0 R >> >>"),
         field(7, "/FT /Tx /T (empty) /V ()"),
+        field(9, "/FT /Tx /Ff 8192 /T (secret) /V (not for a model)"),
+        field(10, "/FT /Tx /F 2 /T (unseen) /V (not shown to anyone)"),
+        field(11, "/FT /Btn /T (news) /V /Off /AS /Off /AP << /N << /Yes 8 0 R /Off 8 0 R >> >>"),
         "8 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >> stream",
         "",
         "endstream endobj",
@@ -504,7 +670,9 @@ describe("ReadDocument text to search", () => {
       ].join("\n"),
     )
 
-    expect((await ReadDocument.convert("pdf", pdf)).text).toEndWith("## Form fields\n- amount: 5,000,000\n- agree: ☑")
+    expect((await ReadDocument.convert("pdf", pdf)).text).toEndWith(
+      "## 양식에 채운 값\n- amount: 5,000,000\n- agree: ☑\n- news: ☐",
+    )
   })
 
   test("finds no text in a document of pictures only, but keeps a short one with words", async () => {
@@ -552,8 +720,11 @@ const series = (name: string, values: readonly number[]) => {
 const CHART = xml(
   `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>분기별 집행액</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart>${series("국비", [120, 340])}${series("시비", [60, 90])}</c:barChart></c:plotArea></c:chart></c:chartSpace>`,
 )
+const SMART_ART = xml(
+  `<dgm:dataModel ${P}><dgm:pt><dgm:t><a:p><a:r><a:t>신청</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:t><a:p><a:r><a:t>심사</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:dataModel>`,
+)
 const CHARTED = [
-  "### Chart: 분기별 집행액",
+  "### 차트: 분기별 집행액",
   "|  | 국비 | 시비 |",
   "| --- | --- | --- |",
   "| 1분기 | 120 | 60 |",
@@ -563,12 +734,17 @@ const CHARTED = [
 const shape = (placeholder: string | undefined, text: string) =>
   `<p:sp><p:nvSpPr><p:nvPr>${placeholder ? `<p:ph type="${placeholder}"/>` : ""}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`
 
-// A ZIP archive of deflated entries, as Office and Hancom write them.
-function zip(entries: Record<string, string>) {
+// A ZIP archive of deflated entries, as Office and Hancom write them. `damage` alters an entry after it is packed.
+function zip(
+  entries: Record<string, string>,
+  options: ZlibOptions = {},
+  damage = (_: string, packed: Buffer): Buffer => packed,
+) {
   const records = Object.entries(entries).map(([name, content]) => ({
     name: Buffer.from(name),
-    data: deflateRawSync(Buffer.from(content)),
+    data: damage(name, deflateRawSync(Buffer.from(content), options)),
     size: Buffer.byteLength(content),
+    check: crc32(content),
   }))
   const locals = records.map((entry) => {
     const header = Buffer.alloc(30)
@@ -585,6 +761,7 @@ function zip(entries: Record<string, string>) {
       const header = Buffer.alloc(46)
       header.writeUInt32LE(0x02014b50, 0)
       header.writeUInt16LE(8, 10)
+      header.writeUInt32LE(entry.check, 16)
       header.writeUInt32LE(entry.data.length, 20)
       header.writeUInt32LE(entry.size, 24)
       header.writeUInt16LE(entry.name.length, 28)
@@ -616,7 +793,7 @@ const u16 = (...values: number[]) => Buffer.from(Uint16Array.from(values).buffer
 const u32 = (...values: number[]) => Buffer.from(Uint32Array.from(values).buffer)
 
 // HWP 5.0 with a paragraph, a paragraph anchoring a one-row table, and a paragraph with an inline tab control.
-function hwp(flags: number) {
+function hwp(flags: number, damage = (packed: Buffer): Buffer => packed) {
   const record = (tag: number, level: number, body: Buffer) =>
     Buffer.concat([u32(tag | (level << 10) | (body.length << 20)), body])
   const control = (code: number) => u16(code, 0, 0, 0, 0, 0, 0, code)
@@ -640,7 +817,10 @@ function hwp(flags: number) {
   header.write("HWP Document File", "latin1")
   header.writeUInt32LE(0x05000300, 32)
   header.writeUInt32LE(flags, 36)
-  return compound({ "/FileHeader": header, "/BodyText/Section0": flags & 1 ? deflateRawSync(section) : section })
+  return compound({
+    "/FileHeader": header,
+    "/BodyText/Section0": flags & 1 ? damage(deflateRawSync(section)) : section,
+  })
 }
 
 // Word 97-2003 with a Unicode piece holding a field and a table row, and a compressed Windows-1252 piece.
@@ -671,7 +851,9 @@ function doc() {
   return compound({ "/WordDocument": word, "/0Table": clx })
 }
 
-// Word 97-2003 with the texts it keeps after the body, and some of the body deleted with its changes tracked.
+// Word 97-2003 with the texts it keeps after the body, and some of the body deleted with its changes tracked. In the body
+// "\n" stands for the end of a table row, "\f" for one whose properties are kept elsewhere, as those of a wide table are, and
+// "\v" for the end of a paragraph inside a cell.
 function oldWord(texts: {
   readonly body: string
   readonly footnotes: string
@@ -682,9 +864,14 @@ function oldWord(texts: {
 }) {
   // In the order of their lengths in the header: body, footnotes, headers, macros, comments, endnotes, boxes, header boxes.
   const parts = [texts.body, texts.footnotes, texts.headers, "", texts.comments, "", texts.boxes, ""]
-  const text = utf16(parts.join(""))
+  const text = utf16(
+    parts
+      .join("")
+      .replace(/[\n\f]/g, "\x07")
+      .replaceAll("\v", "\r"),
+  )
   const [textStart, page] = [0x400, 4]
-  const word = Buffer.alloc(page * 512 + 512)
+  const word = Buffer.alloc(page * 512 + 1024)
   word.writeUInt16LE(0xa5ec, 0)
   word.writeUInt16LE(0xc1, 2)
   word.writeUInt16LE(14, 32)
@@ -699,14 +886,41 @@ function oldWord(texts: {
   word[page * 512 + runs.length + 1] = 200
   Buffer.from([3, 0x00, 0x08, 1]).copy(word, page * 512 + 400)
   word[page * 512 + 511] = 3
+  // The page of paragraph properties: whether each paragraph stands in a table, and whether it ends a row there.
+  const paragraphs = [...texts.body.matchAll(/[^\r\x07\n\v\f]*([\r\x07\n\v\f])/g)].map((match) => ({
+    end: match.index + match[0].length,
+    kind: { "\r": 0, "\n": 2, "\f": 3 }[match[1]] ?? 1,
+  }))
+  const kinds = [
+    Buffer.from([0]),
+    Buffer.from([3, 0, 0, 0x16, 0x24, 1]),
+    // The shape of the table, whose length takes two bytes, stands before the mark of a row's end.
+    Buffer.from([8, 0, 0, 0x16, 0x24, 1, 0x08, 0xd6, 4, 0, 1, 2, 3, 0x17, 0x24, 1]),
+    Buffer.from([5, 0, 0, 0x46, 0x66, 4, 0, 0, 0, 0]),
+  ]
+  const shape = Buffer.alloc(300)
+  const elsewhere = Buffer.concat([
+    ...[Buffer.alloc(4), u16(314), Buffer.from([0x16, 0x24, 1])],
+    ...[u16(0xd608, shape.length + 1), shape, Buffer.from([0x17, 0x24, 1])],
+  ])
+  const last = page * 512 + 512
+  u32(textStart, ...paragraphs.map((item) => textStart + item.end * 2)).copy(word, last)
+  kinds.forEach((kind, index) => kind.copy(word, last + 400 + index * 32))
+  paragraphs.forEach((item, index) => {
+    word[last + (paragraphs.length + 1) * 4 + index * 13] = item.kind ? 200 + item.kind * 16 : 0
+  })
+  word[last + 511] = paragraphs.length
   const plc = Buffer.concat([u32(0, text.length / 2), u16(0), u32(textStart), u16(0)])
   const clx = Buffer.concat([Buffer.from([0x02]), u32(plc.length), plc])
   const properties = u32(textStart, textStart + text.length, page)
+  const rows = u32(textStart, textStart + texts.body.length * 2, page + 1)
   word.writeUInt32LE(clx.length, 154 + 12 * 8)
   word.writeUInt32LE(properties.length, 154 + 12 * 8 + 4)
+  word.writeUInt32LE(clx.length + properties.length, 154 + 13 * 8)
+  word.writeUInt32LE(rows.length, 154 + 13 * 8 + 4)
   word.writeUInt32LE(0, 154 + 33 * 8)
   word.writeUInt32LE(clx.length, 154 + 33 * 8 + 4)
-  return compound({ "/WordDocument": word, "/0Table": Buffer.concat([clx, properties]) })
+  return compound({ "/WordDocument": word, "/0Table": Buffer.concat([clx, properties, rows]), "/Data": elsewhere })
 }
 
 // PowerPoint 97-2003: a document whose slide list holds one titled slide, the slide's drawing with a text

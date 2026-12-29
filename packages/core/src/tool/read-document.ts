@@ -75,7 +75,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
         (page, index) =>
           `## Page ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
       ),
-      ...(answers.length ? [["## Form fields", ...answers].join("\n")] : []),
+      ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
     ].join("\n\n"),
     blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
   }
@@ -90,6 +90,8 @@ function formAnswers(fields: unknown) {
     // A field drawn in several places has the same answer in each; a parent of other fields has none.
     const widget = widgets.findLast((item) => item && typeof item === "object" && "value" in item)
     if (!widget || widget.type === "button") return []
+    // A password, and what the form does not show the person, is not for a model to read.
+    if (widgets.some((item) => item?.password || item?.hidden)) return []
     const value = Array.isArray(widget.value) ? widget.value.join(", ") : widget.value
 
     if (widget.type === "checkbox") return [`- ${name}: ${value && value !== "Off" ? "☑" : "☐"}`]

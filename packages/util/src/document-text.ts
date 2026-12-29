@@ -90,9 +90,8 @@ export async function text(format: Format, bytes: Uint8Array) {
   if (!startsWith(bytes, COMPOUND_MAGIC)) {
     if (format === "hwp") throw new Unreadable("HWP 3.0 and older documents are not supported; save it as HWPX first")
     const archive = zip(bytes)
-    if (format === "docx") return docx(archive)
-    if (format === "pptx") return pptx(archive)
-    return hwpx(archive)
+    const read = await (format === "docx" ? docx(archive) : format === "pptx" ? pptx(archive) : hwpx(archive))
+    return archive.damaged() ? `${read}\n\n${DAMAGED}` : read
   }
   if (format === "docx" || format === "pptx" || format === "hwpx")
     throw new Unreadable("it is password-protected (encrypted)")
@@ -118,10 +117,27 @@ async function compound(bytes: Uint8Array) {
   )
 }
 
+/** Text SheetJS read a byte at a time, as it does newer comments, put back together; any other text as it is. */
+function utf8(text: string) {
+  if (!/[\x80-\xff]/.test(text) || /[^\x00-\xff]/.test(text)) return text
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(text, (letter) => letter.charCodeAt(0)))
+  } catch {
+    return text
+  }
+}
+
 async function sheet(bytes: Uint8Array) {
-  const { read, utils } = await import("xlsx")
+  const { CFB, read, utils } = await import("xlsx")
+  const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes) : undefined
+  // SheetJS unzips by itself and never ends on some damaged files, so it is given those unzipped, as far as they go.
+  const repaired = () => {
+    const container = CFB.utils.cfb_new({ fileType: "zip" })
+    for (const [name, content] of archive?.parts() ?? []) CFB.utils.cfb_add(container, `/${name}`, content)
+    return new Uint8Array(CFB.write(container, { type: "buffer", fileType: "zip" }))
+  }
   // Number format 14 is the reader's locale short date, which SheetJS would print as US m/d/yy.
-  const workbook = read(bytes, {
+  const workbook = read(archive && !archive.whole() ? repaired() : bytes, {
     type: "array",
     dense: true,
     dateNF: "yyyy-mm-dd",
@@ -129,7 +145,7 @@ async function sheet(bytes: Uint8Array) {
     cellHTML: false,
     bookVBA: false,
   })
-  return workbook.SheetNames.map((name, index) => {
+  const sheets = workbook.SheetNames.map((name, index) => {
     const hidden = workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""
     const csv = utils.sheet_to_csv(workbook.Sheets[name], { blankrows: false, strip: true }).trimEnd()
     const rows: readonly (readonly ({ readonly c?: readonly { readonly t?: string }[] } | undefined)[] | undefined)[] =
@@ -137,17 +153,20 @@ async function sheet(bytes: Uint8Array) {
     const comments = rows.flatMap((row, r) =>
       (row ?? []).flatMap((cell, c) =>
         (cell?.c ?? []).flatMap((comment) => {
-          const text = comment.t?.trim().replace(/\s*\n\s*/g, " ")
+          const text =
+            comment.t &&
+            utf8(comment.t)
+              .trim()
+              .replace(/\s*\n\s*/g, " ")
           return text ? [`- ${utils.encode_cell({ r, c })}: ${text}`] : []
         }),
       ),
     )
-    return [
-      `## Sheet: ${name}${hidden}`,
-      csv || "(empty)",
-      ...(comments.length ? ["### Comments", ...comments] : []),
-    ].join("\n")
-  }).join("\n\n")
+    return [`## Sheet: ${name}${hidden}`, csv || "(empty)", ...(comments.length ? ["### 메모", ...comments] : [])].join(
+      "\n",
+    )
+  })
+  return [...sheets, ...(archive?.damaged() ? [DAMAGED] : [])].join("\n\n")
 }
 
 // Office Open XML
@@ -193,22 +212,23 @@ async function docx(archive: Zip) {
   const repeated = async (type: "header" | "footer") => {
     const targets = relations.flatMap((relation) => (relation.type.endsWith(`/${type}`) ? [relation.target] : []))
     const texts = await Promise.all(targets.map(async (target) => said((await archive.xml(target)) ?? EMPTY)))
-    return [...new Set(texts.filter((text) => /\p{L}/u.test(text)))]
+    return [...new Set(texts.filter((text) => !PAGE_NUMBER.test(text)))]
   }
 
   return lines([
     ...content,
-    ...section("Footnotes", await notes("footnote")),
-    ...section("Endnotes", await notes("endnote")),
+    ...section("각주", await notes("footnote")),
+    ...section("미주", await notes("endnote")),
     ...section(
-      "Comments",
+      "메모",
       elements(await part("comments"), "w:comments", "w:comment").flatMap((comment) => {
         const text = said(comment).replace(/\s*\n\s*/g, " ")
         return text ? [`- ${comment.attributes["w:author"] ? `${comment.attributes["w:author"]}: ` : ""}${text}`] : []
       }),
     ),
-    ...section("Header", await repeated("header")),
-    ...section("Footer", await repeated("footer")),
+    ...section("머리말", await repeated("header")),
+    ...section("꼬리말", await repeated("footer")),
+    ...section("스마트아트", await diagrams(archive, relations)),
     ...(await charts(archive, relations)),
   ])
 }
@@ -216,6 +236,9 @@ async function docx(archive: Zip) {
 type NoteKind = "footnote" | "endnote"
 
 const noteMark = (kind: NoteKind, number: number) => `[^${kind === "endnote" ? "e" : ""}${number}]`
+
+/** Nothing, or no more than a page's number, such as - 3 - or 3 / 12쪽. */
+const PAGE_NUMBER = /^[-–—\s]*(?:\d{1,4}(?:\s*[/of-]+\s*\d{1,4})?)?[-–—\s]*(?:쪽|페이지)?$/
 
 // What a document says outside its body, under a heading of its own after it.
 const section = (title: string, content: readonly string[]) => (content.length ? ["", `### ${title}`, ...content] : [])
@@ -282,6 +305,13 @@ function docxInline(numbered: Record<NoteKind, string[]>): Inline {
     if (node.attributes["w:customMarkFollows"]) return ""
     return noteMark(kind, numbered[kind].push(node.attributes["w:id"] ?? ""))
   }
+  /** A part of a formula by its element's name, in brackets where it is more than one number or name. */
+  const part =
+    (node: Element) =>
+    (name: string, whole = false) => {
+      const text = inline(first(node, name) ?? EMPTY, rules).trim()
+      return whole || /^(?:[\p{L}\p{N}.,]*|\([^()]*\))$/u.test(text) ? text : `(${text})`
+    }
   const rules: Inline = {
     text: new Set(["w:t", "m:t"]),
     breaks: {
@@ -291,24 +321,19 @@ function docxInline(numbered: Record<NoteKind, string[]>): Inline {
       "w:noBreakHyphen": "-",
       "w:footnoteReference": note("footnote"),
       "w:endnoteReference": note("endnote"),
-      "w:sym": (node) => symbol(node.attributes["w:font"], Number.parseInt(node.attributes["w:char"] ?? "", 16)),
+      "w:sym": (node) =>
+        markOf(node.attributes["w:font"], Number.parseInt(node.attributes["w:char"] ?? "", 16)) ?? "(기호)",
       // The box of a form made before content controls, whose state is a property rather than text.
       "w:checkBox": (node) => (docxOn(first(node, "w:checked") ?? first(node, "w:default")) ? "☑" : "☐"),
       "w:r": (node) => {
         const text = inline(node, rules)
         const fonts = first(node, "w:rPr", "w:rFonts")?.attributes
         const font = fonts?.["w:ascii"] ?? fonts?.["w:hAnsi"] ?? ""
-        // Letters set in a symbol font are drawn as its marks, such as þ for a ticked box.
-        return font in SYMBOLS
-          ? [...text].map((letter) => (letter.trim() ? symbol(font, letter.charCodeAt(0)) : letter)).join("")
-          : text
+        // A letter set in a symbol font is drawn as one of its marks, such as þ for a ticked box; Hangul, which the font
+        // has none of, and marks not known stay as they are written.
+        return font in SYMBOLS ? [...text].map((letter) => markOf(font, letter.charCodeAt(0)) ?? letter).join("") : text
       },
-      "m:f": (node) => {
-        const side = (name: string) => inline(first(node, name) ?? EMPTY, rules)
-        return `(${side("m:num")})/(${side("m:den")})`
-      },
-      "m:sup": (node) => `^${inline(node, rules)}`,
-      "m:sub": (node) => `_${inline(node, rules)}`,
+      ...MATH.reduce<Inline["breaks"]>((all, [name, say]) => ({ ...all, [name]: (node) => say(part(node), node) }), {}),
     },
     // Properties hold tab stops, not tabs; deleted revisions, the place text was moved from and field codes are not
     // visible text, and a fallback repeats its alternate content for older readers.
@@ -317,6 +342,26 @@ function docxInline(numbered: Record<NoteKind, string[]>): Inline {
   }
   return rules
 }
+
+type MathPart = (name: string, whole?: boolean) => string
+
+// How the shapes of a formula are written on one line.
+const MATH: readonly (readonly [name: string, say: (part: MathPart, node: Element) => string])[] = [
+  ["m:f", (part) => `${part("m:num")}/${part("m:den")}`],
+  ["m:sSup", (part) => `${part("m:e")}^${part("m:sup")}`],
+  ["m:sSub", (part) => `${part("m:e")}_${part("m:sub")}`],
+  ["m:sSubSup", (part) => `${part("m:e")}_${part("m:sub")}^${part("m:sup")}`],
+  ["m:rad", (part) => `${part("m:deg", true)}√(${part("m:e", true)})`],
+  [
+    "m:nary",
+    (part, node) => {
+      const sign = first(node, "m:naryPr", "m:chr")?.attributes["m:val"] ?? "∫"
+      const range = [part("m:sub", true), part("m:sup", true)].filter(Boolean).join("~")
+      return `${sign}${range && `[${range}]`}(${part("m:e", true)})`
+    },
+  ],
+  ["m:d", (part) => `(${part("m:e", true)})`],
+]
 
 /** An on-off property, which is on when it is there and says nothing else. */
 const docxOn = (node: Element | undefined) =>
@@ -343,12 +388,9 @@ const SYMBOLS: Readonly<Record<string, Readonly<Record<number, string>>>> = {
   Symbol: { 0xa3: "≤", 0xb1: "±", 0xb3: "≥", 0xb4: "×", 0xb7: "•", 0xb8: "÷", 0xb9: "≠" },
 }
 
-/** A symbol font's character, by its code there or in the private area Word stores it in; one not known keeps its code. */
-function symbol(font: string | undefined, code: number) {
-  const place = code & 0xff
-  const mark = SYMBOLS[font ?? ""]?.[place]
-  return mark ?? (Number.isNaN(code) ? "" : `[symbol ${place.toString(16).toUpperCase()}]`)
-}
+/** A symbol font's mark by its code, or by that in the private area Word keeps it in; nothing for any other letter. */
+const markOf = (font: string | undefined, code: number) =>
+  code < 0x100 || (code >= 0xf000 && code < 0xf100) ? SYMBOLS[font ?? ""]?.[code & 0xff] : undefined
 
 async function pptx(archive: Zip) {
   const presentation = await archive.xml("ppt/presentation.xml")
@@ -367,12 +409,29 @@ async function pptx(archive: Zip) {
       const notesText = descendants((await archive.xml(notes?.target ?? "")) ?? EMPTY, "p:sp")
         .filter((shape) => placeholder(shape) === "body")
         .flatMap((shape) => drawing(shape))
+      const comments = (
+        await Promise.all(
+          relations
+            .filter((item) => item.type.endsWith("/comments"))
+            .map(async (item) => {
+              const root = (await archive.xml(item.target)) ?? EMPTY
+              return [
+                ...descendants(root, "p:text").map((node) => inline(node, DRAWING_INLINE, true).trim()),
+                ...descendants(root, "p188:txBody").map((node) => drawing(node).join(" ")),
+              ]
+            }),
+        )
+      )
+        .flat()
+        .filter(Boolean)
+        .map((text) => `- ${text}`)
       return [
         `## Slide ${index + 1}${title ? `: ${drawing(title).join(" ")}` : ""}`,
         ...drawing(slide, title),
         ...(await diagrams(archive, relations)),
         ...(await charts(archive, relations)),
         ...(notesText.length === 0 ? [] : ["### Notes", ...notesText]),
+        ...section("메모", comments),
       ].join("\n")
     }),
   )
@@ -422,34 +481,48 @@ async function charts(archive: Zip, relations: readonly Relation[]) {
   const rendered = await Promise.all(
     parts.map(async (part) => {
       const root = (await archive.xml(part.target)) ?? EMPTY
+      // A point left empty is not there, so each stands at the place its number gives.
       const points = (node: Element | undefined) =>
-        node
-          ? descendants(node, "c:pt").map((point) => inline(first(point, "c:v") ?? EMPTY, DRAWING_INLINE, true).trim())
-          : []
+        (node ? descendants(node, "c:pt") : []).reduce<string[]>((all, point) => {
+          const index = Number(point.attributes.idx ?? all.length)
+          if (index >= 0 && index < MAX_POINTS)
+            all[index] = inline(first(point, "c:v") ?? EMPTY, CHART_INLINE, true).trim()
+          return all
+        }, [])
       const series = descendants(root, "c:ser").map((item) => ({
         name: points(first(item, "c:tx")).join(" "),
         labels: points(first(item, "c:cat") ?? first(item, "c:xVal")),
         values: points(first(item, "c:val") ?? first(item, "c:yVal")),
+        // Labels that are dates are kept as the number of days Excel counts.
+        dates: descendants(first(item, "c:cat") ?? EMPTY, "c:formatCode").some((node) =>
+          /[ymd]/i.test(inline(node, CHART_INLINE, true)),
+        ),
       }))
+      const length = Math.max(0, ...series.flatMap((item) => [item.labels.length, item.values.length]))
       if (series.every((item) => item.values.length === 0)) return []
       const title = descendants(root, "c:title").flatMap((node) => drawing(node))[0] ?? ""
-      const length = Math.max(...series.map((item) => item.values.length))
-      const labels = series.find((item) => item.labels.length)?.labels ?? []
+      const named = series.find((item) => item.labels.length)
+      const label = (index: number) => {
+        const text = named?.labels[index] ?? ""
+        return named?.dates && /^\d+(?:\.0*)?$/.test(text)
+          ? new Date(Date.UTC(1899, 11, 30 + Number(text))).toISOString().slice(0, 10)
+          : text
+      }
       return [
         "",
-        `### Chart${title ? `: ${title}` : ""}`,
+        `### 차트${title ? `: ${title}` : ""}`,
         table([
           ["", ...series.map((item) => item.name)],
-          ...Array.from({ length }, (_, index) => [
-            labels[index] ?? "",
-            ...series.map((item) => item.values[index] ?? ""),
-          ]),
+          ...Array.from({ length }, (_, index) => [label(index), ...series.map((item) => item.values[index] ?? "")]),
         ]),
       ]
     }),
   )
   return rendered.flat()
 }
+
+const MAX_POINTS = 10_000
+const CHART_INLINE: Inline = { text: new Set(["c:v", "c:formatCode"]), breaks: {}, skip: new Set(), paragraph: "" }
 
 const DRAWING_INLINE: Inline = {
   text: new Set(["a:t"]),
@@ -576,13 +649,12 @@ async function hwp(streams: Map<string, Uint8Array>) {
     })
     .sort((a, b) => a.index - b.index)
   if (sections.length === 0) throw new Unreadable("it has no body text; it may be damaged")
-  const texts = await Promise.all(
-    sections.map(async (section) => {
-      const data = streams.get(section.name) ?? new Uint8Array()
-      return hwpSection(flags & 0b1 ? await inflate(data) : data)
-    }),
-  )
-  return texts.join("\n\n")
+  let broken = false
+  const texts = sections.map((section) => {
+    const data = streams.get(section.name) ?? new Uint8Array()
+    return hwpSection(flags & 0b1 ? inflate(data, undefined, () => void (broken = true)) : data)
+  })
+  return [...texts, ...(broken ? [DAMAGED] : [])].join("\n\n")
 }
 
 // Records nest by level: a table's TABLE record and its cells' LIST_HEADER and paragraph records share one
@@ -667,16 +739,31 @@ function doc(streams: Map<string, Uint8Array>) {
   const clx = tableStream.subarray(clxStart, clxStart + data.getUint32(pairs + 33 * 8 + 4, true))
   const clxData = view(clx)
   let position = 0
-  while (clx[position] === 0x01) position += 3 + clxData.getInt16(position + 1, true)
+  while (clx[position] === 0x01) position += 3 + clxData.getUint16(position + 1, true)
   if (clx[position] !== 0x02) throw new Unreadable("its text table is damaged")
   const plc = clx.subarray(position + 5, position + 5 + clxData.getUint32(position + 1, true))
   const plcData = view(plc)
   const count = Math.floor((plc.length - 4) / 12)
-  const gone = wordDeletions(
-    word,
-    tableStream,
-    data.getUint32(pairs + 12 * 8, true),
-    data.getUint32(pairs + 12 * 8 + 4, true),
+  const properties = (index: number, paragraphs: boolean) =>
+    wordProperties(
+      word,
+      tableStream,
+      data.getUint32(pairs + index * 8, true),
+      data.getUint32(pairs + index * 8 + 4, true),
+      paragraphs ? (streams.get("/Data") ?? new Uint8Array()) : undefined,
+    )
+  const gone = properties(12, false).filter((run) => wordFlag(run.values, WORD_DELETED))
+  // A cell and a row end with the same character, so what tells them apart is what the paragraph says it is. By the
+  // place each such paragraph ends at.
+  const ends = new Map<number, string>(
+    properties(13, true).flatMap((run) => {
+      const mark = wordFlag(run.values, WORD_ROW_END)
+        ? ROW_END
+        : wordFlag(run.values, WORD_INNER_CELL) && !wordFlag(run.values, WORD_INNER_ROW_END)
+          ? INNER_CELL
+          : wordFlag(run.values, WORD_IN_TABLE) && IN_CELL
+      return mark ? [[run.to, mark] as const] : []
+    }),
   )
   const pieces: string[] = []
   for (let index = 0, remaining = characters; index < count && remaining > 0; index++) {
@@ -687,11 +774,20 @@ function doc(streams: Map<string, Uint8Array>) {
     const offset = size === 1 ? (location & 0x3fffffff) / 2 : location & 0x3fffffff
     const end = offset + length * size
     // Deleted text keeps its place, so that the lengths of what follows still count from the start.
-    const content = (size === 1 ? WINDOWS_1252 : UTF16).decode(word.subarray(offset, end))
+    const content = (size === 1 ? WINDOWS_1252 : UTF16)
+      .decode(word.subarray(offset, end))
+      .replace(/[\x07\r]/g, (letter, at: number) => {
+        const mark = ends.get(offset + (at + 1) * size)
+        return mark === ROW_END && letter === "\x07"
+          ? ROW_END
+          : mark && mark !== ROW_END && letter === "\r"
+            ? mark
+            : letter
+      })
     pieces.push(
       gone
-        .filter(([from, to]) => from < end && to > offset)
-        .reduce((text, [from, to]) => {
+        .filter(({ from, to }) => from < end && to > offset)
+        .reduce((text, { from, to }) => {
           const [start, stop] = [Math.max(0, (from - offset) / size), Math.min(length, (to - offset) / size)]
           return text.slice(0, start) + "\x00".repeat(stop - start) + text.slice(stop)
         }, content),
@@ -709,25 +805,44 @@ function doc(streams: Map<string, Uint8Array>) {
       content
         .split("\n")
         .map((line) => line.trim())
-        .filter((line) => /\p{L}/u.test(line)),
+        .filter(Boolean),
     ),
   ]
   return lines([
     body,
-    ...section("Text boxes", said(boxes)),
-    ...section("Footnotes", said(footnotes)),
-    ...section("Endnotes", said(endnotes)),
-    ...section("Comments", said(comments)),
-    ...section("Header and footer", said(`${headers}\n${headerBoxes}`)),
+    ...section("글상자", said(boxes)),
+    ...section("각주", said(footnotes)),
+    ...section("미주", said(endnotes)),
+    ...section("메모", said(comments)),
+    ...section(
+      "머리말과 꼬리말",
+      said(`${headers}\n${headerBoxes}`).filter((line) => !PAGE_NUMBER.test(line)),
+    ),
   ])
 }
 
+// What stands for the end of a table row, and for the end of a paragraph inside a cell, until the text is put together.
+const ROW_END = "\ufdd1"
+const IN_CELL = "\ufdd2"
+// And for the end of a cell of a table inside a cell.
+const INNER_CELL = "\ufdd3"
 const WORD_PAGE = 512
 // How long the value of a property is, by the top three bits of its code; the seventh kind says so itself.
 const WORD_VALUES = [1, 1, 2, 4, 2, 2, 0, 3]
+// sprmCFRMarkDel, sprmPFInTable, sprmPFTtp, sprmPFInnerTableCell, sprmPFInnerTtp, sprmPHugePapx and sprmTDefTable, the one whose length takes two bytes.
+const WORD_DELETED = 0x0800
+const WORD_IN_TABLE = 0x2416
+const WORD_ROW_END = 0x2417
+const WORD_INNER_CELL = 0x244b
+const WORD_INNER_ROW_END = 0x244c
+const WORD_ELSEWHERE = 0x6646
+const WORD_TABLE_SHAPE = 0xd608
 
-/** Where text was deleted with changes tracked, as file offsets, from the pages that give each run its properties. */
-function wordDeletions(word: Uint8Array, table: Uint8Array, start: number, size: number) {
+/**
+ * What each run of characters says of itself, with the file offsets it lies between, or each paragraph when given the
+ * stream that holds what is too long to stand beside the rest, as a row of many cells is.
+ */
+function wordProperties(word: Uint8Array, table: Uint8Array, start: number, size: number, long?: Uint8Array) {
   const data = view(word)
   const pages = Math.floor((size - 4) / 8)
   if (pages < 1 || start + size > table.length) return []
@@ -740,24 +855,47 @@ function wordDeletions(word: Uint8Array, table: Uint8Array, start: number, size:
     .filter((page) => page + WORD_PAGE <= word.length)
     .flatMap((page) => {
       const runs = word[page + WORD_PAGE - 1]
-      return Array.from({ length: runs }, (_, run) => run).flatMap((run) => {
-        const at = page + word[page + (runs + 1) * 4 + run] * 2
-        if (at === page || !wordDeleted(word.subarray(at + 1, at + 1 + word[at]))) return []
-        return [[data.getUint32(page + run * 4, true), data.getUint32(page + (run + 1) * 4, true)] as const]
+      const width = long ? 13 : 1
+      if ((runs + 1) * 4 + runs * width >= WORD_PAGE) return []
+      return Array.from({ length: runs }, (_, run) => {
+        const at = page + word[page + (runs + 1) * 4 + run * width] * 2
+        const [from, to] = [data.getUint32(page + run * 4, true), data.getUint32(page + (run + 1) * 4, true)]
+        if (at === page) return { from, to, values: word.subarray(0, 0) }
+        // A paragraph's length counts pairs of bytes, and its style comes before its own properties.
+        const [head, length] = long
+          ? word[at]
+            ? [at + 3, word[at] * 2 - 3]
+            : [at + 4, word[at + 1] * 2 - 2]
+          : [at + 1, word[at]]
+        const values = word.subarray(head, head + Math.max(0, length))
+        const elsewhere = long && wordValues(values).get(WORD_ELSEWHERE)
+        if (!long || elsewhere === undefined || elsewhere + 4 > values.length) return { from, to, values }
+        const place = view(values).getUint32(elsewhere, true)
+        if (place + 2 > long.length) return { from, to, values }
+        return { from, to, values: long.subarray(place + 2, place + 2 + view(long).getUint16(place, true)) }
       })
     })
 }
 
-function wordDeleted(properties: Uint8Array) {
-  const data = view(properties)
-  for (let position = 0; position + 3 <= properties.length; ) {
+/** Where the value of each property stands; the last one given decides. */
+function wordValues(values: Uint8Array) {
+  const data = view(values)
+  const found = new Map<number, number>()
+  for (let position = 0; position + 3 <= values.length; ) {
     const code = data.getUint16(position, true)
-    // sprmCFRMarkDel
-    if (code === 0x0800) return properties[position + 2] === 1
-    position += 2 + (code >>> 13 === 6 ? 1 + properties[position + 2] : WORD_VALUES[code >>> 13])
+    found.set(code, position + 2)
+    const size =
+      code === WORD_TABLE_SHAPE && position + 4 <= values.length
+        ? 1 + data.getUint16(position + 2, true)
+        : code >>> 13 === 6
+          ? 1 + values[position + 2]
+          : WORD_VALUES[code >>> 13]
+    position += 2 + size
   }
-  return false
+  return found
 }
+
+const wordFlag = (values: Uint8Array, wanted: number) => values[wordValues(values).get(wanted) ?? -1] === 1
 
 // Fields keep their result and drop their instructions; a cell ends with 0x07 and a row with one more.
 function wordText(content: string) {
@@ -771,55 +909,18 @@ function wordText(content: string) {
     if (code === 0x13 || code === 0x14 || code === 0x15 || fields.includes(false)) continue
     output.push(code === 0x07 || code === 0x09 || code >= 0x20 ? character : (WORD_CHARACTERS.get(code) ?? ""))
   }
-  return wordRows(output.join(""))
-}
-
-const MAX_WORD_COLUMNS = 63
-
-/**
- * The text with each table row on a line and its cells set apart by tabs. A cell ends with 0x07 and a row with one more,
- * so an empty cell looks like the end of its row; the number of cells that fits the most rows in a run tells them apart.
- */
-function wordRows(text: string) {
-  const cells = text.split("\x07")
-  const last = cells.length - 1
-  const output: string[] = []
-  let at = 0
-
-  while (at < last) {
-    // The paragraphs between two tables stand in front of the second one's first cell.
-    const start = cells[at].lastIndexOf("\n") + 1
-    const rowsOf = (width: number) => {
-      let rows = 0
-      for (let row = at; row + width < last && cells[row + width] === ""; row += width + 1) {
-        if (row > at && cells[row].includes("\n")) break
-        rows++
-      }
-      return rows
-    }
-    const best = Array.from({ length: Math.min(MAX_WORD_COLUMNS, last - at) }, (_, index) => index + 1).reduce(
-      (found, width) => {
-        const covers = rowsOf(width) * (width + 1)
-        return covers > found.covers ? { width, covers } : found
-      },
-      { width: 0, covers: 0 },
-    )
-    if (start > 0) output.push(cells[at].slice(0, start - 1))
-    if (best.covers === 0) {
-      output.push(cells[at].slice(start))
-      at++
-      continue
-    }
-    for (let row = at; row < at + best.covers; row += best.width + 1)
-      output.push(
-        cells
-          .slice(row, row + best.width)
-          .map((cell, index) => (row === at && index === 0 ? cell.slice(start) : cell).trim().replace(/\s*\n\s*/g, " "))
-          .join("\t"),
-      )
-    at += best.covers
-  }
-  return [...output, cells[last]].join("\n")
+  const text = output.join("")
+  // Without what its paragraphs say, two ends in a row are taken for the end of a row.
+  return (
+    text.includes(ROW_END)
+      ? text.replaceAll(`\x07${ROW_END}`, "\n").replaceAll(ROW_END, "\n")
+      : text.replaceAll("\x07\x07", "\n")
+  )
+    .replaceAll("\x07", "\t")
+    .replaceAll(INNER_CELL, " ")
+    .replace(new RegExp(`(?: *${IN_CELL} *)+`, "g"), " / ")
+    .replace(/(^|[\t\n]) \/ | \/ (?=[\t\n])/g, "$1")
+    .replace(/ +(?=[\t\n])/g, "")
 }
 
 // PowerPoint 97-2003: the current user's edit chain maps persist IDs to the slide records in slide order.
@@ -950,7 +1051,16 @@ const pptTitle = (text: { kind?: number }) => text.kind === 0 || text.kind === 6
 
 // ZIP
 
-type Zip = { readonly names: string[]; readonly xml: (name: string) => Promise<Element | undefined> }
+type Zip = {
+  readonly names: string[]
+  readonly xml: (name: string) => Promise<Element | undefined>
+  /** Every part, unzipped as far as it goes. */
+  readonly parts: () => Generator<readonly [name: string, content: Uint8Array]>
+  /** Whether a part read so far was damaged. */
+  readonly damaged: () => boolean
+  /** Whether every part can be unzipped to its end. */
+  readonly whole: () => boolean
+}
 
 function zip(bytes: Uint8Array): Zip {
   const data = view(bytes)
@@ -962,51 +1072,220 @@ function zip(bytes: Uint8Array): Zip {
       break
     }
   if (end < 0) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
-  const entries = new Map<string, { method: number; flags: number; size: number; expanded: number; local: number }>()
+  const entries = new Map<
+    string,
+    { method: number; flags: number; check: number; size: number; expanded: number; local: number }
+  >()
+  let broken = false
+  let cut = false
   for (let index = 0, position = data.getUint32(end + 16, true); index < data.getUint16(end + 10, true); index++) {
     if (position + 46 > bytes.length || data.getUint32(position, true) !== 0x02014b50) break
     const nameLength = data.getUint16(position + 28, true)
     entries.set(UTF8.decode(bytes.subarray(position + 46, position + 46 + nameLength)), {
       flags: data.getUint16(position + 8, true),
       method: data.getUint16(position + 10, true),
+      check: data.getUint32(position + 16, true),
       size: data.getUint32(position + 20, true),
       expanded: data.getUint32(position + 24, true),
       local: data.getUint32(position + 42, true),
     })
     position += 46 + nameLength + data.getUint16(position + 30, true) + data.getUint16(position + 32, true)
   }
-  const read = async (name: string) => {
+  const read = (name: string) => {
     const entry = entries.get(name)
     if (!entry) return
     if (entry.flags & 1) throw new Unreadable("it is password-protected (encrypted)")
+    if (entry.local + 30 > bytes.length) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
     const start = entry.local + 30 + data.getUint16(entry.local + 26, true) + data.getUint16(entry.local + 28, true)
     const content = bytes.subarray(start, start + entry.size)
-    if (entry.method === 0) return content
-    if (entry.method === 8) return inflate(content, entry.expanded)
-    throw new Unreadable(`it uses an unsupported compression method (${entry.method})`)
+    if (entry.method !== 0 && entry.method !== 8)
+      throw new Unreadable(`it uses an unsupported compression method (${entry.method})`)
+    const output = entry.method === 0 ? content : inflate(content, entry.expanded, () => void (cut = true))
+    // Some programs leave the check empty.
+    if (cut || (entry.check && crc32(output) !== entry.check)) broken = true
+    return output
+  }
+  function* parts() {
+    for (const name of entries.keys()) {
+      const content = name.endsWith("/") ? undefined : read(name)
+      if (content) yield [name, content] as const
+    }
   }
   return {
     names: [...entries.keys()],
     xml: async (name) => {
-      const content = await read(name)
+      const content = read(name)
       return content && parseXml(UTF8.decode(content))
+    },
+    parts,
+    damaged: () => broken,
+    whole: () => {
+      for (const _ of parts()) if (cut) break
+      return !cut
     },
   }
 }
 
-// Raw DEFLATE through SheetJS's JavaScript inflater, which stops at the end of the stream as zlib does: Hancom writes
-// some HWP sections with bytes after it, and web decompression streams reject those bytes along with the output.
-// `size` is the size a ZIP entry declares, checked before inflating; the inflater grows its output as it goes.
-async function inflate(bytes: Uint8Array, size?: number) {
+const CRC = Array.from({ length: 256 }, (_, index) => {
+  let value = index
+  for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
+  return value >>> 0
+})
+
+function crc32(bytes: Uint8Array) {
+  let value = 0xffffffff
+  for (let index = 0; index < bytes.length; index++) value = CRC[(value ^ bytes[index]) & 0xff] ^ (value >>> 8)
+  return (value ^ 0xffffffff) >>> 0
+}
+
+// Raw DEFLATE that stops at the end of the stream as zlib does: Hancom writes some HWP sections with bytes after it, and
+// web decompression streams reject those bytes along with the output. SheetJS's own inflater never ends on some damaged
+// data, which would hold the engine for good, so each step here takes input and none goes on past its end.
+function inflate(bytes: Uint8Array, size?: number, damage?: () => void) {
   const limit = () =>
     new Unreadable(`a part of it expands past the ${MAX_DOCUMENT_BYTES / 1024 / 1024} MiB document limit`)
   if (size !== undefined && size > MAX_DOCUMENT_BYTES) throw limit()
-  const { CFB } = await import("xlsx")
-  // `_inflateRaw` is exported but untyped. It records how far it read on its input, so it gets a fresh view, and a
-  // size of 0 lets it grow its output, where a size would cap the output at that size.
-  const output: ArrayLike<number> = CFB.utils._inflateRaw(bytes.subarray(), 0)
-  if (output.length > MAX_DOCUMENT_BYTES) throw limit()
-  return output instanceof Uint8Array ? output : Uint8Array.from(output)
+  const damaged = () => new Damaged("a part of it is damaged")
+  let output = new Uint8Array(Math.max(1024, Math.min(size || bytes.length * 4, MAX_DOCUMENT_BYTES)))
+  let length = 0
+  let position = 0
+  let held = 0
+  let count = 0
+
+  const bits = (wanted: number) => {
+    while (count < wanted) {
+      if (position >= bytes.length) throw damaged()
+      held |= bytes[position++] << count
+      count += 8
+    }
+    const value = held & ((1 << wanted) - 1)
+    held >>>= wanted
+    count -= wanted
+    return value
+  }
+  const symbolOf = (codes: Codes) => {
+    let code = 0
+    let start = 0
+    let index = 0
+    for (let size = 1; size < 16; size++) {
+      code |= bits(1)
+      const sized = codes.counts[size]
+      if (code - start < sized) return codes.symbols[index + code - start]
+      index += sized
+      start = (start + sized) << 1
+      code <<= 1
+    }
+    throw damaged()
+  }
+  const room = (more: number) => {
+    if (length + more <= output.length) return
+    if (length + more > MAX_DOCUMENT_BYTES) throw limit()
+    const larger = new Uint8Array(Math.min(MAX_DOCUMENT_BYTES, Math.max(output.length * 2, length + more)))
+    larger.set(output)
+    output = larger
+  }
+
+  try {
+    for (let last = 0; !last; ) {
+      last = bits(1)
+      const type = bits(2)
+      if (type === 3) throw damaged()
+      if (type === 0) {
+        held = 0
+        count = 0
+        const stored = bytes[position] | (bytes[position + 1] << 8)
+        if (position + 4 + stored > bytes.length) throw damaged()
+        room(stored)
+        output.set(bytes.subarray(position + 4, position + 4 + stored), length)
+        length += stored
+        position += 4 + stored
+        continue
+      }
+      const [literals, distances] = type === 1 ? FIXED_CODES : dynamicCodes(bits, symbolOf, damaged)
+      for (;;) {
+        const symbol = symbolOf(literals)
+        if (symbol === 256) break
+        if (symbol < 256) {
+          room(1)
+          output[length++] = symbol
+          continue
+        }
+        if (symbol > 285) throw damaged()
+        const run = LENGTH_BASE[symbol - 257] + bits(LENGTH_BITS[symbol - 257])
+        const far = symbolOf(distances)
+        if (far > 29) throw damaged()
+        const distance = DISTANCE_BASE[far] + bits(DISTANCE_BITS[far])
+        if (distance > length) throw damaged()
+        room(run)
+        for (let index = 0; index < run; index++, length++) output[length] = output[length - distance]
+      }
+    }
+  } catch (error) {
+    // As much as came out before the damage, for a caller who says that it is not all.
+    if (!damage || !(error instanceof Damaged)) throw error
+    damage()
+  }
+  return output.subarray(0, length)
+}
+
+class Damaged extends Unreadable {}
+
+const DAMAGED = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+
+/** A canonical Huffman code: how many codes have each length, and the symbols in the order of their codes. */
+type Codes = { readonly counts: Uint16Array; readonly symbols: Uint16Array }
+
+function codesOf(lengths: readonly number[]): Codes {
+  const counts = new Uint16Array(16)
+  for (const length of lengths) counts[length]++
+  counts[0] = 0
+  const next = new Uint16Array(17)
+  for (let length = 1; length < 16; length++) next[length + 1] = next[length] + counts[length]
+  const symbols = new Uint16Array(lengths.length)
+  lengths.forEach((length, symbol) => {
+    if (length) symbols[next[length]++] = symbol
+  })
+  return { counts, symbols }
+}
+
+const LENGTH_BITS = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const LENGTH_BASE = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+]
+const DISTANCE_BITS = Array.from({ length: 30 }, (_, index) => Math.max(0, (index >> 1) - 1))
+const DISTANCE_BASE = DISTANCE_BITS.reduce<number[]>(
+  (bases, _, index) => [...bases, index ? bases[index - 1] + (1 << DISTANCE_BITS[index - 1]) : 1],
+  [],
+)
+const CODE_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+const FIXED_CODES = [
+  codesOf(Array.from({ length: 288 }, (_, symbol) => (symbol < 144 ? 8 : symbol < 256 ? 9 : symbol < 280 ? 7 : 8))),
+  codesOf(Array<number>(30).fill(5)),
+] as const
+
+function dynamicCodes(
+  bits: (count: number) => number,
+  symbolOf: (codes: Codes) => number,
+  damaged: () => Unreadable,
+): readonly [Codes, Codes] {
+  const [literals, distances, sizes] = [bits(5) + 257, bits(5) + 1, bits(4) + 4]
+  const order = Array<number>(19).fill(0)
+  for (let index = 0; index < sizes; index++) order[CODE_ORDER[index]] = bits(3)
+  const codes = codesOf(order)
+  const lengths: number[] = []
+  while (lengths.length < literals + distances) {
+    const symbol = symbolOf(codes)
+    if (symbol < 16) {
+      lengths.push(symbol)
+      continue
+    }
+    if (symbol === 16 && !lengths.length) throw damaged()
+    const [value, times] =
+      symbol === 16 ? [lengths[lengths.length - 1], 3 + bits(2)] : [0, symbol === 17 ? 3 + bits(3) : 11 + bits(7)]
+    for (let index = 0; index < times; index++) lengths.push(value)
+  }
+  if (lengths.length > literals + distances) throw damaged()
+  return [codesOf(lengths.slice(0, literals)), codesOf(lengths.slice(literals))]
 }
 
 // XML
