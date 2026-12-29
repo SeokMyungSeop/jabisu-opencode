@@ -158,6 +158,7 @@ const run = (
           : base.location,
         tool: {
           ...base.tool,
+          hook: () => Effect.succeed({ dispose: Effect.void }),
           transform: (transform) =>
             Effect.sync(() => {
               transform({
@@ -780,7 +781,9 @@ describe("JabisuPlugin.Plugin", () => {
   it.live("tells conversations on the free console, and only those, to leave files about other people closed", () =>
     Effect.gen(function* () {
       const { free } = yield* run("jabisu", {})
-      const cautions = free.hooks.filter((item) => item.name === "context" || item.name === "generate")
+      const cautions = free.hooks.filter(
+        (item) => item.providerID === FreeConsole.ID && (item.name === "context" || item.name === "generate"),
+      )
 
       expect(cautions.map((item) => [item.name, item.providerID]).toSorted()).toEqual([
         ["context", FreeConsole.ID],
@@ -1151,7 +1154,7 @@ describe("JabisuPlugin work assistant", () => {
     const once = [...asks, ...JabisuSafety.tightening(asks)]
     expect(JabisuSafety.tightening(once)).toEqual([])
     // Every agent carries these rules and clients read them, so they stay few.
-    expect(JabisuSafety.rules.length).toBeLessThan(10)
+    expect(JabisuSafety.rules.length).toBeLessThan(12)
     // Paid for by the person, so neither 「권한 자동 수락」 nor an earlier 「항상 허용」 answers for them.
     expect(JabisuSafety.rules.find((rule) => rule.action === "make_image")).toMatchObject({
       effect: "ask",

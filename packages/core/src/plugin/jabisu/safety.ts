@@ -35,6 +35,8 @@ export const rules: Permission.Ruleset = [
   { action: "sketchy_install", resource: "*", effect: "ask" as const, attended: true },
   // A picture costs the person money on their own key, so each one is asked for.
   { action: "make_image", resource: "*", effect: "ask" as const, attended: true },
+  // A schedule goes on doing something, at a cost, when no one is watching.
+  { action: "schedule_add", resource: "*", effect: "ask" as const, attended: true },
 ]
 
 /** The rules every chat gets in words, for what a command can do that no rule above can see. */
@@ -66,6 +68,14 @@ export function tightening(permissions: Permission.Ruleset): Permission.Ruleset 
 
     return current.effect === "allow" || (current.effect === "ask" && rule.attended === true && !current.attended)
   })
+}
+
+/** Whether it is 자비수's own rule for files outside the 작업실, and no later one of the user's, that asks about an edit. */
+export function asks(file: string, permissions: Permission.Ruleset) {
+  const last = permissions.findLast(
+    (rule) => Wildcard.match("edit", rule.action) && Wildcard.match(file.replaceAll("\\", "/"), rule.resource),
+  )
+  return last !== undefined && last.action === "edit" && OUTSIDE.includes(last.resource) && last.effect === "ask"
 }
 
 /** What a tool that is not a command says it does when it deletes or renames files. */

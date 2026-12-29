@@ -333,6 +333,18 @@ import type {
   JabisuWorkroomReleaseOutput,
   JabisuWorkroomKeepInput,
   JabisuWorkroomKeepOutput,
+  JabisuScheduleListInput,
+  JabisuScheduleListOutput,
+  JabisuScheduleSaveInput,
+  JabisuScheduleSaveOutput,
+  JabisuScheduleActInput,
+  JabisuScheduleActOutput,
+  JabisuScheduleRestoreInput,
+  JabisuScheduleRestoreOutput,
+  JabisuScheduleContinueInput,
+  JabisuScheduleContinueOutput,
+  JabisuScheduleNewsInput,
+  JabisuScheduleNewsOutput,
 } from "./types.js"
 import { ClientError } from "./client-error.js"
 
@@ -2739,6 +2751,91 @@ export function make(options: ClientOptions) {
               path: `/api/jabisu/workroom/keep`,
               query: { location: input["location"] },
               body: { directory: input["directory"], files: input["files"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+      },
+      schedule: {
+        list: (input?: JabisuScheduleListInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleListOutput>(
+            {
+              method: "GET",
+              path: `/api/jabisu/schedule`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        save: (input: JabisuScheduleSaveInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleSaveOutput>(
+            {
+              method: "POST",
+              path: `/api/jabisu/schedule`,
+              query: { location: input["location"] },
+              body: {
+                id: input["id"],
+                kind: input["kind"],
+                name: input["name"],
+                text: input["text"],
+                when: input["when"],
+                directory: input["directory"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        act: (input: JabisuScheduleActInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleActOutput>(
+            {
+              method: "POST",
+              path: `/api/jabisu/schedule/act`,
+              query: { location: input["location"] },
+              body: { id: input["id"], action: input["action"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        restore: (input: JabisuScheduleRestoreInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleRestoreOutput>(
+            {
+              method: "POST",
+              path: `/api/jabisu/schedule/restore`,
+              query: { location: input["location"] },
+              body: { run: input["run"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        continue: (input: JabisuScheduleContinueInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleContinueOutput>(
+            {
+              method: "POST",
+              path: `/api/jabisu/schedule/continue`,
+              query: { location: input["location"] },
+              body: { run: input["run"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        news: (input?: JabisuScheduleNewsInput, requestOptions?: RequestOptions) =>
+          request<JabisuScheduleNewsOutput>(
+            {
+              method: "POST",
+              path: `/api/jabisu/schedule/news`,
+              query: { location: input?.["location"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
               empty: false,

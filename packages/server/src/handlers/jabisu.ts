@@ -1,4 +1,5 @@
 import { Generate } from "@opencode/core/generate"
+import { Instance } from "@opencode/core/instance/service"
 import { Integration } from "@opencode/core/integration"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Plugin } from "@opencode/core/plugin"
@@ -7,6 +8,8 @@ import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { LawApi } from "@opencode/core/plugin/jabisu/law/api"
 import { LawSettings } from "@opencode/core/plugin/jabisu/law/settings"
 import { JabisuMcp } from "@opencode/core/plugin/jabisu/mcp-switches"
+import { ScheduleRunner } from "@opencode/core/plugin/jabisu/schedule/runner"
+import { ScheduleView } from "@opencode/core/plugin/jabisu/schedule/view"
 import { JabisuSkills } from "@opencode/core/plugin/jabisu/skills"
 import { Brought } from "@opencode/core/plugin/jabisu/work/brought"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
@@ -35,6 +38,24 @@ export const JabisuWorkIndexer = Layer.effectDiscard(
     yield* Effect.forkScoped(
       Effect.scoped(WorkIndexer.run(deps)).pipe(
         Effect.catchCause((cause) => Effect.logWarning("work indexer stopped", { cause })),
+      ),
+    )
+  }),
+)
+
+/** Does what the person's schedules say when its time comes, for as long as the server runs. */
+export const JabisuScheduleRunner = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const deps = {
+      fs: yield* FSUtil.Service,
+      global: yield* Global.Service,
+      sessions: yield* Session.Service,
+      instances: yield* Instance.Service,
+    }
+
+    yield* Effect.forkScoped(
+      Effect.scoped(ScheduleRunner.run(deps)).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("schedules stopped", { cause })),
       ),
     )
   }),
@@ -133,6 +154,8 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
     const carry: Carry.Dependencies = { fs, sessions: yield* Session.Service, transfer: yield* SessionTransfer.Service }
     const carryError = (error: Carry.CarryError) =>
       new InvalidRequestError({ message: error.reason, kind: "jabisu_carry" })
+
+    const schedules: ScheduleView.Dependencies = { fs, global, sessions: yield* Session.Service }
 
     // The file of memory brought from another AI, as the settings screen shows it.
     const brought = Effect.gen(function* () {
@@ -324,5 +347,21 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
           Effect.mapError(invalid("jabisu_mcp")),
         ),
       )
+      .handle("jabisu.schedule.list", () => ScheduleView.list(schedules).pipe(Effect.orDie))
+      .handle("jabisu.schedule.save", (ctx) =>
+        ScheduleView.save(schedules, ctx.payload).pipe(Effect.mapError(invalid("jabisu_schedule"))),
+      )
+      .handle("jabisu.schedule.act", (ctx) =>
+        ScheduleView.act(schedules, ctx.payload.id, ctx.payload.action).pipe(
+          Effect.mapError(invalid("jabisu_schedule")),
+        ),
+      )
+      .handle("jabisu.schedule.restore", (ctx) =>
+        ScheduleView.restore(schedules, ctx.payload.run).pipe(Effect.mapError(invalid("jabisu_schedule"))),
+      )
+      .handle("jabisu.schedule.continue", (ctx) =>
+        ScheduleView.resume(schedules, ctx.payload.run).pipe(Effect.mapError(invalid("jabisu_schedule"))),
+      )
+      .handle("jabisu.schedule.news", () => ScheduleView.news(schedules).pipe(Effect.orDie))
   }),
 )

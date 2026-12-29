@@ -25,7 +25,8 @@ export type Shown =
         attended?: boolean
         save?: string[]
         resources?: string[]
-        metadata?: { command: string; workdir: string }
+        message?: string
+        metadata?: { command?: string; workdir?: string; schedule?: Record<string, unknown> }
       }
     }
   | { type: "toast" }
@@ -35,6 +36,7 @@ export type Shown =
   | { type: "choices" }
   | { type: "starters"; width: number }
   | { type: "refused"; error: string }
+  | { type: "schedule"; empty?: boolean; now: number }
 
 /** The pages of what changed, passed in by the spec, as another package's source is outside this project. */
 type Notes = Component<{
@@ -44,8 +46,11 @@ type Notes = Component<{
   onHideFuture: () => void
 }>
 
+/** The 「예약」 window and its words, passed in by the spec for the same reason. */
+type Schedules = { window: Component<Record<string, unknown>>; words: Record<string, string> }
+
 /** Puts one piece of 자비수's own screen on the page, in Korean, with the app's providers around it. */
-export function show(shown: Shown, notes: Notes) {
+export function show(shown: Shown, notes: Notes, schedules?: Schedules) {
   const root = document.createElement("div")
   root.dataset.testid = "jabisu"
   document.body.replaceChildren(root)
@@ -54,7 +59,7 @@ export function show(shown: Shown, notes: Notes) {
       <LanguageProvider locale="ko">
         <UiI18nBridge>
           <DialogProvider>
-            <Piece shown={shown} notes={notes} />
+            <Piece shown={shown} notes={notes} schedules={schedules} />
           </DialogProvider>
         </UiI18nBridge>
       </LanguageProvider>
@@ -63,7 +68,7 @@ export function show(shown: Shown, notes: Notes) {
   )
 }
 
-function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
+function Piece(props: { shown: Shown; notes: Notes; schedules?: Schedules }): JSX.Element {
   const dialog = useDialog()
   const shown = props.shown
 
@@ -71,6 +76,10 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
     // The region takes notices only once it is on the page itself.
     if (shown.type === "toast") setTimeout(() => showToast({ title: "알림", persistent: true }), 100)
     if (shown.type === "start") void dialog.show(() => <FirstStartDialog onChoose={() => {}} />)
+    if (shown.type === "schedule" && props.schedules) {
+      const { window, words } = props.schedules
+      void dialog.show(() => <Schedule window={window} words={words} empty={shown.empty} now={shown.now} />)
+    }
     if (shown.type === "notes")
       void dialog.show(() => (
         <props.notes
@@ -147,6 +156,99 @@ function Piece(props: { shown: Shown; notes: Notes }): JSX.Element {
   )
 }
 
+/** The 「예약」 window over schedules that stand still; what is pressed is written below it. */
+function Schedule(props: {
+  window: Component<Record<string, unknown>>
+  words: Record<string, string>
+  empty?: boolean
+  now: number
+}) {
+  const HOUR = 3_600_000
+  const base = {
+    directory: "C:\\Users\\me\\Documents\\받은 문서",
+    perDay: 1,
+    spent: 0.012,
+    model: "deepseek/deepseek-v4.1",
+  }
+  const run = {
+    due: props.now - HOUR,
+    started: props.now - HOUR,
+    ended: props.now - HOUR + 60_000,
+    cost: 0.004,
+    changed: [],
+  }
+  const schedules = [
+    {
+      ...{ ...base, id: "sch_1", kind: "work", name: "받은 문서 정리", status: "active", due: props.now + 15 * HOUR },
+      text: "이 폴더에 새로 들어온 문서를 읽고, 제목·보낸 곳·기한을 표로 정리해 줘.",
+      when: { type: "days", days: ["월", "수"], times: ["09:00", "14:30"] },
+      says: "매주 월·수요일 오전 9시·오후 2시 30분",
+      runs: [
+        { ...run, id: 3, outcome: "waiting", session: "ses_3", note: "명령 실행: Remove-Item 임시.txt" },
+        {
+          ...run,
+          id: 2,
+          outcome: "partly",
+          session: "ses_2",
+          note: "허락을 못 받아 뺀 일: 명령 실행: Remove-Item 임시.txt",
+          changed: ["목록.csv", "정리.md"],
+        },
+        { ...run, id: 1, outcome: "done", session: "ses_1" },
+      ],
+    },
+    {
+      ...{ ...base, id: "sch_2", kind: "remind", name: "결과보고 내기", status: "active", due: props.now + HOUR },
+      text: "내일까지 결과보고를 내야 해요.",
+      when: { type: "once", at: "2027-01-04T09:00" },
+      says: "2027년 1월 4일(월) 오전 9시에 한 번",
+      runs: [],
+    },
+    {
+      ...{
+        ...base,
+        id: "sch_3",
+        kind: "work",
+        name: "아주 긴 이름을 가진 예약은 이렇게 한 줄에서 잘려 보여야 해요",
+        status: "paused",
+      },
+      reason: "3번 잇달아 실패해서 멈췄어요. 오류: 잔액이 모자라요",
+      text: "아침마다 정리해 줘.",
+      when: { type: "every", minutes: 60, from: "09:00", to: "18:00" },
+      says: "1시간마다 (오전 9시부터 오후 6시까지)",
+      runs: [{ ...run, id: 4, outcome: "failed", session: "ses_4", note: "오류: 잔액이 모자라요" }],
+    },
+  ]
+  const [pressed, setPressed] = createSignal("")
+  const say = (what: string) => (value: unknown, more?: unknown) => {
+    setPressed([what, JSON.stringify(value), more].filter(Boolean).join(" "))
+    return Promise.resolve(undefined)
+  }
+
+  return (
+    <>
+      <props.window
+        data={{ schedules: props.empty ? [] : schedules, spent: props.empty ? 0 : 0.024 }}
+        t={(key: string, params: Record<string, string | number> = {}) =>
+          (props.words[key] ?? `★${key}`).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name]))
+        }
+        locale="ko"
+        now={() => new Date(props.now)}
+        room={base.directory}
+        busy={false}
+        act={(schedule: { id: string }, action: string) => void say("act")(schedule.id, action)}
+        save={say("save")}
+        restore={(item: { id: number }) => void say("restore")(item.id)}
+        resume={(item: { id: number }) => void say("resume")(item.id)}
+        open={(session: string) => void say("open")(session)}
+        pick={() => Promise.resolve("C:\\Users\\me\\Documents\\다른 폴더")}
+      />
+      <output data-testid="pressed" class="sr-only">
+        {pressed()}
+      </output>
+    </>
+  )
+}
+
 /** The chips over a box that says what they put in the composer. */
 function Starters(props: { width: number }) {
   const [prompt, setPrompt] = createSignal<Prompt>([{ type: "text", content: "", start: 0, end: 0 }])
@@ -158,7 +260,10 @@ function Starters(props: { width: number }) {
       setCursor(at ?? 0)
     },
   }
-  const text = () => prompt().flatMap((part) => ("content" in part ? [part.content] : [])).join("")
+  const text = () =>
+    prompt()
+      .flatMap((part) => ("content" in part ? [part.content] : []))
+      .join("")
 
   return (
     <div class="bg-v2-background-bg-base p-6" style={{ width: `${props.width}px` }}>

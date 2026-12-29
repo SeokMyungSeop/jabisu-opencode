@@ -335,6 +335,18 @@ import type {
   JabisuWorkroomReleaseOutput,
   JabisuWorkroomKeepInput,
   JabisuWorkroomKeepOutput,
+  JabisuScheduleListInput,
+  JabisuScheduleListOutput,
+  JabisuScheduleSaveInput,
+  JabisuScheduleSaveOutput,
+  JabisuScheduleActInput,
+  JabisuScheduleActOutput,
+  JabisuScheduleRestoreInput,
+  JabisuScheduleRestoreOutput,
+  JabisuScheduleContinueInput,
+  JabisuScheduleContinueOutput,
+  JabisuScheduleNewsInput,
+  JabisuScheduleNewsOutput,
 } from "../api/api.js"
 import { ClientError } from "./client-error.js"
 
@@ -1929,6 +1941,53 @@ const EndpointJabisuWorkroomKeep = (raw: RawClient["server.jabisu"]) => (input: 
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointJabisuScheduleList = (raw: RawClient["server.jabisu"]) => (input?: JabisuScheduleListInput) =>
+  preserveEffect<JabisuScheduleListOutput>()(
+    raw["jabisu.schedule.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointJabisuScheduleSave = (raw: RawClient["server.jabisu"]) => (input: JabisuScheduleSaveInput) =>
+  preserveEffect<JabisuScheduleSaveOutput>()(
+    raw["jabisu.schedule.save"]({
+      query: { location: input["location"] },
+      payload: {
+        id: input["id"],
+        kind: input["kind"],
+        name: input["name"],
+        text: input["text"],
+        when: input["when"],
+        directory: input["directory"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointJabisuScheduleAct = (raw: RawClient["server.jabisu"]) => (input: JabisuScheduleActInput) =>
+  preserveEffect<JabisuScheduleActOutput>()(
+    raw["jabisu.schedule.act"]({
+      query: { location: input["location"] },
+      payload: { id: input["id"], action: input["action"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointJabisuScheduleRestore = (raw: RawClient["server.jabisu"]) => (input: JabisuScheduleRestoreInput) =>
+  preserveEffect<JabisuScheduleRestoreOutput>()(
+    raw["jabisu.schedule.restore"]({ query: { location: input["location"] }, payload: { run: input["run"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointJabisuScheduleContinue = (raw: RawClient["server.jabisu"]) => (input: JabisuScheduleContinueInput) =>
+  preserveEffect<JabisuScheduleContinueOutput>()(
+    raw["jabisu.schedule.continue"]({ query: { location: input["location"] }, payload: { run: input["run"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointJabisuScheduleNews = (raw: RawClient["server.jabisu"]) => (input?: JabisuScheduleNewsInput) =>
+  preserveEffect<JabisuScheduleNewsOutput>()(
+    raw["jabisu.schedule.news"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupJabisu = (raw: RawClient["server.jabisu"]) => ({
   transcription: { get: EndpointJabisuTranscriptionGet(raw), update: EndpointJabisuTranscriptionUpdate(raw) },
   jiphyeonjeon: {
@@ -1957,6 +2016,14 @@ const adaptGroupJabisu = (raw: RawClient["server.jabisu"]) => ({
     rename: EndpointJabisuWorkroomRename(raw),
     release: EndpointJabisuWorkroomRelease(raw),
     keep: EndpointJabisuWorkroomKeep(raw),
+  },
+  schedule: {
+    list: EndpointJabisuScheduleList(raw),
+    save: EndpointJabisuScheduleSave(raw),
+    act: EndpointJabisuScheduleAct(raw),
+    restore: EndpointJabisuScheduleRestore(raw),
+    continue: EndpointJabisuScheduleContinue(raw),
+    news: EndpointJabisuScheduleNews(raw),
   },
 })
 

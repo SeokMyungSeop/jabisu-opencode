@@ -1,0 +1,399 @@
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import type { JabisuSchedule, JabisuScheduleList, JabisuScheduleRun } from "@opencode/client/promise"
+import { Button } from "@opencode/ui/button"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Loader } from "@opencode/ui/loader"
+import { blank, draftOf, ScheduleForm, type Draft, type Saved, type Say } from "./form"
+import { active, moment, nameOf, unfinished, won } from "./words"
+
+export type Action = "pause" | "resume" | "now" | "stop" | "remove"
+
+export interface WindowProps {
+  readonly data: JabisuScheduleList | undefined
+  readonly t: Say
+  readonly locale: string
+  readonly now: () => Date
+  /** The 작업실 a new schedule works in unless another is chosen. */
+  readonly room: string
+  readonly busy: boolean
+  readonly act: (schedule: JabisuSchedule, action: Action) => void
+  /** Keeps a schedule and tells which one to show. */
+  readonly save: (value: Saved) => Promise<string | undefined>
+  readonly restore: (run: JabisuScheduleRun) => void
+  readonly resume: (run: JabisuScheduleRun) => void
+  readonly open: (session: string) => void
+  readonly pick: () => Promise<string | undefined>
+}
+
+const TEMPLATES = ["journal", "briefing", "weekly", "deadline"] as const
+
+/** The 「예약」 window: every schedule on the left; the chosen one, or the form for one, on the right. */
+export function ScheduleWindow(props: WindowProps) {
+  const [chosen, setChosen] = createSignal<string>()
+  const [draft, setDraft] = createSignal<Draft>()
+  const [removing, setRemoving] = createSignal(false)
+  const schedules = () => props.data?.schedules ?? []
+  const current = createMemo(() => schedules().find((item) => item.id === chosen()) ?? schedules()[0])
+
+  const template = (kind: (typeof TEMPLATES)[number]): Draft => {
+    const base = blank(kind === "deadline" ? "remind" : "work", props.room, props.now())
+    if (kind === "deadline") return base
+    const times = { journal: "17:50", briefing: "08:50", weekly: "16:00" }[kind]
+    return {
+      ...base,
+      name: props.t(`template.${kind}`),
+      text: props.t(`template.${kind}.text`),
+      choice: {
+        ...base.choice,
+        mode: kind === "weekly" ? "weekly" : "weekdays",
+        days: kind === "weekly" ? ["금"] : base.choice.days,
+        times: [times],
+      },
+    }
+  }
+
+  const show = (id: string) => {
+    setDraft(undefined)
+    setRemoving(false)
+    setChosen(id)
+  }
+
+  const templates = () => (
+    <div class="grid grid-cols-2 gap-2" data-slot="schedule-templates">
+      <For each={TEMPLATES}>
+        {(kind) => (
+          <button
+            type="button"
+            class="flex flex-col gap-0.5 rounded-[8px] border border-border-base p-3 text-left hover:bg-surface-raised-base-hover"
+            onClick={() => setDraft(template(kind))}
+          >
+            <span class="text-13-medium text-text-strong">{props.t(`template.${kind}`)}</span>
+            <span class="text-12-regular text-text-weak">{props.t(`template.${kind}.hint`)}</span>
+          </button>
+        )}
+      </For>
+    </div>
+  )
+
+  return (
+    <Dialog size="x-large">
+      <DialogHeader>
+        <DialogTitleGroup title={props.t("title")} description={props.t("description")} />
+      </DialogHeader>
+      <DialogBody class="min-h-0 px-4 pb-4">
+        <Show
+          when={props.data}
+          fallback={
+            <div class="flex flex-1 items-center justify-center">
+              <Loader />
+            </div>
+          }
+        >
+          <div class="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] gap-4" data-component="schedule-window">
+            <nav class="flex min-h-0 flex-col gap-2 border-r border-border-base pr-3">
+              <Button
+                type="button"
+                variant="neutral"
+                icon="plus"
+                onClick={() => setDraft(blank("work", props.room, props.now()))}
+              >
+                {props.t("new.open")}
+              </Button>
+              <ul class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto">
+                <For each={schedules()}>
+                  {(item) => (
+                    <li>
+                      <button
+                        type="button"
+                        class="w-full rounded-[6px] px-2 py-1.5 text-left hover:bg-surface-raised-base-hover"
+                        classList={{ "bg-surface-raised-base": !draft() && item.id === current()?.id }}
+                        onClick={() => show(item.id)}
+                      >
+                        <div
+                          class="truncate text-13-medium"
+                          classList={{
+                            "text-text-strong": item.status === "active",
+                            "text-text-weak": item.status !== "active",
+                          }}
+                        >
+                          {item.name}
+                        </div>
+                        <div class="truncate text-12-regular text-text-weak">
+                          <State item={item} t={props.t} />
+                        </div>
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <Show when={props.data?.spent}>
+                {(spent) => <p class="text-12-regular text-text-weak">{props.t("spent", { won: won(spent()) })}</p>}
+              </Show>
+              <p class="text-11-regular text-text-weak">{props.t("awake")}</p>
+            </nav>
+            <Show
+              when={draft()}
+              keyed
+              fallback={
+                <Show
+                  when={current()}
+                  fallback={
+                    <div class="flex min-w-0 flex-col gap-3 p-4">
+                      <span class="text-16-medium text-text-strong">{props.t("empty.title")}</span>
+                      <p class="text-13-regular text-text-weak">{props.t("empty")}</p>
+                      {templates()}
+                    </div>
+                  }
+                >
+                  {(item) => (
+                    <Detail
+                      item={item()}
+                      window={props}
+                      removing={removing()}
+                      setRemoving={setRemoving}
+                      onEdit={() => setDraft(draftOf(item(), props.now()))}
+                    />
+                  )}
+                </Show>
+              }
+            >
+              {(value) => (
+                <div class="flex min-h-0 min-w-0 flex-col gap-4">
+                  <Show when={!value.id && !value.text}>
+                    <div class="flex shrink-0 flex-col gap-1.5">
+                      <span class="text-13-medium text-text-strong">{props.t("template.title")}</span>
+                      {templates()}
+                    </div>
+                  </Show>
+                  <ScheduleForm
+                    draft={value}
+                    t={props.t}
+                    busy={props.busy}
+                    now={props.now}
+                    pick={props.pick}
+                    onCancel={() => setDraft(undefined)}
+                    onSave={(saved) => void props.save(saved).then((id) => id && show(id))}
+                  />
+                </div>
+              )}
+            </Show>
+          </div>
+        </Show>
+      </DialogBody>
+    </Dialog>
+  )
+}
+
+/** What a schedule's line in the list says besides its name: what it is at, or when it is for. */
+function State(props: { item: JabisuSchedule; t: Say }) {
+  const run = () => active(props.item)
+
+  return (
+    <Show
+      when={run()}
+      fallback={props.item.status === "active" ? props.item.says : props.t(`status.${props.item.status}`)}
+    >
+      {(run) => (
+        <span class="font-[600] text-text-base">
+          {props.t(run().outcome === "waiting" ? "status.waiting" : "status.running")}
+        </span>
+      )}
+    </Show>
+  )
+}
+
+function Detail(props: {
+  item: JabisuSchedule
+  window: WindowProps
+  removing: boolean
+  setRemoving: (value: boolean) => void
+  onEdit: () => void
+}) {
+  const t: Say = (key, params) => props.window.t(key, params)
+  const run = () => active(props.item)
+  const say = (at: number) => moment(at, props.window.now(), props.window.locale)
+  const act = (action: Action) => props.window.act(props.item, action)
+
+  return (
+    <div class="flex min-h-0 min-w-0 flex-col gap-3" data-slot="schedule-detail">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="min-w-0 flex-1 truncate text-16-medium text-text-strong">{props.item.name}</span>
+        <Show
+          when={run()}
+          fallback={
+            <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("now")}>
+              {t("action.now")}
+            </Button>
+          }
+        >
+          <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("stop")}>
+            {t("action.stop")}
+          </Button>
+        </Show>
+        <Show when={props.item.status !== "done"}>
+          <Button
+            type="button"
+            variant="neutral"
+            disabled={props.window.busy}
+            onClick={() => act(props.item.status === "active" ? "pause" : "resume")}
+          >
+            {t(props.item.status === "active" ? "action.pause" : "action.resume")}
+          </Button>
+        </Show>
+        <Button type="button" variant="neutral" onClick={() => props.onEdit()}>
+          {t("action.edit")}
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => props.setRemoving(true)}>
+          {t("action.remove")}
+        </Button>
+      </div>
+      <Show when={props.removing}>
+        <Note title={t("remove.title", { name: props.item.name })} text={t("remove.hint")}>
+          <Button type="button" size="small" variant="ghost" onClick={() => props.setRemoving(false)}>
+            {t("action.cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="small"
+            variant="contrast"
+            onClick={() => {
+              props.setRemoving(false)
+              act("remove")
+            }}
+          >
+            {t("action.remove")}
+          </Button>
+        </Note>
+      </Show>
+      <Show when={props.item.reason}>{(reason) => <Note title={t("status.paused")} text={reason()} />}</Show>
+      <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pe-1">
+        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-13-regular">
+          <Line name={t("detail.when")}>{props.item.says}</Line>
+          <Show when={props.item.status === "active" && props.item.due}>
+            {(due) => <Line name={t("detail.next")}>{say(due())}</Line>}
+          </Show>
+          <Show when={props.item.kind === "work"}>
+            <Line name={t("detail.room")} title={props.item.directory}>
+              {nameOf(props.item.directory)}
+            </Line>
+            <Show when={props.item.model}>{(model) => <Line name={t("detail.model")}>{model()}</Line>}</Show>
+            <Line name={t("detail.spent")}>{t("detail.won", { won: won(props.item.spent) })}</Line>
+          </Show>
+        </dl>
+        <section class="flex flex-col gap-1">
+          <span class="text-13-medium text-text-strong">
+            {t(props.item.kind === "work" ? "detail.text" : "detail.remind")}
+          </span>
+          <p class="whitespace-pre-wrap break-words text-13-regular text-text-base select-text">{props.item.text}</p>
+        </section>
+        <section class="flex flex-col gap-1.5">
+          <span class="text-13-medium text-text-strong">{t("runs.title")}</span>
+          <Show
+            when={props.item.runs.length}
+            fallback={<p class="text-13-regular text-text-weak">{t("runs.empty")}</p>}
+          >
+            <ul class="flex flex-col gap-2">
+              <For each={props.item.runs}>
+                {(run) => <RunRow run={run} kind={props.item.kind} window={props.window} say={say} />}
+              </For>
+            </ul>
+          </Show>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function RunRow(props: {
+  run: JabisuScheduleRun
+  kind: JabisuSchedule["kind"]
+  window: WindowProps
+  say: (at: number) => string
+}) {
+  const t: Say = (key, params) => props.window.t(key, params)
+
+  return (
+    <li class="flex flex-col gap-1.5 rounded-[8px] border border-border-base p-3" data-slot="schedule-run">
+      <div class="flex items-center gap-2 text-13-regular">
+        <span
+          class="font-[600]"
+          classList={{
+            "text-text-strong": props.run.outcome !== "failed",
+            "text-text-critical-base": props.run.outcome === "failed",
+          }}
+        >
+          {t(`outcome.${props.run.outcome}`)}
+        </span>
+        <span class="min-w-0 flex-1 truncate text-text-weak">{props.say(props.run.started)}</span>
+        <Show when={props.kind === "work" && props.run.cost > 0}>
+          <span class="shrink-0 text-12-regular text-text-weak">{t("detail.won", { won: won(props.run.cost) })}</span>
+        </Show>
+      </div>
+      <Show when={props.run.note}>
+        <p class="whitespace-pre-wrap break-words text-12-regular text-text-base select-text">{props.run.note}</p>
+      </Show>
+      <Show when={props.run.session || props.run.changed.length}>
+        <div class="flex flex-wrap gap-1.5">
+          <Show when={props.run.session}>
+            {(session) => (
+              <Button
+                type="button"
+                size="small"
+                variant={props.run.outcome === "waiting" ? "contrast" : "neutral"}
+                onClick={() => props.window.open(session())}
+              >
+                {t(props.run.outcome === "waiting" ? "action.answer" : "action.open")}
+              </Button>
+            )}
+          </Show>
+          <Show when={unfinished(props.run)}>
+            <Button
+              type="button"
+              size="small"
+              variant="neutral"
+              disabled={props.window.busy}
+              onClick={() => props.window.resume(props.run)}
+            >
+              {t("action.continue")}
+            </Button>
+          </Show>
+          <Show when={props.run.changed.length}>
+            <Button
+              type="button"
+              size="small"
+              variant="ghost"
+              title={props.run.changed.join("\n")}
+              disabled={props.window.busy}
+              onClick={() => props.window.restore(props.run)}
+            >
+              {t("action.restore", { count: props.run.changed.length })}
+            </Button>
+          </Show>
+        </div>
+      </Show>
+    </li>
+  )
+}
+
+function Line(props: { name: string; title?: string; children: JSX.Element }) {
+  return (
+    <>
+      <dt class="text-text-weak">{props.name}</dt>
+      <dd class="min-w-0 truncate text-text-base" title={props.title}>
+        {props.children}
+      </dd>
+    </>
+  )
+}
+
+function Note(props: { title: string; text: string; children?: JSX.Element }) {
+  return (
+    <div class="flex items-center gap-2 rounded-[8px] bg-surface-raised-base p-3" role="status">
+      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span class="text-13-medium text-text-strong">{props.title}</span>
+        <span class="break-words text-12-regular text-text-weak">{props.text}</span>
+      </div>
+      {props.children}
+    </div>
+  )
+}

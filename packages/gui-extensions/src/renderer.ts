@@ -31,6 +31,8 @@ import transcription from "./transcription"
 import transcriptionRenderer from "./transcription/renderer"
 import jiphyeonjeon from "./jiphyeonjeon"
 import jiphyeonjeonRenderer from "./jiphyeonjeon/renderer"
+import schedule from "./schedule"
+import scheduleRenderer from "./schedule/renderer"
 import support from "./support"
 import supportRenderer from "./support/renderer"
 import bundledSkills from "./bundled-skills"
@@ -76,6 +78,7 @@ export const builtins = Extension.compose(
   // The 따라하기 card shows above the 집현전 on the home screen, for someone using 자비수 the first time.
   { ...support, renderer: eager(supportRenderer) },
   { ...jiphyeonjeon, renderer: eager(jiphyeonjeonRenderer) },
+  { ...schedule, renderer: eager(scheduleRenderer) },
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },
   { ...bring, renderer: eager(bringRenderer) },

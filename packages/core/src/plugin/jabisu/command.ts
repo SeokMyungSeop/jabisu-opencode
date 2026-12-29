@@ -16,6 +16,8 @@ export type Options = {
   readonly inside: (file: string) => boolean
   /** The text is for `cmd`, which is split into words as PowerShell's is: a backslash is only a folder's. */
   readonly cmd?: boolean
+  /** Files in the 작업실 are kept as they were, so writing over one there is no loss; deleting and moving still are. */
+  readonly kept?: boolean
 }
 
 // Commands that delete, move or rename wherever they point, that write as `Set-Content` does, or that run a hidden text.
@@ -28,6 +30,8 @@ const ASKED = new Set([
   ...["invoke-expression", "iex"],
   ...["format-volume", "clear-disk", "diskpart", "mkfs"],
 ])
+// Those of them that only write: to the first file named, or to the last one when they copy.
+const OVERWRITES = new Set(["set-content", "add-content", "out-file", "ac", "copy-item"])
 const SERVICES = new Set(["query", "queryex", "start", "stop", "config", "create", "delete", "qc", "failure"])
 
 // Words that stand before a command, as in `do rm …`, `sudo rm …`, `timeout 10 rm …` or `npx rimraf …`.
@@ -554,6 +558,14 @@ export function changes(source: string, options: Options, left = { readings: 200
     if (BEFORE.has(name)) return judge(program(args))
     if (RUNS.test(`${name} ${args[0]}`)) return judge(program(args.slice(1)))
     const has = (pattern: RegExp) => args.some((arg) => pattern.test(arg))
+    if (options.kept && OVERWRITES.has(name)) {
+      const after = (names: RegExp) => args.flatMap((arg, index) => (names.test(args[index - 1] ?? "") ? [arg] : []))
+      const plain = args.filter((arg, index) => !arg.startsWith("-") && !/^-[a-z]+$/i.test(args[index - 1] ?? ""))
+      const from = after(/^-(?:literal|file)?path$/i)
+      const to = name === "copy-item" ? (after(/^-dest\w*$/i)[0] ?? plain[from.length ? 0 : 1]) : (from[0] ?? plain[0])
+      // It says where to in a way not known here, so the person is asked, as without what is kept.
+      return to === undefined || outside(to)
+    }
     if (ASKED.has(name) || name.startsWith("mkfs.")) return !(options.powershell && has(/^-whatif$/i))
     if (ALIASES.has(name) || ((name === "source" || name === ".") && args.length === 0))
       return loose(name === "source" || name === "." ? source : args.join(" "))
@@ -664,7 +676,7 @@ export function changes(source: string, options: Options, left = { readings: 200
 
     if (name === "robocopy") return !has(/^\/L$/i) && (has(/^\/(?:mir|purge|mov|move)$/i) || outside(files[1] ?? "."))
     if (name === "new-item" || name === "ni")
-      return (has(/^-f(?:orce)?$/i) && !has(/^(?:directory|container)$/i)) || any(files)
+      return (!options.kept && has(/^-f(?:orce)?$/i) && !has(/^(?:directory|container)$/i)) || any(files)
     if (name === "new-object")
       return /StreamWriter$/i.test(files[0] ?? "")
         ? any(files.slice(1, 2))

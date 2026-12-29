@@ -13,8 +13,28 @@ export function permissionKind(request: Pick<PermissionRequest, "action" | "atte
   return request.action
 }
 
-/** A line a person reads before answering; a folder or a changed file is said to be one. */
-export type PermissionDetail = { readonly text: string; readonly label?: "folder" | "changed" }
+/** A line a person reads before answering, under what it is when that needs saying. */
+export type PermissionDetail = {
+  readonly text: string
+  readonly label?: "folder" | "changed" | "name" | "when" | "work" | "remind" | "model"
+}
+
+/** What a schedule asks a person to agree to: its name, when it runs, and what is done then by which AI. */
+function scheduleDetails(schedule: unknown): PermissionDetail[] | undefined {
+  if (typeof schedule !== "object" || schedule === null) return
+  const value = (key: string) => {
+    const found = (schedule as Record<string, unknown>)[key]
+    return typeof found === "string" && found ? found : undefined
+  }
+  const [name, when, first, text, model] = ["name", "when", "first", "text", "model"].map(value)
+  if (!name || !when || !text) return
+  return [
+    { label: "name", text: name },
+    { label: "when", text: first ? `${when} (${first}부터)` : when },
+    { label: value("kind") === "remind" ? "remind" : "work", text },
+    ...(model ? [{ label: "model" as const, text: model }] : []),
+  ]
+}
 
 /**
  * What a person reads before answering. A command is shown whole, with the folder it starts in, since a part of it does
@@ -23,7 +43,9 @@ export type PermissionDetail = { readonly text: string; readonly label?: "folder
 export function permissionDetails(
   request: Pick<PermissionRequest, "attended" | "metadata" | "resources">,
 ): PermissionDetail[] {
-  const { command, workdir, removed } = request.metadata ?? {}
+  const { command, workdir, removed, schedule } = request.metadata ?? {}
+  const agreed = scheduleDetails(schedule)
+  if (agreed) return agreed
   const resources = request.resources.map((text) => ({ text }))
   if (!request.attended) return resources
   if (typeof command === "string")

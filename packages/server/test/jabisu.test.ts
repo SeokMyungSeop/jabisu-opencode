@@ -161,7 +161,9 @@ it.live("makes, lists and instructs a 집현전 in the home's documents", () =>
     // OpenRouter is used only when it is connected; asking for it without a key says so.
     const unconnected = yield* call("POST", "/api/jabisu/jiphyeonjeon/suggest", { name: "회의", openrouter: true })
     expect(unconnected.status).toBe(400)
-    expect(unconnected.body).toMatchObject({ message: "OpenRouter is not connected; connect it in Settings → Providers" })
+    expect(unconnected.body).toMatchObject({
+      message: "OpenRouter is not connected; connect it in Settings → Providers",
+    })
   }),
 )
 
@@ -224,7 +226,9 @@ it.live("indexes 자비수's work folder and the folders the user chooses, and r
       ]),
     )
     yield* Effect.promise(() => fs.writeFile(path.join(jabisu, "사무분장.txt"), "바이오산업팀 사무분장"))
-    yield* Effect.promise(() => fs.writeFile(path.join(folder, "실증사업 계획.txt"), "디지털헬스케어 실증사업 추진 계획"))
+    yield* Effect.promise(() =>
+      fs.writeFile(path.join(folder, "실증사업 계획.txt"), "디지털헬스케어 실증사업 추진 계획"),
+    )
     // The test server keeps the real data folder, so the index this config makes there is removed after the server.
     const index = WorkIndex.file(Global.make({ config: global }))
     yield* Effect.addFinalizer(() =>
@@ -264,5 +268,70 @@ it.live("indexes 자비수's work folder and the folders the user chooses, and r
     }
     expect(indexed.jabisu).toMatchObject({ path: jabisu, files: 1, documents: 1, ready: 1, pending: 0 })
     expect(indexed.saved[0]).toMatchObject({ path: folder, files: 1, documents: 1, ready: 1, pending: 0 })
+  }),
+)
+
+it.live("keeps schedules, shows a reminder once when it is due, and says why one cannot be kept", () =>
+  Effect.gen(function* () {
+    yield* withoutOpenRouterKey
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-schedule-")))
+    const global = path.join(tmp.path, "global")
+    const project = path.join(tmp.path, "project")
+    yield* Effect.promise(() =>
+      Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(project, { recursive: true })]),
+    )
+    const server = yield* startServer(global)
+    const call = (method: "GET" | "POST", route = "", body?: object) =>
+      Effect.promise(async () => {
+        const url = new URL(`/api/jabisu/schedule${route}`, server.base)
+        url.searchParams.set("location[directory]", project)
+        const response = await fetch(url, {
+          method,
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: body && JSON.stringify(body),
+        })
+        return { status: response.status, body: await response.json() }
+      })
+    const when = { type: "days", days: ["월", "수"], times: ["09:00"] }
+    const reminder = { kind: "remind", name: "내기", text: "결과보고 내기", when, directory: project }
+
+    expect((yield* call("GET")).body).toEqual({ schedules: [], spent: 0 })
+    const kept = yield* call("POST", "", reminder)
+    expect(kept.status).toBe(200)
+    expect(kept.body.schedules).toHaveLength(1)
+    const [item] = kept.body.schedules
+    expect(item).toMatchObject({ name: "내기", says: "매주 월·수요일 오전 9시", perDay: 1, status: "active", runs: [] })
+    expect(item.due).toBeGreaterThan(Date.now())
+
+    const wrong = yield* call("POST", "", { ...reminder, when: { type: "every", minutes: 1 } })
+    expect([wrong.status, wrong.body.message]).toEqual([400, "10분보다 자주는 할 수 없어요."])
+    // No conversation was held yet, so there is no model for it to work with.
+    const work = yield* call("POST", "", { ...reminder, kind: "work" })
+    expect([work.status, work.body.message]).toEqual([400, expect.stringContaining("어떤 AI로")])
+
+    yield* call("POST", "/act", { id: item.id, action: "now" })
+    const news = yield* Effect.gen(function* () {
+      for (let look = 0; look < 40; look++) {
+        const found = (yield* call("POST", "/news")).body
+        if (found.length) return found
+        yield* Effect.sleep("200 millis")
+      }
+      return []
+    })
+    expect(news).toEqual([
+      { schedule: item.id, name: "내기", kind: "remind", text: "결과보고 내기", outcome: "reminded" },
+    ])
+    expect((yield* call("POST", "/news")).body).toEqual([])
+
+    const changed = yield* call("POST", "", { ...reminder, id: item.id, name: "새 이름" })
+    expect(changed.body.schedules[0]).toMatchObject({ id: item.id, name: "새 이름", due: item.due })
+    const paused = yield* call("POST", "/act", { id: item.id, action: "pause" })
+    expect(paused.body.schedules[0].status).toBe("paused")
+    expect(paused.body.schedules[0].due).toBeUndefined()
+    expect((yield* call("POST", "/act", { id: item.id, action: "resume" })).body.schedules[0].status).toBe("active")
+    expect((yield* call("POST", "/restore", { run: 1 })).status).toBe(400)
+    expect((yield* call("POST", "/continue", { run: 1 })).status).toBe(400)
+    expect((yield* call("POST", "/act", { id: item.id, action: "remove" })).body.schedules).toEqual([])
+    expect((yield* call("POST", "/act", { id: item.id, action: "now" })).status).toBe(400)
   }),
 )

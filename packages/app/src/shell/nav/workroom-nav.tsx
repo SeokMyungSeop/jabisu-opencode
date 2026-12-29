@@ -33,12 +33,15 @@ import { pathKey } from "@/workspaces/path-key"
 import { useWorkroomActions } from "./workroom-actions"
 import { roomWhere, showWorkrooms, whereBy, type RoomWhere, type Showing, type Where } from "./workroom-marks"
 import { MoveToCloudDialog, type MoveChoice } from "./workroom-move"
+import { scheduleWaiting } from "./schedule-news"
 import { groupWorkrooms, type Workroom } from "./workrooms"
 
 // Conversations an open room lists before 「더 보기」.
 const SHOWN = 6
 
 const JIPHYEONJEON = "jiphyeonjeon.open"
+
+const SCHEDULE = "schedule.open"
 
 // SAFETY: the id of the 「설정 › 계정」 page the sync extension adds on the desktop; without that page settings open
 // on their first tab.
@@ -109,14 +112,23 @@ function PinMark(props: { label: string }) {
   )
 }
 
-function NavButton(props: { icon: IconProps["name"]; label: string; hint?: string; onClick: () => void }) {
+function NavButton(props: {
+  icon: IconProps["name"] | JSX.Element
+  label: string
+  hint?: string
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
       class="group flex h-8 w-full shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover"
       onClick={() => props.onClick()}
     >
-      <Icon name={props.icon} size="small" class="shrink-0 text-v2-icon-icon-base" />
+      {typeof props.icon === "string" ? (
+        <Icon name={props.icon as IconProps["name"]} size="small" class="shrink-0 text-v2-icon-icon-base" />
+      ) : (
+        props.icon
+      )}
       <span class="min-w-0 truncate">{props.label}</span>
       <Show when={props.hint}>
         {(hint) => (
@@ -126,6 +138,25 @@ function NavButton(props: { icon: IconProps["name"]; label: string; hint?: strin
         )}
       </Show>
     </button>
+  )
+}
+
+/** The clock beside 「예약」, which the icon set has none of. */
+function ClockMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      class="size-4 shrink-0 text-v2-icon-icon-base"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.3"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <circle cx="8" cy="8" r="5.4" />
+      <path d="M8 4.9V8l2.1 1.4" />
+    </svg>
   )
 }
 
@@ -865,6 +896,14 @@ export function WorkroomNav() {
           icon="archive"
           label={language.t("jabisu.nav.jiphyeonjeon")}
           onClick={() => command.trigger(JIPHYEONJEON)}
+        />
+      </Show>
+      <Show when={command.options.some((option) => option.id === SCHEDULE)}>
+        <NavButton
+          icon={<ClockMark />}
+          label={language.t("jabisu.nav.schedule")}
+          hint={scheduleWaiting() ? language.t("jabisu.nav.schedule.waiting", { count: scheduleWaiting() }) : undefined}
+          onClick={() => command.trigger(SCHEDULE)}
         />
       </Show>
       <div class="mt-4 mb-1 shrink-0 px-2 text-[12px] font-[600] text-v2-text-text-faint">

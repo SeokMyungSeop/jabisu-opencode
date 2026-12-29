@@ -9,13 +9,23 @@ const modules = {
   notes: source("../../gui-extensions/src/updater/whats-new.tsx"),
   updates: source("../../gui-extensions/src/updater/actions.tsx"),
   updateWords: source("../../gui-extensions/src/updater/i18n/ko.ts"),
+  schedule: source("../../gui-extensions/src/schedule/window.tsx"),
+  scheduleWords: source("../../gui-extensions/src/schedule/i18n/ko.ts"),
 }
 
 async function show(page: Page, shown: Shown) {
   await page.evaluate(
     async ({ modules, shown }) => {
-      const [fixture, notes] = await Promise.all([import(modules.fixture), import(modules.notes)])
-      fixture.show(shown, notes.DialogReleaseNotes)
+      const [fixture, notes, schedule, words] = await Promise.all([
+        import(modules.fixture),
+        import(modules.notes),
+        ...(shown.type === "schedule" ? [import(modules.schedule), import(modules.scheduleWords)] : []),
+      ])
+      fixture.show(
+        shown,
+        notes.DialogReleaseNotes,
+        schedule && { window: schedule.ScheduleWindow, words: words.default },
+      )
     },
     { modules, shown },
   )
@@ -196,35 +206,124 @@ story("draws no focus line around the pages of what changed", async ({ page }) =
   expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("none")
 })
 
-story("shows every office chip whole, in a wide window and a narrow one, and fills in its question", async ({ page }) => {
-  for (const width of [900, 420]) {
-    await show(page, { type: "starters", width })
-    await page.getByRole("button", { name: "업무", exact: true }).click()
-    const chips = page.locator('[data-component="new-session-starters"] > div').last().getByRole("button")
-    await expect(chips).toHaveText([
-      "보고서",
-      "회의록",
-      "보도자료",
-      "할 일 뽑기",
-      "문서 견주기",
-      "숫자 맞추기",
-      "법령 찾기",
-      "내 업무 한눈에",
-      "반복 업무 자동화",
-      "그려서 설명하기",
-    ])
-    const box = (await page.getByTestId("jabisu").locator("> div").first().boundingBox())!
-    for (const chip of await chips.all()) {
-      const place = (await chip.boundingBox())!
-      expect(place.x).toBeGreaterThanOrEqual(box.x)
-      expect(place.x + place.width).toBeLessThanOrEqual(box.x + width)
-      // One line each: a label that wraps makes the chip taller.
-      expect(place.height).toBe(32)
-      expect(await chip.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+story(
+  "shows every office chip whole, in a wide window and a narrow one, and fills in its question",
+  async ({ page }) => {
+    for (const width of [900, 420]) {
+      await show(page, { type: "starters", width })
+      await page.getByRole("button", { name: "업무", exact: true }).click()
+      const chips = page.locator('[data-component="new-session-starters"] > div').last().getByRole("button")
+      await expect(chips).toHaveText([
+        "보고서",
+        "회의록",
+        "보도자료",
+        "할 일 뽑기",
+        "문서 견주기",
+        "숫자 맞추기",
+        "법령 찾기",
+        "내 업무 한눈에",
+        "반복 업무 자동화",
+        "그려서 설명하기",
+      ])
+      const box = (await page.getByTestId("jabisu").locator("> div").first().boundingBox())!
+      for (const chip of await chips.all()) {
+        const place = (await chip.boundingBox())!
+        expect(place.x).toBeGreaterThanOrEqual(box.x)
+        expect(place.x + place.width).toBeLessThanOrEqual(box.x + width)
+        // One line each: a label that wraps makes the chip taller.
+        expect(place.height).toBe(32)
+        expect(await chip.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+      }
+      if (process.env.JABISU_SHOT)
+        await page.getByTestId("jabisu").screenshot({ path: `${process.env.JABISU_SHOT}-${width}.png` })
     }
-    if (process.env.JABISU_SHOT) await page.getByTestId("jabisu").screenshot({ path: `${process.env.JABISU_SHOT}-${width}.png` })
-  }
-  await page.getByRole("button", { name: "문서 견주기" }).click()
-  await expect(page.getByTestId("filled")).toContainText("두 문서에서 달라진 곳을 찾아 주세요.")
-  await expect(page.getByTestId("caret")).toHaveText(/^\(파일을 이 입력창에 끌어다 놓아 주세요/)
+    await page.getByRole("button", { name: "문서 견주기" }).click()
+    await expect(page.getByTestId("filled")).toContainText("두 문서에서 달라진 곳을 찾아 주세요.")
+    await expect(page.getByTestId("caret")).toHaveText(/^\(파일을 이 입력창에 끌어다 놓아 주세요/)
+  },
+)
+
+story("asks before it keeps a schedule, with when and what, and why a run asks", async ({ page }) => {
+  await show(page, {
+    type: "permission",
+    request: {
+      action: "schedule_add",
+      attended: true,
+      resources: ["받은 문서 정리"],
+      metadata: {
+        schedule: {
+          name: "받은 문서 정리",
+          kind: "work",
+          when: "매주 월요일 오전 9시",
+          first: "2027년 1월 4일(월) 오전 9시",
+          text: "이 폴더의 새 문서를 표로 정리해 줘.",
+          model: "deepseek/deepseek-v4.1",
+        },
+      },
+    },
+  })
+  await expect(page.getByRole("button", { name: "예약하기" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "한 번만 허용" })).toHaveCount(0)
+  await expect(page.locator('[data-slot="permission-patterns"] code')).toHaveText([
+    "받은 문서 정리",
+    "매주 월요일 오전 9시 (2027년 1월 4일(월) 오전 9시부터)",
+    "이 폴더의 새 문서를 표로 정리해 줘.",
+    "deepseek/deepseek-v4.1",
+  ])
+  if (process.env.JABISU_SHOT)
+    await page.getByTestId("jabisu").screenshot({ path: `${process.env.JABISU_SHOT}-카드.png` })
+
+  const why = "읽은 글에만 적혀 있던 인터넷 주소예요: https://a.example"
+  await show(page, { type: "permission", request: { action: "webfetch", attended: true, message: why } })
+  await expect(page.getByText(why)).toBeVisible()
+})
+
+story("shows what each schedule did, and does what is pressed", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 })
+  await show(page, { type: "schedule", now: new Date("2026-12-29T18:00").getTime() })
+  const pressed = page.getByTestId("pressed")
+  const detail = page.locator('[data-slot="schedule-detail"]')
+  await expect(detail.getByText("매주 월·수요일 오전 9시·오후 2시 30분")).toBeVisible()
+  await expect(page.getByText("허락을 기다려요")).toBeVisible()
+  if (process.env.JABISU_SHOT) await page.screenshot({ path: `${process.env.JABISU_SHOT}-목록.png` })
+  await page.getByRole("button", { name: "대화에서 답하기" }).click()
+  await expect(pressed).toHaveText('open "ses_3"')
+  await page.getByRole("button", { name: "바꾼 파일 되돌리기 (2)" }).click()
+  await expect(pressed).toHaveText("restore 2")
+  await page.getByRole("button", { name: "마저 하기" }).click()
+  await expect(pressed).toHaveText("resume 2")
+  await detail.getByRole("button", { name: "지우기" }).click()
+  await expect(pressed).toHaveText("resume 2")
+  await page.getByRole("status").getByRole("button", { name: "지우기" }).click()
+  await expect(pressed).toHaveText('act "sch_1" remove')
+
+  await page.getByRole("button", { name: /아주 긴 이름/ }).click()
+  await expect(page.getByRole("status")).toContainText("잔액이 모자라요")
+  await page.getByRole("button", { name: "다시 시작" }).click()
+  await expect(pressed).toHaveText('act "sch_3" resume')
+  await expect(page.getByText("★", { exact: false })).toHaveCount(0)
+})
+
+story("makes a schedule from a template, and changes one", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 })
+  await show(page, { type: "schedule", empty: true, now: new Date("2026-12-29T18:00").getTime() })
+  const pressed = page.getByTestId("pressed")
+  if (process.env.JABISU_SHOT) await page.screenshot({ path: `${process.env.JABISU_SHOT}-처음.png` })
+  await page.getByRole("button", { name: /주간 업무 보고/ }).click()
+  await expect(page.getByLabel("이름")).toHaveValue("주간 업무 보고")
+  if (process.env.JABISU_SHOT) await page.screenshot({ path: `${process.env.JABISU_SHOT}-양식.png` })
+  await page.getByRole("button", { name: "예약하기" }).click()
+  await expect(pressed).toContainText('"when":{"type":"days","days":["금"],"times":["16:00"]}')
+  await expect(pressed).toContainText("이번 주 업무 보고를 만들어 줘.")
+
+  await show(page, { type: "schedule", now: new Date("2026-12-29T18:00").getTime() })
+  await page.locator('[data-slot="schedule-detail"]').getByRole("button", { name: "고치기" }).click()
+  await page.getByLabel("이름").fill("새 이름")
+  await page.getByRole("group", { name: "매주" }).getByRole("button", { name: "금" }).click()
+  await page.getByRole("button", { name: "이 시간 빼기" }).last().click()
+  await page.getByRole("button", { name: "저장" }).click()
+  await expect(pressed).toContainText('"id":"sch_1"')
+  await expect(pressed).toContainText('"name":"새 이름"')
+  await expect(pressed).toContainText('"days":["월","수","금"],"times":["09:00"]')
+  await expect(page.getByText("★", { exact: false })).toHaveCount(0)
 })

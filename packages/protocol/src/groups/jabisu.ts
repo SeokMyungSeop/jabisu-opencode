@@ -139,6 +139,91 @@ export const JabisuWorkroom = Schema.Struct({ directory: Schema.String, name: Sc
 })
 export type JabisuWorkroom = typeof JabisuWorkroom.Type
 
+// When a schedule runs, on this PC's clock: once, on days of the week, on dates of the month (0 is the last day) or
+// every so many minutes. The engine's `ScheduleWhen` checks it.
+const JabisuScheduleDay = Schema.Literals(["월", "화", "수", "목", "금", "토", "일"])
+export const JabisuScheduleWhen = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("once"), at: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("days"),
+    days: Schema.Array(JabisuScheduleDay),
+    times: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("month"),
+    dates: Schema.Array(Schema.Number),
+    times: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("every"),
+    minutes: Schema.Number,
+    from: Schema.optional(Schema.String),
+    to: Schema.optional(Schema.String),
+    days: Schema.optional(Schema.Array(JabisuScheduleDay)),
+  }),
+]).annotate({ identifier: "JabisuScheduleWhen" })
+export type JabisuScheduleWhen = typeof JabisuScheduleWhen.Type
+
+const JabisuScheduleKind = Schema.Literals(["work", "remind"])
+
+export const JabisuScheduleRun = Schema.Struct({
+  id: Schema.Number,
+  // Milliseconds: when it was due, began and ended.
+  due: Schema.Number,
+  started: Schema.Number,
+  ended: Schema.optional(Schema.Number),
+  // `waiting` for the person's approval; `partly` done without what was not approved; `reminded` was only shown.
+  outcome: Schema.Literals(["running", "waiting", "done", "partly", "failed", "stopped", "reminded"]),
+  session: Schema.optional(Schema.String),
+  note: Schema.optional(Schema.String),
+  // US dollars.
+  cost: Schema.Number,
+  // The files it changed whose earlier versions are kept, by their path in the 작업실.
+  changed: Schema.Array(Schema.String),
+}).annotate({ identifier: "JabisuScheduleRun" })
+export type JabisuScheduleRun = typeof JabisuScheduleRun.Type
+
+export const JabisuSchedule = Schema.Struct({
+  id: Schema.String,
+  // `work`: the AI does it in a new conversation; `remind`: only its text is shown.
+  kind: JabisuScheduleKind,
+  name: Schema.String,
+  text: Schema.String,
+  directory: Schema.String,
+  model: Schema.optional(Schema.String),
+  when: JabisuScheduleWhen,
+  // The time in words, such as 평일마다 오전 9시.
+  says: Schema.String,
+  perDay: Schema.Number,
+  status: Schema.Literals(["active", "paused", "done"]),
+  reason: Schema.optional(Schema.String),
+  due: Schema.optional(Schema.Number),
+  // US dollars this month.
+  spent: Schema.Number,
+  // The latest ones, newest first.
+  runs: Schema.Array(JabisuScheduleRun),
+}).annotate({ identifier: "JabisuSchedule" })
+export type JabisuSchedule = typeof JabisuSchedule.Type
+
+export const JabisuScheduleList = Schema.Struct({
+  schedules: Schema.Array(JabisuSchedule),
+  // US dollars all of them cost this month.
+  spent: Schema.Number,
+}).annotate({ identifier: "JabisuScheduleList" })
+export type JabisuScheduleList = typeof JabisuScheduleList.Type
+
+// Something the person should hear of: a reminder, a run that ended, or one that waits for approval.
+export const JabisuScheduleNews = Schema.Struct({
+  schedule: Schema.String,
+  name: Schema.String,
+  kind: JabisuScheduleKind,
+  text: Schema.String,
+  outcome: JabisuScheduleRun.fields.outcome,
+  session: Schema.optional(Schema.String),
+  note: Schema.optional(Schema.String),
+}).annotate({ identifier: "JabisuScheduleNews" })
+export type JabisuScheduleNews = typeof JabisuScheduleNews.Type
+
 export const JabisuGroup = HttpApiGroup.make("server.jabisu")
   .add(
     HttpApiEndpoint.get("jabisu.transcription.get", "/api/jabisu/transcription", {
@@ -340,7 +425,8 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
         OpenApi.annotations({
           identifier: "jabisu.mcp.list",
           summary: "List the MCP servers turned on or off",
-          description: "Return the MCP servers the user turned on or off for every 작업실; others keep their own setting.",
+          description:
+            "Return the MCP servers the user turned on or off for every 작업실; others keep their own setting.",
         }),
       ),
   )
@@ -571,6 +657,114 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
           summary: "Keep attachments in a 작업실",
           description:
             "Copy a message's attachments (file:// paths on this computer or data: URLs) into its 작업실 made with 「새 작업실」, leaving the originals where they were. Files already there are not copied again; other folders take no copies. Returns the names kept.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.get("jabisu.schedule.list", "/api/jabisu/schedule", {
+      query: LocationQuery,
+      success: JabisuScheduleList,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.list",
+          summary: "List schedules",
+          description: "Return what is to be done at set times, with what came of the latest runs and their cost.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("jabisu.schedule.save", "/api/jabisu/schedule", {
+      query: LocationQuery,
+      payload: Schema.Struct({
+        // The schedule to change; a new one without it.
+        id: Schema.optional(Schema.String),
+        kind: JabisuScheduleKind,
+        name: Schema.String,
+        text: Schema.String,
+        when: JabisuScheduleWhen,
+        directory: Schema.String,
+      }),
+      success: JabisuScheduleList,
+      error: InvalidRequestError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.save",
+          summary: "Keep a schedule",
+          description:
+            "Make a schedule or change one. A new one works with the model last used in a conversation; a changed one keeps its own.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("jabisu.schedule.act", "/api/jabisu/schedule/act", {
+      query: LocationQuery,
+      payload: Schema.Struct({
+        id: Schema.String,
+        action: Schema.Literals(["pause", "resume", "now", "stop", "remove"]),
+      }),
+      success: JabisuScheduleList,
+      error: InvalidRequestError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.act",
+          summary: "Pause, resume, run or remove a schedule",
+          description:
+            "Pause or resume a schedule, do it once now, stop the run at work, or remove it. Removing one leaves the conversations and files it made.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("jabisu.schedule.restore", "/api/jabisu/schedule/restore", {
+      query: LocationQuery,
+      payload: Schema.Struct({ run: Schema.Number }),
+      success: Schema.Struct({ files: Schema.Array(Schema.String) }),
+      error: InvalidRequestError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.restore",
+          summary: "Put back the files a run changed",
+          description:
+            "Put the files a run changed back as they were before it. Doing it again brings back what the run made of them.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("jabisu.schedule.continue", "/api/jabisu/schedule/continue", {
+      query: LocationQuery,
+      payload: Schema.Struct({ run: Schema.Number }),
+      success: Schema.Struct({ session: Schema.String }),
+      error: InvalidRequestError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.continue",
+          summary: "Finish what a run left undone",
+          description:
+            "Ask a run's conversation to go on with what was not approved or was cut off, now that the person is there.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("jabisu.schedule.news", "/api/jabisu/schedule/news", {
+      query: LocationQuery,
+      success: Schema.Array(JabisuScheduleNews),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.news",
+          summary: "Take what the person should hear of",
+          description:
+            "Return reminders, ended runs and runs that wait for approval that were not taken before, each once.",
         }),
       ),
   )

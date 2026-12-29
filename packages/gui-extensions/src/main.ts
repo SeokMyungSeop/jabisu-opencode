@@ -15,6 +15,7 @@ import microsoftOffice from "./microsoft-office"
 import documentText from "./document-text"
 import transcription from "./transcription"
 import jiphyeonjeon from "./jiphyeonjeon"
+import schedule from "./schedule"
 import support from "./support"
 import bundledSkills from "./bundled-skills"
 import work from "./work"
@@ -46,6 +47,7 @@ export const builtins = Extension.compose(
   jiphyeonjeon,
   { ...support, main: () => import("./support/main") },
   bundledSkills,
+  schedule,
   work,
   law,
   bring,

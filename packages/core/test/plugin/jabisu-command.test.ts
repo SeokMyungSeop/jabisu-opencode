@@ -35,6 +35,36 @@ describe.skipIf(process.platform !== "win32")("commands that change files", () =
     expect(all.filter((item) => changes(item.command, item)).map((item) => item.command)).toEqual([])
   })
 
+  // A schedule's 작업실 is kept as it was before its first command.
+  test("lets a command write over files in a 작업실 that is kept, and still asks about the rest", async () => {
+    const kept = (command: string) => changes(command, { kept: true })
+    for (const command of [
+      "Copy-Item '목록.csv' '목록_원본.csv' -Force; Get-ChildItem | Select-Object Name,Length",
+      "Copy-Item -Path a.csv -Destination b.csv",
+      "Set-Content -Path a.txt -Value '금액 100원' -Encoding utf8",
+      "Set-Content a.txt 'x'",
+      "Get-Content a.txt | Out-File b.txt",
+      "Add-Content -LiteralPath .\\a.txt -Value 'x'",
+      "New-Item -ItemType File -Force a.txt",
+    ])
+      expect([command, kept(command)]).toEqual([command, false])
+    for (const command of [
+      "Copy-Item a.txt C:\\Users\\me\\Desktop\\a.txt",
+      "Copy-Item a.txt -Destination C:\\Users\\me\\Desktop",
+      "Set-Content -Path C:\\Users\\me\\a.txt -Value 'x'",
+      "Set-Content -Value C:\\work\\a.txt -Path ..\\a.txt",
+      "Get-Item a.txt | Copy-Item",
+      "Remove-Item a.txt",
+      "Move-Item a.txt b.txt",
+      "Copy-Item a.txt b.txt; Remove-Item a.txt",
+      "Clear-Content a.txt",
+    ])
+      expect([command, kept(command)]).toEqual([command, true])
+    // Only what writes is let go: whatever else is asked about is asked about there too.
+    const let_go = (await cases("asks.txt")).filter((item) => !changes(item.command, { ...item, kept: true }))
+    expect(let_go.filter((item) => !/copy|content|out-file|\bac\b|new-item|\bni\b/i.test(item.command))).toEqual([])
+  })
+
   test("follows a command back from a folder outside", () => {
     expect(changes("pushd C:\\Users\\me; dir; popd; 'x' > a.txt")).toBe(false)
     expect(changes("pushd C:\\Users\\me; popd; cd C:\\Users\\me; 'x' > a.txt")).toBe(true)

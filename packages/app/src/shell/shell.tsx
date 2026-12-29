@@ -12,6 +12,7 @@ import { useSettings } from "@/settings/model"
 import { ExtensionServerCover } from "@/runtime/extension/server-shell"
 import { ExtensionSlot } from "@/runtime/extension/render"
 import { JABISU } from "@opencode/ui/logo"
+import { ScheduleNews } from "@/shell/nav/schedule-news"
 import { createWorkroomNavState, WorkroomNav } from "@/shell/nav/workroom-nav"
 
 export default function Layout(props: ParentProps) {
@@ -49,6 +50,10 @@ export default function Layout(props: ParentProps) {
             : "max(0px, calc(8px - var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))",
         }}
       >
+        {/* Schedules run on the PC the desktop app is on. */}
+        <Show when={JABISU && platform.platform === "desktop"}>
+          <ScheduleNews />
+        </Show>
         <Titlebar
           verticalTabs={verticalTabs() ? { mount: state.tabsMount } : undefined}
           nav={mobile() ? undefined : nav}

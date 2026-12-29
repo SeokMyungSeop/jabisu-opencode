@@ -33,7 +33,7 @@ import { VcsHandler } from "./handlers/vcs"
 import { EventFeed } from "./event-feed"
 import { MigrationHandler } from "./handlers/migration"
 import { ConfigHandler } from "./handlers/config"
-import { JabisuHandler, JabisuWorkIndexer } from "./handlers/jabisu"
+import { JabisuHandler, JabisuScheduleRunner, JabisuWorkIndexer } from "./handlers/jabisu"
 
 export const handlers = Layer.mergeAll(
   ServerHandler,
@@ -71,4 +71,6 @@ export const handlers = Layer.mergeAll(
   JabisuHandler.pipe(Layer.provide(LayerNode.compile(FSUtil.node))),
   // 자비수's work index follows the folders the user chose while the server runs.
   JabisuWorkIndexer.pipe(Layer.provide(LayerNode.compile(FSUtil.node))),
+  // And what the user's schedules say is done when its time comes.
+  JabisuScheduleRunner.pipe(Layer.provide(LayerNode.compile(FSUtil.node))),
 )

@@ -354,6 +354,40 @@ export type JabisuWorkroomRoot = { root: string }
 
 export type JabisuWorkroom = { directory: string; name: string }
 
+export type JabisuScheduleWhen =
+  | { type: "once"; at: string }
+  | { type: "days"; days: Array<"월" | "화" | "수" | "목" | "금" | "토" | "일">; times: Array<string> }
+  | { type: "month"; dates: Array<number>; times: Array<string> }
+  | {
+      type: "every"
+      minutes: number
+      from?: string | undefined
+      to?: string | undefined
+      days?: Array<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+    }
+
+export type JabisuScheduleRun = {
+  id: number
+  due: number
+  started: number
+  ended?: number | undefined
+  outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  session?: string | undefined
+  note?: string | undefined
+  cost: number
+  changed: Array<string>
+}
+
+export type JabisuScheduleNews = {
+  schedule: string
+  name: string
+  kind: "work" | "remind"
+  text: string
+  outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  session?: string | undefined
+  note?: string | undefined
+}
+
 export type LocationPublicRef = { directory: AbsolutePath }
 
 export type FileSystemWrite = { path: AbsolutePath }
@@ -915,6 +949,23 @@ export type JabisuWork = {
   saved: Array<JabisuWorkFolder>
   candidates: Array<{ path: string; kind: "downloads" | "messenger" }>
   profile: { path: string; exists: boolean }
+}
+
+export type JabisuSchedule = {
+  id: string
+  kind: "work" | "remind"
+  name: string
+  text: string
+  directory: string
+  model?: string | undefined
+  when: JabisuScheduleWhen
+  says: string
+  perDay: number
+  status: "active" | "paused" | "done"
+  reason?: string | undefined
+  due?: number | undefined
+  spent: number
+  runs: Array<JabisuScheduleRun>
 }
 
 export type SessionMessageLocationSwitched = {
@@ -2104,6 +2155,8 @@ export type FormReplied = {
   location?: LocationRef
   data: { id: FormID; sessionID: string; answer: FormAnswer1 }
 }
+
+export type JabisuScheduleList = { schedules: Array<JabisuSchedule>; spent: number }
 
 export type SessionInboxMove = {
   id: SessionMessageID
@@ -6332,3 +6385,175 @@ export type JabisuWorkroomKeepInput = {
 }
 
 export type JabisuWorkroomKeepOutput = { kept: Array<string> }
+
+export type JabisuScheduleListInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type JabisuScheduleListOutput = JabisuScheduleList
+
+export type JabisuScheduleSaveInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly id?: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["id"]
+  readonly kind: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["kind"]
+  readonly name: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["name"]
+  readonly text: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["text"]
+  readonly when: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["when"]
+  readonly directory: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+  }["directory"]
+}
+
+export type JabisuScheduleSaveOutput = JabisuScheduleList
+
+export type JabisuScheduleActInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly id: { readonly id: string; readonly action: "pause" | "resume" | "now" | "stop" | "remove" }["id"]
+  readonly action: { readonly id: string; readonly action: "pause" | "resume" | "now" | "stop" | "remove" }["action"]
+}
+
+export type JabisuScheduleActOutput = JabisuScheduleList
+
+export type JabisuScheduleRestoreInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly run: { readonly run: number }["run"]
+}
+
+export type JabisuScheduleRestoreOutput = { files: Array<string> }
+
+export type JabisuScheduleContinueInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly run: { readonly run: number }["run"]
+}
+
+export type JabisuScheduleContinueOutput = { session: string }
+
+export type JabisuScheduleNewsInput = {
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+}
+
+export type JabisuScheduleNewsOutput = Array<JabisuScheduleNews>

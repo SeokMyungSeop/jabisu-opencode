@@ -36,6 +36,10 @@ import { McpTurnOn } from "./jabisu/mcp-turn-on.js"
 import { JabisuCommand } from "./jabisu/command.js"
 import { JabisuSafety } from "./jabisu/safety.js"
 import { JabisuWorkflow } from "./jabisu/workflow.js"
+import { ScheduleAlone } from "./jabisu/schedule/alone.js"
+import { ScheduleGuard } from "./jabisu/schedule/guard.js"
+import { ScheduleStore } from "./jabisu/schedule/store.js"
+import { ScheduleTool } from "./jabisu/schedule/tool.js"
 import { Sketchy } from "./jabisu/sketchy.js"
 import { SkillCatalog } from "./jabisu/skill-catalog.js"
 import { SkillTurnOn } from "./jabisu/skill-turn-on.js"
@@ -45,6 +49,7 @@ import { OpenRouter } from "../tool/openrouter.js"
 import { Brought } from "./jabisu/work/brought.js"
 import { WorkProfile } from "./jabisu/work/profile.js"
 import { WorkCard } from "./jabisu/work/card-tool.js"
+import { WorkDay } from "./jabisu/work/day-tool.js"
 import { WorkSearch } from "./jabisu/work/search-tool.js"
 
 // 자비수(諮備秀) ships six of Matt Pocock's skills (mattpocock/skills 1.3.1, MIT — jabisu/LICENSE.mattpocock-skills),
@@ -124,6 +129,10 @@ export const Plugin = define({
         )
     })
 
+    // A schedule's conversation works alone, so it is asked about a few things more, and its files are kept as they were
+    // before the question below is whether a command writes over them.
+    yield* ScheduleGuard.install(ctx, { fs, directory: ctx.location.directory })
+
     // Which commands change files is read from the whole command, since its parts do not say which folder it went to.
     yield* ctx.permission.hook("evaluate", (event) =>
       Effect.sync(() => {
@@ -133,6 +142,17 @@ export const Plugin = define({
           if (!event.resources.some((resource) => JabisuSafety.guarded(resource, event.rules, event.action))) return
           event.effect = "ask"
           event.attended = true
+          return
+        }
+        // The engine tells the AI to keep its scratch files in this folder, which is not the user's.
+        if (
+          event.action === "edit" &&
+          event.effect === "ask" &&
+          event.resources.every((file) => path.isAbsolute(file) && FSUtil.contains(global.tmp, path.resolve(file))) &&
+          event.resources.every((file) => JabisuSafety.asks(file, event.rules))
+        ) {
+          event.effect = "allow"
+          event.attended = false
           return
         }
         if (event.action !== "shell") return
@@ -148,6 +168,7 @@ export const Plugin = define({
         if (!guarded) return
         const { command, workdir, shell } = event.metadata ?? {}
         const change = JabisuCommand.changes(typeof command === "string" ? command : event.resources.join("\n"), {
+          kept: ScheduleAlone.keeps(event.sessionID),
           powershell: typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32",
           directory: typeof workdir === "string" ? workdir : ctx.location.directory,
           inside: (file) =>
@@ -375,6 +396,7 @@ export const Plugin = define({
     yield* ctx.tool.transform((editor) => {
       editor.add(WorkSearch.tool(global))
       editor.add(WorkCard.tool({ fs, global }))
+      editor.add(WorkDay.tool({ global, session: ctx.session }))
     })
 
     // Every session can look up laws in the official database and check the articles an answer cites. A comparison
@@ -482,6 +504,43 @@ export const Plugin = define({
         }),
       ),
     )
+
+    // 「정한 시간에 알아서 일하기」: made from a conversation once the person has seen when, what and at what cost. The
+    // engine's runner does what is due.
+    const schedule = ScheduleTool.tools({
+      store: () => ScheduleStore.open(global),
+      directory: ctx.location.directory,
+      model: (context) =>
+        ctx.session.get({ sessionID: context.sessionID }).pipe(
+          Effect.map((session) => session.model),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      refused: (providerID) =>
+        providerID === FreeConsole.ID
+          ? "무료 콘솔은 여럿이 함께 쓰는 곳이라 저절로 되풀이하는 일은 맡길 수 없어요. 「알려 주기」는 할 수 있고, 일을 맡기려면 다른 AI를 연결해 주세요. (The free console may not run schedules; offer kind remind, or another provider.)"
+          : undefined,
+      ask: (card, context) =>
+        permission
+          .assert({
+            action: ScheduleTool.ACTION,
+            resources: [card.name],
+            save: [],
+            metadata: { schedule: { ...card } },
+            sessionID: context.sessionID,
+            agent: context.agent,
+            source: { type: "tool", messageID: context.messageID, id: context.id },
+          })
+          .pipe(
+            Effect.mapError(
+              (error) => new ToolFailure({ message: "사용자가 예약하지 않기로 했다. (Not scheduled.)", error }),
+            ),
+          ),
+    })
+    yield* ctx.tool.transform((editor) => {
+      editor.add(schedule.add)
+      editor.add(schedule.list)
+      editor.add(schedule.change)
+    })
 
     // The work folder is there from the start, so the user can open it and keep the duty assignment table in it.
     yield* fs

@@ -22,6 +22,9 @@ export function SessionPermissionDock(props: {
     return value
   }
 
+  // 「한 번만 허용」 would say that a schedule runs once.
+  const schedule = () => permissionKind(props.request) === "schedule_add"
+
   return (
     <DockPrompt
       kind="permission"
@@ -30,7 +33,9 @@ export function SessionPermissionDock(props: {
           <span data-slot="permission-icon">
             <Icon name="warning" size="normal" />
           </span>
-          <div data-slot="permission-header-title">{language.t("notification.permission.title")}</div>
+          <div data-slot="permission-header-title">
+            {language.t(schedule() ? "permission.schedule.title" : "notification.permission.title")}
+          </div>
         </div>
       }
       footer={
@@ -38,7 +43,7 @@ export function SessionPermissionDock(props: {
           <div />
           <div data-slot="permission-footer-actions">
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
-              {language.t("ui.permission.deny")}
+              {language.t(schedule() ? "permission.schedule.deny" : "ui.permission.deny")}
             </Button>
             {/* A request with nothing to save would ask again next time, whatever was promised here. */}
             <Show when={props.request.save?.length}>
@@ -52,12 +57,19 @@ export function SessionPermissionDock(props: {
               </Button>
             </Show>
             <Button variant="submit" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
-              {language.t("ui.permission.allowOnce")}
+              {language.t(schedule() ? "permission.schedule.keep" : "ui.permission.allowOnce")}
             </Button>
           </div>
         </>
       }
     >
+      <Show when={props.request.message}>
+        <div data-slot="permission-row">
+          <span data-slot="permission-spacer" aria-hidden="true" />
+          <div data-slot="permission-hint">{props.request.message}</div>
+        </div>
+      </Show>
+
       <Show when={toolDescription()}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />

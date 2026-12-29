@@ -2739,6 +2739,208 @@ export type JabisuWorkroomKeepOperation<E = never> = (
   input: JabisuWorkroomKeepInput,
 ) => Effect.Effect<JabisuWorkroomKeepOutput, E>
 
+export type JabisuScheduleListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type JabisuScheduleListOutput = {
+  readonly schedules: ReadonlyArray<{
+    readonly id: string
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly directory: string
+    readonly model?: string | undefined
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly says: string
+    readonly perDay: number
+    readonly status: "active" | "paused" | "done"
+    readonly reason?: string | undefined
+    readonly due?: number | undefined
+    readonly spent: number
+    readonly runs: ReadonlyArray<{
+      readonly id: number
+      readonly due: number
+      readonly started: number
+      readonly ended?: number | undefined
+      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly session?: string | undefined
+      readonly note?: string | undefined
+      readonly cost: number
+      readonly changed: ReadonlyArray<string>
+    }>
+  }>
+  readonly spent: number
+}
+export type JabisuScheduleListOperation<E = never> = (
+  input?: JabisuScheduleListInput,
+) => Effect.Effect<JabisuScheduleListOutput, E>
+
+export type JabisuScheduleSaveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id?: string | undefined
+  readonly kind: "work" | "remind"
+  readonly name: string
+  readonly text: string
+  readonly when:
+    | { readonly type: "once"; readonly at: string }
+    | {
+        readonly type: "days"
+        readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+        readonly times: ReadonlyArray<string>
+      }
+    | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+    | {
+        readonly type: "every"
+        readonly minutes: number
+        readonly from?: string | undefined
+        readonly to?: string | undefined
+        readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+      }
+  readonly directory: string
+}
+export type JabisuScheduleSaveOutput = {
+  readonly schedules: ReadonlyArray<{
+    readonly id: string
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly directory: string
+    readonly model?: string | undefined
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly says: string
+    readonly perDay: number
+    readonly status: "active" | "paused" | "done"
+    readonly reason?: string | undefined
+    readonly due?: number | undefined
+    readonly spent: number
+    readonly runs: ReadonlyArray<{
+      readonly id: number
+      readonly due: number
+      readonly started: number
+      readonly ended?: number | undefined
+      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly session?: string | undefined
+      readonly note?: string | undefined
+      readonly cost: number
+      readonly changed: ReadonlyArray<string>
+    }>
+  }>
+  readonly spent: number
+}
+export type JabisuScheduleSaveOperation<E = never> = (
+  input: JabisuScheduleSaveInput,
+) => Effect.Effect<JabisuScheduleSaveOutput, E>
+
+export type JabisuScheduleActInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly action: "pause" | "resume" | "now" | "stop" | "remove"
+}
+export type JabisuScheduleActOutput = {
+  readonly schedules: ReadonlyArray<{
+    readonly id: string
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly directory: string
+    readonly model?: string | undefined
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly says: string
+    readonly perDay: number
+    readonly status: "active" | "paused" | "done"
+    readonly reason?: string | undefined
+    readonly due?: number | undefined
+    readonly spent: number
+    readonly runs: ReadonlyArray<{
+      readonly id: number
+      readonly due: number
+      readonly started: number
+      readonly ended?: number | undefined
+      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly session?: string | undefined
+      readonly note?: string | undefined
+      readonly cost: number
+      readonly changed: ReadonlyArray<string>
+    }>
+  }>
+  readonly spent: number
+}
+export type JabisuScheduleActOperation<E = never> = (
+  input: JabisuScheduleActInput,
+) => Effect.Effect<JabisuScheduleActOutput, E>
+
+export type JabisuScheduleRestoreInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly run: number
+}
+export type JabisuScheduleRestoreOutput = { readonly files: ReadonlyArray<string> }
+export type JabisuScheduleRestoreOperation<E = never> = (
+  input: JabisuScheduleRestoreInput,
+) => Effect.Effect<JabisuScheduleRestoreOutput, E>
+
+export type JabisuScheduleContinueInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly run: number
+}
+export type JabisuScheduleContinueOutput = { readonly session: string }
+export type JabisuScheduleContinueOperation<E = never> = (
+  input: JabisuScheduleContinueInput,
+) => Effect.Effect<JabisuScheduleContinueOutput, E>
+
+export type JabisuScheduleNewsInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type JabisuScheduleNewsOutput = ReadonlyArray<{
+  readonly schedule: string
+  readonly name: string
+  readonly kind: "work" | "remind"
+  readonly text: string
+  readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  readonly session?: string | undefined
+  readonly note?: string | undefined
+}>
+export type JabisuScheduleNewsOperation<E = never> = (
+  input?: JabisuScheduleNewsInput,
+) => Effect.Effect<JabisuScheduleNewsOutput, E>
+
 export interface JabisuApi<E = never> {
   readonly transcription: {
     readonly get: JabisuTranscriptionGetOperation<E>
@@ -2770,6 +2972,14 @@ export interface JabisuApi<E = never> {
     readonly rename: JabisuWorkroomRenameOperation<E>
     readonly release: JabisuWorkroomReleaseOperation<E>
     readonly keep: JabisuWorkroomKeepOperation<E>
+  }
+  readonly schedule: {
+    readonly list: JabisuScheduleListOperation<E>
+    readonly save: JabisuScheduleSaveOperation<E>
+    readonly act: JabisuScheduleActOperation<E>
+    readonly restore: JabisuScheduleRestoreOperation<E>
+    readonly continue: JabisuScheduleContinueOperation<E>
+    readonly news: JabisuScheduleNewsOperation<E>
   }
 }
 
