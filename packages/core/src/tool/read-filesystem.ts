@@ -344,19 +344,21 @@ const document = Effect.fnUntraced(function* (
  */
 const wrapped = (line: string) => {
   const pieces: string[] = []
-  let rest = line
-  while (rest.length > MAX_LINE_LENGTH) {
-    const head = rest.slice(0, MAX_LINE_LENGTH)
+  let from = 0
+  let mark = ""
+  while (mark.length + line.length - from > MAX_LINE_LENGTH) {
+    const head = mark + line.slice(from, from + MAX_LINE_LENGTH - mark.length)
     // After a paragraph of a cell, else a sentence, else a word, unless that leaves less than half.
     const end = ["<br>", ". ", " "]
-      .map((mark) => head.lastIndexOf(mark) + mark.length)
+      .map((pause) => head.lastIndexOf(pause) + pause.length)
       .find((place) => place > MAX_LINE_LENGTH / 2)
     // A letter of two halves stays whole.
     const cut = end ?? MAX_LINE_LENGTH - (/[\ud800-\udbff]$/.test(head) ? 1 : 0)
-    pieces.push(rest.slice(0, cut))
-    rest = CONTINUED + rest.slice(cut)
+    pieces.push(head.slice(0, cut))
+    from += cut - mark.length
+    mark = CONTINUED
   }
-  return [...pieces, rest]
+  return [...pieces, mark + line.slice(from)]
 }
 
 // Text that stands for a file's content, such as a converted document or a transcript, pages like a whole text file.
