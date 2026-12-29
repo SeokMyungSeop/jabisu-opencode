@@ -181,6 +181,12 @@ export const read = Effect.fn("ReadTool.read")(function* (
   const format = DocumentText.detect(input, first.bytes)
   if (format !== undefined) return yield* document(files, input, resource, first, format, page)
 
+  const old = first.info.size <= DocumentText.MAX_DOCUMENT_BYTES ? DocumentText.oldText(first.bytes) : undefined
+  if (old) {
+    const whole = first.bytes.length >= first.info.size ? first.bytes : (yield* readFile(files, input, resource)).bytes
+    return yield* textDocument(input, resource, DocumentText.oldText(whole)?.text ?? old.text, old.label, page)
+  }
+
   const paged = first.info.size > MAX_READ_BYTES || page.offset !== undefined || page.limit !== undefined
   if (!paged) {
     if (first.bytes.includes(0)) return yield* new BinaryFileError({ resource })

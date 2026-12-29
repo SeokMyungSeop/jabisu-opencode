@@ -1,6 +1,7 @@
 export * as DocumentText from "./document-text.js"
 
 import { Parser } from "htmlparser2"
+import type { CellObject, WorkBook, WorkSheet } from "xlsx"
 
 // Converts office and Hangul documents to Markdown-like text. It uses only web platform APIs, so the read tool and
 // the app's file preview share one converter.
@@ -10,8 +11,36 @@ export type Format = "docx" | "pptx" | "hwpx" | "sheet" | "hwp" | "doc" | "ppt"
 /** An expected reason a document has no readable text, reported as its own message. */
 export class Unreadable extends Error {}
 
+/**
+ * What a plain text file says when it is in an older encoding than UTF-8, and which one that is. Notepad's and Excel's
+ * older Korean files, such as a CSV saved from Excel, are in code page 949, and a file saved as 유니코드 starts with a
+ * mark that says it is UTF-16. A letter cut in two, as some programs leave at the end of a field, breaks in either, so
+ * the one with fewer broken letters is right.
+ */
+export function oldText(bytes: Uint8Array) {
+  const wide =
+    bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff && "utf-16be"
+  if (wide) return { label: "UTF-16 text file", text: new TextDecoder(wide).decode(bytes) }
+  if (bytes.includes(0) || isUtf8(bytes)) return undefined
+  const broken = (text: string) => text.split("\ufffd").length
+  const text = new TextDecoder("euc-kr").decode(bytes)
+  return broken(text) < broken(new TextDecoder().decode(bytes)) ? { label: "code page 949 text file", text } : undefined
+}
+
+/** Whether bytes are UTF-8 as far as they go; a last letter cut in two by the end of a chunk is. */
+function isUtf8(bytes: Uint8Array) {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Converters hold the whole file, and each decompressed part, in memory.
 export const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
+// A workbook of a few megabytes unpacks to far more: 150,000 rows of 14 cells to some 80 MiB.
+const MAX_SHEET_BYTES = 512 * 1024 * 1024
 
 export const LABELS = {
   docx: "Word document",
@@ -77,7 +106,7 @@ export async function sniff(bytes: Uint8Array): Promise<Format | undefined> {
     return
   }
   if (!startsWith(bytes, COMPOUND_MAGIC)) return
-  const streams = await compound(bytes)
+  const { streams } = compound(bytes)
   if (streams.has("/FileHeader")) return "hwp"
   if (streams.has("/WordDocument")) return "doc"
   if (streams.has("/PowerPoint Document")) return "ppt"
@@ -95,26 +124,119 @@ export async function text(format: Format, bytes: Uint8Array) {
   }
   if (format === "docx" || format === "pptx" || format === "hwpx")
     throw new Unreadable("it is password-protected (encrypted)")
-  const streams = await compound(bytes)
-  if (format === "hwp") return hwp(streams)
-  if (format === "doc") return doc(streams)
-  return ppt(streams)
+  const { streams, damaged } = compound(bytes)
+  if (streams.has("/EncryptedPackage")) throw new Unreadable("it is password-protected (encrypted)")
+  const read: string = format === "hwp" ? hwp(streams) : format === "doc" ? doc(streams) : ppt(streams)
+  return damaged && !read.endsWith(DAMAGED) ? `${read}\n\n${DAMAGED}` : read
 }
 
-// Stream paths without the root entry's name, such as "/BodyText/Section0".
-async function compound(bytes: Uint8Array) {
-  const { CFB } = await import("xlsx")
-  // SheetJS types its CFB reader as `any`; these are the parts of its container this module reads. Its contents are
-  // Node buffers or plain arrays, depending on the runtime.
-  const container: { readonly FullPaths: string[]; readonly FileIndex: { readonly content?: ArrayLike<number> }[] } =
-    CFB.read(bytes, { type: "array" })
-  return new Map(
-    container.FullPaths.flatMap((name, index) => {
-      const content = container.FileIndex[index].content
-      if (!content || content.length === 0) return []
-      return [[name.slice(name.indexOf("/")), content instanceof Uint8Array ? content : Uint8Array.from(content)]]
-    }),
-  )
+// A compound file is a small disk: a table says which sector follows which, and a directory which streams there are.
+// SheetJS's reader of it never ends on some damaged ones, so this one follows no chain for longer than the file is.
+const NO_SECTOR = 0xfffffffa
+
+/** The streams of a compound file by their path, such as "/BodyText/Section0", and whether some are cut short. */
+function compound(bytes: Uint8Array) {
+  const data = view(bytes)
+  const streams = new Map<string, Uint8Array>()
+  if (bytes.length < 512) throw new Unreadable("it is damaged")
+  const [sector, small] = [1 << data.getUint16(30, true), 1 << data.getUint16(32, true)]
+  if ((sector !== 512 && sector !== 4096) || small !== 64) throw new Unreadable("it is damaged")
+  const count = Math.ceil(bytes.length / sector) - 1
+  const at = (id: number) => (id + 1) * sector
+  let damaged = false
+
+  // The sectors that hold the table itself: the first 109 stand in the header, the rest in a chain of their own.
+  const held: number[] = []
+  const hold = (offset: number, entries: number) => {
+    for (let index = 0; index < entries && offset + index * 4 + 4 <= bytes.length; index++) {
+      const id = data.getUint32(offset + index * 4, true)
+      if (id < count) held.push(id)
+    }
+  }
+  hold(76, 109)
+  for (let id = data.getUint32(68, true), left = count; id < count && left > 0; left--) {
+    hold(at(id), sector / 4 - 1)
+    id = at(id) + sector <= bytes.length ? data.getUint32(at(id) + sector - 4, true) : NO_SECTOR
+  }
+  const table = new Uint32Array((held.length * sector) / 4).fill(NO_SECTOR)
+  held.forEach((id, index) => {
+    for (let entry = 0; entry < sector / 4 && at(id) + entry * 4 + 4 <= bytes.length; entry++)
+      table[(index * sector) / 4 + entry] = data.getUint32(at(id) + entry * 4, true)
+  })
+
+  /** What a chain of sectors holds, up to a size; shorter when the chain breaks off. */
+  const follow = (
+    first: number,
+    next: Uint32Array,
+    source: Uint8Array,
+    start: (id: number) => number,
+    unit: number,
+    size: number,
+  ) => {
+    const wanted = Math.min(size, source.length)
+    const output = new Uint8Array(wanted)
+    let length = 0
+    for (let id = first, left = next.length; id < next.length && length < wanted && left > 0; id = next[id], left--) {
+      const piece = source.subarray(start(id), Math.min(start(id) + unit, start(id) + wanted - length))
+      if (piece.length === 0) break
+      output.set(piece, length)
+      length += piece.length
+    }
+    return output.subarray(0, length)
+  }
+  const large = (first: number, size: number) => follow(first, table, bytes, at, sector, size)
+
+  const directory = large(data.getUint32(48, true), bytes.length)
+  const entries = Array.from({ length: Math.floor(directory.length / 128) }, (_, index) => {
+    const entry = directory.subarray(index * 128, index * 128 + 128)
+    const values = view(entry)
+    const letters = Math.min(64, values.getUint16(64, true))
+    return {
+      name: UTF16.decode(entry.subarray(0, Math.max(0, letters - 2))),
+      type: entry[66],
+      beside: [values.getUint32(68, true), values.getUint32(72, true)],
+      child: values.getUint32(76, true),
+      first: values.getUint32(116, true),
+      size: values.getUint32(120, true),
+    }
+  })
+  const root = entries.find((entry) => entry.type === 5)
+  const smallTable = large(data.getUint32(60, true), bytes.length)
+  const smallNext = new Uint32Array(Math.floor(smallTable.length / 4))
+  for (let index = 0; index < smallNext.length; index++) smallNext[index] = view(smallTable).getUint32(index * 4, true)
+  const smalls = root ? large(root.first, root.size) : new Uint8Array()
+
+  const seen = new Set<number>()
+  const take = (index: number, folder: string) => {
+    const entry = entries[index]
+    if (!entry || entry.type !== 2 || entry.size === 0 || streams.has(`${folder}/${entry.name}`)) return
+    const content =
+      entry.size < data.getUint32(56, true)
+        ? follow(entry.first, smallNext, smalls, (id) => id * small, small, entry.size)
+        : large(entry.first, entry.size)
+    if (content.length < entry.size) damaged = true
+    if (content.length) streams.set(`${folder}/${entry.name}`, content)
+  }
+  const walk = (first: number, folder: string) => {
+    const waiting = [first]
+    for (let index = waiting.pop(); index !== undefined; index = waiting.pop()) {
+      const entry = entries[index]
+      if (!entry || seen.has(index)) continue
+      seen.add(index)
+      waiting.push(...entry.beside)
+      take(index, folder)
+      if (entry.type === 1) walk(entry.child, `${folder}/${entry.name}`)
+    }
+  }
+  if (root) walk(root.child, "")
+  // What the directory's own links no longer reach is still there under its name.
+  entries.forEach((entry, index) => {
+    if (entry.type !== 2 || entry.size === 0 || seen.has(index)) return
+    damaged = true
+    take(index, "")
+  })
+  if (streams.size === 0) throw new Unreadable("it is damaged")
+  return { streams, damaged }
 }
 
 /** Text SheetJS read a byte at a time, as it does newer comments, put back together; any other text as it is. */
@@ -127,46 +249,120 @@ function utf8(text: string) {
   }
 }
 
+type SheetCell = CellObject & { readonly c?: readonly { readonly t?: string }[] }
+
 async function sheet(bytes: Uint8Array) {
   const { CFB, read, utils } = await import("xlsx")
-  const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes) : undefined
-  // SheetJS unzips by itself and never ends on some damaged files, so it is given those unzipped, as far as they go.
-  const repaired = () => {
-    const container = CFB.utils.cfb_new({ fileType: "zip" })
-    for (const [name, content] of archive?.parts() ?? []) CFB.utils.cfb_add(container, `/${name}`, content)
-    return new Uint8Array(CFB.write(container, { type: "buffer", fileType: "zip" }))
+  const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes, MAX_SHEET_BYTES) : undefined
+  const old = startsWith(bytes, COMPOUND_MAGIC) ? compound(bytes) : undefined
+  if (old?.streams.has("/EncryptedPackage")) throw new Unreadable("it is password-protected (encrypted)")
+  // An old workbook is a stream in its container, which SheetJS takes as it is.
+  const book = [...(old?.streams ?? [])].find(([name]) => /^\/(?:workbook|book)$/i.test(name))?.[1]
+  if (book && (book[0] !== 0x09 || book[1] > 0x08)) throw new Unreadable("it is damaged")
+  // SheetJS never ends on some containers that are not as they say, so one goes to it packed anew with what was read.
+  const repacked = async (lost: readonly string[]) => {
+    const container = CFB.utils.cfb_new(archive ? { fileType: "zip" } : {})
+    if (archive) for await (const [name, content] of archive.parts()) CFB.utils.cfb_add(container, `/${name}`, content)
+    for (const [name, content] of old?.streams ?? []) CFB.utils.cfb_add(container, name, content)
+    for (const name of lost) CFB.utils.cfb_add(container, `/${name}`, new TextEncoder().encode("<none/>"))
+    return new Uint8Array(CFB.write(container, { type: "buffer", ...(archive ? { fileType: "zip" } : {}) }))
   }
-  // Number format 14 is the reader's locale short date, which SheetJS would print as US m/d/yy.
-  const workbook = read(archive && !archive.whole() ? repaired() : bytes, {
-    type: "array",
-    dense: true,
-    dateNF: "yyyy-mm-dd",
-    cellFormula: false,
-    cellHTML: false,
-    bookVBA: false,
-  })
-  const sheets = workbook.SheetNames.map((name, index) => {
-    const hidden = workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""
-    const csv = utils.sheet_to_csv(workbook.Sheets[name], { blankrows: false, strip: true }).trimEnd()
-    const rows: readonly (readonly ({ readonly c?: readonly { readonly t?: string }[] } | undefined)[] | undefined)[] =
-      workbook.Sheets[name]["!data"] ?? []
-    const comments = rows.flatMap((row, r) =>
-      (row ?? []).flatMap((cell, c) =>
-        (cell?.c ?? []).flatMap((comment) => {
-          const text =
-            comment.t &&
-            utf8(comment.t)
-              .trim()
-              .replace(/\s*\n\s*/g, " ")
-          return text ? [`- ${utils.encode_cell({ r, c })}: ${text}`] : []
+  const whole = archive ? await archive.whole() : !old?.damaged
+  const open = async (lost: readonly string[]): Promise<{ workbook: WorkBook; damaged: boolean }> => {
+    const content = book ?? (whole && !lost.length ? bytes : await repacked(lost))
+    try {
+      const { value, bounded } = withBoundedReads(() =>
+        read(content, {
+          type: book ? "buffer" : "array",
+          dense: true,
+          // Number format 14 is the reader's locale short date, which SheetJS would print as US m/d/yy.
+          dateNF: "yyyy-mm-dd",
+          cellFormula: false,
+          cellHTML: false,
+          bookVBA: false,
         }),
-      ),
-    )
-    return [`## Sheet: ${name}${hidden}`, csv || "(empty)", ...(comments.length ? ["### 메모", ...comments] : [])].join(
-      "\n",
-    )
+      )
+      return { workbook: value, damaged: bounded || lost.length > 0 || !!old?.damaged || !!archive?.damaged() }
+    } catch (error) {
+      // It gives the whole workbook up for one part that is not there, such as its styles.
+      // What it says of a damaged record it throws as plain text.
+      if (typeof error === "string") throw new Unreadable("it is damaged")
+      const name = error instanceof Error ? /^Cannot find file (.+) in zip$/.exec(error.message)?.[1] : undefined
+      if (!name || lost.includes(name)) throw error
+      return open([...lost, name])
+    }
+  }
+  const { workbook, damaged } = await open([])
+  const sheets = workbook.SheetNames.map((name, index) => {
+    const title = `## Sheet: ${name}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`
+    const content: WorkSheet | undefined = workbook.Sheets[name]
+    if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
+    const first = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
+    const rows: string[] = []
+    const comments: string[] = []
+    // Only the rows and cells there are: SheetJS's own text goes over each cell between the first and the last, and two
+    // far apart make billions of them.
+    const cells: readonly (readonly SheetCell[])[] = content["!data"] ?? []
+    cells.forEach((row, r) => {
+      const texts: string[] = []
+      row?.forEach((cell, c) => {
+        for (const comment of cell.c ?? []) {
+          const text = utf8(comment.t ?? "")
+            .trim()
+            .replace(/\s*\n\s*/g, " ")
+          if (text) comments.push(`- ${utils.encode_cell({ r, c })}: ${text}`)
+        }
+        if (cell.v === undefined || cell.v === null || c < first) return
+        const text = utils.format_cell(cell)
+        texts[c - first] = /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+      })
+      while (texts.length && !texts[texts.length - 1]) texts.length--
+      if (texts.length) rows.push(Array.from(texts, (text) => text ?? "").join(","))
+    })
+    const text = rows.join("\n").trimEnd() || (damaged ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
+    return [title, text, ...(comments.length ? ["### 메모", ...comments] : [])].join("\n")
   })
-  return [...sheets, ...(archive?.damaged() ? [DAMAGED] : [])].join("\n\n")
+  return [...sheets, ...(damaged ? [DAMAGED] : [])].join("\n\n")
+}
+
+type SheetRecord = Uint8Array & { l: number }
+type ReadShift = (this: SheetRecord, size: number, kind?: string) => unknown
+
+/**
+ * Runs SheetJS with nothing it reads going past the end of its record. In a damaged file a count or the length of a text
+ * may be missing or billions, and SheetJS counts up or down to it whatever it is, for ever when it is no number. It puts
+ * its reader on each record by assignment, so a setter all of them inherit can stand in between; nothing else runs until
+ * the call is over and it is gone.
+ */
+function withBoundedReads<Value>(run: () => Value) {
+  let bounded = false
+  Object.defineProperty(Uint8Array.prototype, "read_shift", {
+    configurable: true,
+    set(this: SheetRecord, read: ReadShift) {
+      const value: ReadShift = function (size, kind) {
+        const left = Math.max(0, this.length - this.l)
+        // Without a kind, or with one of a letter, it is a number of so many bytes. Some sound records are a number or
+        // two short of what SheetJS looks for, so only a text tells of damage.
+        if (kind === undefined || kind.length < 2) {
+          if (Math.abs(size) <= left) return read.call(this, size, kind)
+          this.l = this.length
+          return 0
+        }
+        if (kind === "cstr" || kind === "_wstr" ? this.indexOf(0, this.l) >= 0 : size >= 0 && size <= left)
+          return read.call(this, size, kind)
+        bounded = true
+        if (kind !== "cstr" && kind !== "_wstr") return read.call(this, size > left ? left : 0, kind)
+        this.l = this.length
+        return ""
+      }
+      Object.defineProperty(this, "read_shift", { configurable: true, writable: true, value })
+    },
+  })
+  try {
+    return { value: run(), bounded }
+  } finally {
+    delete (Uint8Array.prototype as { read_shift?: ReadShift }).read_shift
+  }
 }
 
 // Office Open XML
@@ -208,11 +404,22 @@ async function docx(archive: Zip) {
       all.get(id) ? [`${noteMark(kind, index + 1)}: ${all.get(id)!.replace(/\s*\n\s*/g, " ")}`] : [],
     )
   }
-  // First, even and other pages each have a header of their own, often the same one, and often a page number alone.
+  // First, even and other pages may each have a header of their own, which shows only when the document says so.
+  const links = await relationships(archive, "word/document.xml")
+  const even = docxOn(first((await archive.xml("word/settings.xml")) ?? EMPTY, "w:settings", "w:evenAndOddHeaders"))
+  const pages = descendants(body, "w:sectPr")
   const repeated = async (type: "header" | "footer") => {
-    const targets = relations.flatMap((relation) => (relation.type.endsWith(`/${type}`) ? [relation.target] : []))
-    const texts = await Promise.all(targets.map(async (target) => said((await archive.xml(target)) ?? EMPTY)))
-    return [...new Set(texts.filter((text) => !PAGE_NUMBER.test(text)))]
+    const shown = pages.flatMap((page) =>
+      elements(page, `w:${type}Reference`).filter((reference) => {
+        const kind = reference.attributes["w:type"]
+        return kind === "even" ? even : kind === "first" ? docxOn(first(page, "w:titlePg")) : true
+      }),
+    )
+    const targets = new Set(shown.flatMap((reference) => links.get(reference.attributes["r:id"])?.target ?? []))
+    const texts = await Promise.all(
+      [...targets].map(async (target) => withoutPages(said(markPages((await archive.xml(target)) ?? EMPTY)))),
+    )
+    return [...new Set(texts.filter(Boolean))]
   }
 
   return lines([
@@ -233,12 +440,40 @@ async function docx(archive: Zip) {
   ])
 }
 
+/** A header with a mark in each paragraph a page's number is worked out in. */
+function markPages(node: Element): Element {
+  if (node.name === "w:p") {
+    const codes = [
+      ...descendants(node, "w:fldSimple").map((field) => field.attributes["w:instr"] ?? ""),
+      descendants(node, "w:instrText")
+        .flatMap((code) => code.children.filter((child) => typeof child === "string"))
+        .join(""),
+    ]
+    if (codes.some((code) => /\b(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(code)))
+      return { ...node, children: [...node.children, { name: "w:t", attributes: {}, children: [PAGE_MARK] }] }
+  }
+  return { ...node, children: node.children.map((child) => (typeof child === "string" ? child : markPages(child))) }
+}
+
 type NoteKind = "footnote" | "endnote"
 
 const noteMark = (kind: NoteKind, number: number) => `[^${kind === "endnote" ? "e" : ""}${number}]`
 
-/** Nothing, or no more than a page's number, such as - 3 - or 3 / 12쪽. */
-const PAGE_NUMBER = /^[-–—\s]*(?:\d{1,4}(?:\s*[/of-]+\s*\d{1,4})?)?[-–—\s]*(?:쪽|페이지)?$/
+// A page's number in a header comes from a field; a number typed there, such as a year, is what the document says.
+const PAGE_FIELD = /^\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i
+const PAGE_MARK = "\ufdd4"
+/** No more than a page's number, such as - 3 - or 3 / 12쪽, once its mark is gone. */
+const PAGE_NUMBER =
+  /^[-–—\s]*(?:제?\s*\d{1,4}\s*(?:쪽|페이지|면)?(?:\s*(?:[/-]|of)\s*\d{1,4})?)?\s*(?:쪽|페이지|면)?[-–—\s]*$/
+
+/** The lines of a header but for those that are a page's number. */
+const withoutPages = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => !line.includes(PAGE_MARK) || !PAGE_NUMBER.test(line.replaceAll(PAGE_MARK, "").trim()))
+    .join("\n")
+    .replaceAll(PAGE_MARK, "")
+    .trim()
 
 // What a document says outside its body, under a heading of its own after it.
 const section = (title: string, content: readonly string[]) => (content.length ? ["", `### ${title}`, ...content] : [])
@@ -258,7 +493,7 @@ function docxBlocks(node: Element, reader: DocxReader): string[] {
             .filter((row) => !first(row, "w:trPr", "w:del"))
             .map((row) =>
               elements(row, "w:tc").flatMap((cell) => {
-                const span = Number(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"] ?? 1)
+                const span = within(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"], MAX_COLUMNS) ?? 1
                 const down = first(cell, "w:tcPr", "w:vMerge")
                 const content =
                   down && down.attributes["w:val"] !== "restart"
@@ -306,12 +541,14 @@ function docxInline(numbered: Record<NoteKind, string[]>): Inline {
     return noteMark(kind, numbered[kind].push(node.attributes["w:id"] ?? ""))
   }
   /** A part of a formula by its element's name, in brackets where it is more than one number or name. */
-  const part =
-    (node: Element) =>
-    (name: string, whole = false) => {
-      const text = inline(first(node, name) ?? EMPTY, rules).trim()
-      return whole || /^(?:[\p{L}\p{N}.,]*|\([^()]*\))$/u.test(text) ? text : `(${text})`
-    }
+  const part = (node: Element): MathPart =>
+    Object.assign(
+      (name: string, whole = false) => {
+        const text = inline(first(node, name) ?? EMPTY, rules).trim()
+        return whole || /^(?:[\p{L}\p{N}.,]*|\([^()]*\))$/u.test(text) ? text : `(${text})`
+      },
+      { all: (from: Element, name: string) => elements(from, name).map((item) => inline(item, rules).trim()) },
+    )
   const rules: Inline = {
     text: new Set(["w:t", "m:t"]),
     breaks: {
@@ -343,7 +580,11 @@ function docxInline(numbered: Record<NoteKind, string[]>): Inline {
   return rules
 }
 
-type MathPart = (name: string, whole?: boolean) => string
+type MathPart = {
+  (name: string, whole?: boolean): string
+  /** Each of a shape's parts of one name, as they are. */
+  readonly all: (node: Element, name: string) => readonly string[]
+}
 
 // How the shapes of a formula are written on one line.
 const MATH: readonly (readonly [name: string, say: (part: MathPart, node: Element) => string])[] = [
@@ -360,7 +601,26 @@ const MATH: readonly (readonly [name: string, say: (part: MathPart, node: Elemen
       return `${sign}${range && `[${range}]`}(${part("m:e", true)})`
     },
   ],
-  ["m:d", (part) => `(${part("m:e", true)})`],
+  [
+    "m:d",
+    (part, node) => {
+      const [open, close, apart] = ["m:begChr", "m:endChr", "m:sepChr"].map(
+        (name) => first(node, "m:dPr", name)?.attributes["m:val"],
+      )
+      return `${open ?? "("}${part.all(node, "m:e").join(` ${apart ?? "|"} `)}${close ?? ")"}`
+    },
+  ],
+  ["m:eqArr", (part, node) => part.all(node, "m:e").join("; ")],
+  [
+    "m:m",
+    (part, node) =>
+      `[${elements(node, "m:mr")
+        .map((row) => part.all(row, "m:e").join(", "))
+        .join("; ")}]`,
+  ],
+  ["m:func", (part) => `${part("m:fName", true)}(${part("m:e", true)})`],
+  ["m:limLow", (part) => `${part("m:e", true)}[${part("m:lim", true)}]`],
+  ["m:limUpp", (part) => `${part("m:e", true)}[${part("m:lim", true)}]`],
 ]
 
 /** An on-off property, which is on when it is there and says nothing else. */
@@ -489,36 +749,70 @@ async function charts(archive: Zip, relations: readonly Relation[]) {
             all[index] = inline(first(point, "c:v") ?? EMPTY, CHART_INLINE, true).trim()
           return all
         }, [])
-      const series = descendants(root, "c:ser").map((item) => ({
-        name: points(first(item, "c:tx")).join(" "),
-        labels: points(first(item, "c:cat") ?? first(item, "c:xVal")),
-        values: points(first(item, "c:val") ?? first(item, "c:yVal")),
+      // Labels in tiers, such as quarters under years, keep each tier apart, the innermost first; an outer one stands
+      // for all that follow until the next.
+      const labels = (node: Element | undefined) => {
+        const tiers = (node ? descendants(node, "c:lvl") : []).map(points)
+        if (tiers.length < 2) return points(node)
+        return Array.from(tiers[0], (label, index) =>
+          [...tiers.slice(1).toReversed(), [label]]
+            .map((tier) => tier.slice(0, index + 1).findLast(Boolean) ?? "")
+            .filter(Boolean)
+            .join(" "),
+        )
+      }
+      const all = descendants(root, "c:ser")
+      const title = descendants(root, "c:title").flatMap((node) => drawing(node))[0] ?? ""
+      const heading = ["", `### 차트${title ? `: ${title}` : ""}`]
+      const names = all.map((item) => points(first(item, "c:tx")).join(" "))
+      // Each group of a scattering of points has places of its own.
+      if (all.some((item) => first(item, "c:xVal"))) {
+        const rows = all.flatMap((item, at) => {
+          const [across, up] = [points(first(item, "c:xVal")), points(first(item, "c:yVal"))]
+          return Array.from({ length: Math.max(across.length, up.length) }, (_, index) => [
+            names[at],
+            across[index] ?? "",
+            up[index] ?? "",
+          ])
+        })
+        return rows.length ? [...heading, table([["", "가로", "세로"], ...rows])] : []
+      }
+      const series = all.map((item) => ({
+        labels: labels(first(item, "c:cat")),
+        values: points(first(item, "c:val")),
         // Labels that are dates are kept as the number of days Excel counts.
-        dates: descendants(first(item, "c:cat") ?? EMPTY, "c:formatCode").some((node) =>
-          /[ymd]/i.test(inline(node, CHART_INLINE, true)),
+        date: dateFormat(
+          descendants(first(item, "c:cat") ?? EMPTY, "c:formatCode").map((node) => inline(node, CHART_INLINE, true))[0],
         ),
       }))
-      const length = Math.max(0, ...series.flatMap((item) => [item.labels.length, item.values.length]))
       if (series.every((item) => item.values.length === 0)) return []
-      const title = descendants(root, "c:title").flatMap((node) => drawing(node))[0] ?? ""
+      const length = Math.max(0, ...series.flatMap((item) => [item.labels.length, item.values.length]))
       const named = series.find((item) => item.labels.length)
       const label = (index: number) => {
         const text = named?.labels[index] ?? ""
-        return named?.dates && /^\d+(?:\.0*)?$/.test(text)
-          ? new Date(Date.UTC(1899, 11, 30 + Number(text))).toISOString().slice(0, 10)
-          : text
+        return named?.date && /^\d{1,7}(?:\.0*)?$/.test(text) ? named.date(Number(text)) : text
       }
       return [
-        "",
-        `### 차트${title ? `: ${title}` : ""}`,
+        ...heading,
         table([
-          ["", ...series.map((item) => item.name)],
+          ["", ...names],
           ...Array.from({ length }, (_, index) => [label(index), ...series.map((item) => item.values[index] ?? "")]),
         ]),
       ]
     }),
   )
   return rendered.flat()
+}
+
+/** How a number format writes a count of days, when it writes a date; colours and quoted words are not its letters. */
+function dateFormat(code: string | undefined) {
+  const letters = (code ?? "").split(";")[0].replace(/\[[^\]]*\]|"[^"]*"|\\.|[_*]./g, "")
+  if (!/[ymd]/i.test(letters) || /general/i.test(letters)) return undefined
+  const [year, month, day] = [/y/i, /m/i, /d/i].map((letter) => letter.test(letters))
+  return (days: number) => {
+    const date = new Date(Date.UTC(1899, 11, 30 + days)).toISOString()
+    return day ? date.slice(0, 10) : year ? date.slice(0, month ? 7 : 4) : `${Number(date.slice(5, 7))}월`
+  }
 }
 
 const MAX_POINTS = 10_000
@@ -605,11 +899,13 @@ function hwpxTable(node: Element) {
   for (const row of elements(node, "hp:tr"))
     for (const cell of elements(row, "hp:tc")) {
       const address = first(cell, "hp:cellAddr")?.attributes
-      const rowIndex = Number(address?.rowAddr ?? grid.length)
+      const rowIndex = within(address?.rowAddr, MAX_ROWS) ?? grid.length
       grid[rowIndex] ??= []
-      grid[rowIndex][Number(address?.colAddr ?? grid[rowIndex].length)] = hwpxBlocks(cell).filter(Boolean).join("\n")
+      const column = within(address?.colAddr, MAX_COLUMNS) ?? grid[rowIndex].length
+      grid[rowIndex][column] = hwpxBlocks(cell).filter(Boolean).join("\n")
     }
-  return table(Array.from(grid, (row) => Array.from(row ?? [], (cell) => cell ?? "")))
+  // Rows no cell stands in are holes, which a filter leaves out.
+  return table(grid.filter(() => true).map((row) => Array.from(row, (cell) => cell ?? "")))
 }
 
 const HWPX_INLINE: Inline = {
@@ -635,7 +931,7 @@ const HWP_CHARACTERS = new Map([
   [31, " "],
 ])
 
-async function hwp(streams: Map<string, Uint8Array>) {
+function hwp(streams: Map<string, Uint8Array>) {
   const header = streams.get("/FileHeader")
   if (!header || header.length < 40 || !startsWith(header, HWP_MAGIC))
     throw new Unreadable("it is not a valid HWP document")
@@ -664,7 +960,9 @@ function hwpSection(data: Uint8Array) {
   const tables: { level: number; grid: string[][][]; cell?: string[] }[] = []
   const target = () => tables.at(-1)?.cell ?? output
   const close = () => {
-    const rows = Array.from(tables.pop()?.grid ?? [], (row) => Array.from(row ?? [], (cell) => (cell ?? []).join("\n")))
+    const rows = (tables.pop()?.grid ?? [])
+      .filter(() => true)
+      .map((row) => Array.from(row, (cell) => (cell ?? []).join("\n")))
     // A table inside a cell keeps its rows on separate lines of that cell.
     target().push(tables.length === 0 ? table(rows) : rows.map((row) => row.join(" | ")).join("\n"))
   }
@@ -677,7 +975,7 @@ function hwpSection(data: Uint8Array) {
       const row = body.getUint16(10, true)
       const cell: string[] = []
       current.grid[row] ??= []
-      current.grid[row][body.getUint16(8, true)] = cell
+      current.grid[row][within(body.getUint16(8, true), MAX_COLUMNS) ?? current.grid[row].length] = cell
       current.cell = cell
     }
     if (record.tag === HWPTAG_PARA_TEXT) target().push(hwpText(record.body).trimEnd())
@@ -789,7 +1087,9 @@ function doc(streams: Map<string, Uint8Array>) {
         .filter(({ from, to }) => from < end && to > offset)
         .reduce((text, { from, to }) => {
           const [start, stop] = [Math.max(0, (from - offset) / size), Math.min(length, (to - offset) / size)]
-          return text.slice(0, start) + "\x00".repeat(stop - start) + text.slice(stop)
+          // A row deleted with its text still ends, or it would run into the next one.
+          const deleted = text.slice(start, stop).replace(new RegExp(`[^${ROW_END}]`, "gs"), "\x00")
+          return text.slice(0, start) + deleted + text.slice(stop)
         }, content),
     )
     remaining -= length
@@ -797,7 +1097,9 @@ function doc(streams: Map<string, Uint8Array>) {
   const text = pieces.join("")
   const [body, footnotes, headers, , comments, endnotes, boxes, headerBoxes] = lengths.map((length, index) => {
     const start = lengths.slice(0, index).reduce((sum, before) => sum + before, 0)
-    return wordText(text.slice(start, start + length))
+    const said = wordText(text.slice(start, start + length))
+    // Only a header is looked over for page numbers.
+    return index === 2 || index === 7 ? said : said.replaceAll(PAGE_MARK, "")
   })
   // Each section keeps headers of its own, often the same ones, with the lines that set notes apart among them.
   const said = (content: string) => [
@@ -814,10 +1116,7 @@ function doc(streams: Map<string, Uint8Array>) {
     ...section("각주", said(footnotes)),
     ...section("미주", said(endnotes)),
     ...section("메모", said(comments)),
-    ...section(
-      "머리말과 꼬리말",
-      said(`${headers}\n${headerBoxes}`).filter((line) => !PAGE_NUMBER.test(line)),
-    ),
+    ...section("머리말과 꼬리말", said(withoutPages(`${headers}\n${headerBoxes}`))),
   ])
 }
 
@@ -895,32 +1194,57 @@ function wordValues(values: Uint8Array) {
   return found
 }
 
-const wordFlag = (values: Uint8Array, wanted: number) => values[wordValues(values).get(wanted) ?? -1] === 1
+// On is 1, or 0x81 for the opposite of what the style says, which Word writes for text deleted with changes tracked.
+const wordFlag = (values: Uint8Array, wanted: number) =>
+  [1, 0x81].includes(values[wordValues(values).get(wanted) ?? -1] ?? 0)
 
 // Fields keep their result and drop their instructions; a cell ends with 0x07 and a row with one more.
 function wordText(content: string) {
   const fields: boolean[] = []
+  let instruction = ""
   const output: string[] = []
   for (const character of content) {
     const code = character.charCodeAt(0)
     if (code === 0x13) fields.push(false)
     if (code === 0x14 && fields.length > 0) fields[fields.length - 1] = true
     if (code === 0x15) fields.pop()
+    if (code === 0x13) instruction = ""
+    else if (fields.at(-1) === false) instruction += character
+    if (code === 0x14 && PAGE_FIELD.test(instruction)) output.push(PAGE_MARK)
     if (code === 0x13 || code === 0x14 || code === 0x15 || fields.includes(false)) continue
     output.push(code === 0x07 || code === 0x09 || code >= 0x20 ? character : (WORD_CHARACTERS.get(code) ?? ""))
   }
   const text = output.join("")
   // Without what its paragraphs say, two ends in a row are taken for the end of a row.
-  return (
-    text.includes(ROW_END)
-      ? text.replaceAll(`\x07${ROW_END}`, "\n").replaceAll(ROW_END, "\n")
-      : text.replaceAll("\x07\x07", "\n")
-  )
-    .replaceAll("\x07", "\t")
-    .replaceAll(INNER_CELL, " ")
-    .replace(new RegExp(`(?: *${IN_CELL} *)+`, "g"), " / ")
-    .replace(/(^|[\t\n]) \/ | \/ (?=[\t\n])/g, "$1")
-    .replace(/ +(?=[\t\n])/g, "")
+  const rows = text.includes(ROW_END)
+    ? text.replaceAll(`\x07${ROW_END}`, "\n").replaceAll(ROW_END, "\n")
+    : text.replaceAll("\x07\x07", "\n")
+  return rows.split("\n").map(wordRow).join("\n")
+}
+
+// A reader of one line at a time gives up on one longer than this.
+const LONG_LINE = 1_500
+
+/** A row's cells apart by tabs. The paragraphs of a cell stay on its line, but for a row too long to be one. */
+function wordRow(row: string) {
+  if (!/[\x07\ufdd2\ufdd3]/.test(row)) return row.trimEnd()
+  const long = row.length > LONG_LINE
+  return row
+    .split("\x07")
+    .map((cell) =>
+      cell
+        .split(IN_CELL)
+        .map((paragraph) =>
+          paragraph
+            .split(INNER_CELL)
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .join(" | "),
+        )
+        .filter(Boolean)
+        .join(long ? "\n" : " / "),
+    )
+    .join("\t")
 }
 
 // PowerPoint 97-2003: the current user's edit chain maps persist IDs to the slide records in slide order.
@@ -1055,76 +1379,147 @@ type Zip = {
   readonly names: string[]
   readonly xml: (name: string) => Promise<Element | undefined>
   /** Every part, unzipped as far as it goes. */
-  readonly parts: () => Generator<readonly [name: string, content: Uint8Array]>
-  /** Whether a part read so far was damaged. */
+  readonly parts: () => AsyncGenerator<readonly [name: string, content: Uint8Array]>
+  /** Whether a part read so far, or the list of them, was damaged. */
   readonly damaged: () => boolean
-  /** Whether every part can be unzipped to its end. */
-  readonly whole: () => boolean
+  /** Whether it is as its list says throughout, so that another reader finds the same in it. */
+  readonly whole: () => Promise<boolean>
 }
 
-function zip(bytes: Uint8Array): Zip {
+type Entry = { method: number; flags: number; check: number; size: number; expanded: number; local: number }
+
+const ZIP_END = 0x06054b50
+const ZIP_LONG = 0xffffffff
+
+function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
   const data = view(bytes)
-  // The end-of-central-directory record sits within the last 64 KiB plus its own 22 bytes.
-  let end = -1
-  for (let position = bytes.length - 22; position >= Math.max(0, bytes.length - 22 - 0xffff); position--)
-    if (data.getUint32(position, true) === 0x06054b50) {
-      end = position
-      break
-    }
+  // The record that closes the list of parts stands at the end, before a comment or what some program put after it.
+  let end = bytes.length - 22
+  while (end >= 0 && (bytes[end] !== 0x50 || data.getUint32(end, true) !== ZIP_END)) end--
   if (end < 0) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
-  const entries = new Map<
-    string,
-    { method: number; flags: number; check: number; size: number; expanded: number; local: number }
-  >()
-  let broken = false
-  let cut = false
-  for (let index = 0, position = data.getUint32(end + 16, true); index < data.getUint16(end + 10, true); index++) {
+  let [count, position] = [data.getUint16(end + 10, true), data.getUint32(end + 16, true)]
+  const long = (offset: number) => Number(data.getBigUint64(offset, true))
+  // A file past 4 GiB, or from a program that always writes for one, says these in a longer record before that one.
+  let wide = end >= 20 && data.getUint32(end - 20, true) === 0x07064b50
+  if (wide) {
+    const record = long(end - 12)
+    if (record + 56 <= bytes.length && data.getUint32(record, true) === 0x06064b50)
+      [count, position] = [long(record + 32), long(record + 48)]
+  }
+  const entries = new Map<string, Entry>()
+  let found = 0
+  for (; found < count; found++) {
     if (position + 46 > bytes.length || data.getUint32(position, true) !== 0x02014b50) break
     const nameLength = data.getUint16(position + 28, true)
-    entries.set(UTF8.decode(bytes.subarray(position + 46, position + 46 + nameLength)), {
+    const extra = position + 46 + nameLength
+    const next = extra + data.getUint16(position + 30, true) + data.getUint16(position + 32, true)
+    const sizes = [24, 20, 42].map((offset) => data.getUint32(position + offset, true))
+    if (sizes.includes(ZIP_LONG)) wide = true
+    if (sizes.includes(ZIP_LONG))
+      for (let at = extra; at + 4 <= Math.min(next, bytes.length); at += 4 + data.getUint16(at + 2, true)) {
+        if (data.getUint16(at, true) !== 1) continue
+        let place = at + 4
+        sizes.forEach((size, index) => {
+          if (size !== ZIP_LONG || place + 8 > bytes.length) return
+          sizes[index] = long(place)
+          place += 8
+        })
+        break
+      }
+    entries.set(UTF8.decode(bytes.subarray(position + 46, extra)), {
       flags: data.getUint16(position + 8, true),
       method: data.getUint16(position + 10, true),
       check: data.getUint32(position + 16, true),
-      size: data.getUint32(position + 20, true),
-      expanded: data.getUint32(position + 24, true),
-      local: data.getUint32(position + 42, true),
+      ...{ expanded: sizes[0], size: sizes[1], local: sizes[2] },
     })
-    position += 46 + nameLength + data.getUint16(position + 30, true) + data.getUint16(position + 32, true)
+    position = next
   }
-  const read = (name: string) => {
+  let cut = found < count
+  let broken = cut
+  const there = (entry: Entry) => entry.local + 30 <= bytes.length && data.getUint32(entry.local, true) === 0x04034b50
+  const read = async (name: string) => {
     const entry = entries.get(name)
     if (!entry) return
     if (entry.flags & 1) throw new Unreadable("it is password-protected (encrypted)")
-    if (entry.local + 30 > bytes.length) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
+    if (!there(entry) || (entry.method !== 0 && entry.method !== 8)) {
+      cut = broken = true
+      return
+    }
     const start = entry.local + 30 + data.getUint16(entry.local + 26, true) + data.getUint16(entry.local + 28, true)
     const content = bytes.subarray(start, start + entry.size)
-    if (entry.method !== 0 && entry.method !== 8)
-      throw new Unreadable(`it uses an unsupported compression method (${entry.method})`)
-    const output = entry.method === 0 ? content : inflate(content, entry.expanded, () => void (cut = true))
+    const output =
+      entry.method === 0
+        ? content
+        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (cut = broken = true), limit))
     // Some programs leave the check empty.
-    if (cut || (entry.check && crc32(output) !== entry.check)) broken = true
+    if (entry.check && crc32(output) !== entry.check) broken = true
     return output
   }
-  function* parts() {
+  async function* parts() {
     for (const name of entries.keys()) {
-      const content = name.endsWith("/") ? undefined : read(name)
+      const content = name.endsWith("/") ? undefined : await read(name)
       if (content) yield [name, content] as const
     }
   }
   return {
     names: [...entries.keys()],
     xml: async (name) => {
-      const content = read(name)
+      const content = await read(name)
       return content && parseXml(UTF8.decode(content))
     },
     parts,
     damaged: () => broken,
-    whole: () => {
-      for (const _ of parts()) if (cut) break
+    whole: async () => {
+      // SheetJS does not know the longer records. Each part says again before itself how it is packed; SheetJS goes by
+      // that, and never ends when it is wrong.
+      const agrees = (entry: Entry) =>
+        there(entry) &&
+        data.getUint16(entry.local + 8, true) === entry.method &&
+        (data.getUint16(entry.local + 6, true) & 8 ||
+          [18, 22].every(
+            (offset) => data.getUint32(entry.local + offset, true) === (offset === 18 ? entry.size : entry.expanded),
+          ))
+      if (cut || wide || ![...entries.values()].every(agrees)) return false
+      for await (const _ of parts()) if (cut) return false
       return !cut
     },
   }
 }
+
+/** What a part holds by the runtime's own inflater, which is quick and never hangs; nothing when it will not have it. */
+async function unpack(bytes: Uint8Array, limit: number) {
+  const stream = new DecompressionStream("deflate-raw")
+  const writer = stream.writable.getWriter()
+  // What goes wrong with writing is what the reading below fails with.
+  void writer.write(new Uint8Array(bytes)).catch(() => {})
+  void writer.close().catch(() => {})
+  const reader = stream.readable.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+
+  for (;;) {
+    const next = await reader.read().catch(() => undefined)
+    if (!next) return
+    if (next.done) break
+    length += next.value.length
+    if (length > limit) {
+      void reader.cancel().catch(() => {})
+      throw tooLarge(limit)
+    }
+    chunks.push(next.value)
+  }
+  if (chunks.length === 1) return chunks[0]
+  const output = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    output.set(chunk, offset)
+    offset += chunk.length
+  }
+  return output
+}
+
+const tooLarge = (limit: number) =>
+  new Unreadable(`a part of it expands past the ${limit / 1024 / 1024} MiB document limit`)
 
 const CRC = Array.from({ length: 256 }, (_, index) => {
   let value = index
@@ -1141,12 +1536,9 @@ function crc32(bytes: Uint8Array) {
 // Raw DEFLATE that stops at the end of the stream as zlib does: Hancom writes some HWP sections with bytes after it, and
 // web decompression streams reject those bytes along with the output. SheetJS's own inflater never ends on some damaged
 // data, which would hold the engine for good, so each step here takes input and none goes on past its end.
-function inflate(bytes: Uint8Array, size?: number, damage?: () => void) {
-  const limit = () =>
-    new Unreadable(`a part of it expands past the ${MAX_DOCUMENT_BYTES / 1024 / 1024} MiB document limit`)
-  if (size !== undefined && size > MAX_DOCUMENT_BYTES) throw limit()
+function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = MAX_DOCUMENT_BYTES) {
   const damaged = () => new Damaged("a part of it is damaged")
-  let output = new Uint8Array(Math.max(1024, Math.min(size || bytes.length * 4, MAX_DOCUMENT_BYTES)))
+  let output = new Uint8Array(Math.max(1024, Math.min(size || bytes.length * 4, bytes.length * 32, most)))
   let length = 0
   let position = 0
   let held = 0
@@ -1179,8 +1571,8 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void) {
   }
   const room = (more: number) => {
     if (length + more <= output.length) return
-    if (length + more > MAX_DOCUMENT_BYTES) throw limit()
-    const larger = new Uint8Array(Math.min(MAX_DOCUMENT_BYTES, Math.max(output.length * 2, length + more)))
+    if (length + more > most) throw tooLarge(most)
+    const larger = new Uint8Array(Math.min(most, Math.max(output.length * 2, length + more)))
     larger.set(output)
     output = larger
   }
@@ -1360,6 +1752,16 @@ function inline(node: Element, rules: Inline, inText = false): string {
 // Output
 
 // Layout tables without text, common in Hangul forms, are left out.
+// Far past what Word, PowerPoint and 한글 let a table have; a damaged file may say billions.
+const MAX_COLUMNS = 1_000
+const MAX_ROWS = 100_000
+
+/** A place or a count a file gives in a table, unless it is none that a table can have. */
+function within(value: string | number | undefined, most: number) {
+  const number = Number(value)
+  return Number.isInteger(number) && number >= 0 && number < most ? number : undefined
+}
+
 function table(rows: string[][]) {
   const width = Math.max(0, ...rows.map((row) => row.length))
   if (rows.every((row) => row.every((cell) => !cell?.trim()))) return ""

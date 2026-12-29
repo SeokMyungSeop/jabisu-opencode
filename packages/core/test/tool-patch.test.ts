@@ -647,6 +647,27 @@ describe("PatchTool", () => {
     ),
   )
 
+  it.live("leaves a text file in an older encoding as it is", () =>
+    withTempTool((directory, registry) =>
+      Effect.gen(function* () {
+        const target = path.join(directory, "집행.csv")
+        // "부서\n1200\n" in code page 949.
+        const korean = Buffer.from("bacebcad0a313230300a", "hex")
+        yield* Effect.promise(() => fs.writeFile(target, korean))
+        expect(
+          yield* executeTool(
+            registry,
+            call("*** Begin Patch\n*** Update File: 집행.csv\n@@\n-1200\n+1500\n*** End Patch"),
+          ),
+        ).toMatchObject({
+          status: "error",
+          error: { message: expect.stringContaining("is a code page 949 text file, not UTF-8") },
+        })
+        expect(yield* Effect.promise(() => fs.readFile(target))).toEqual(korean)
+      }),
+    ),
+  )
+
   it.live("requires patchText", () =>
     withTempTool((_directory, registry) =>
       Effect.gen(function* () {

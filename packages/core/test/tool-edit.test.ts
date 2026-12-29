@@ -186,6 +186,31 @@ describe("EditTool", () => {
     }),
   )
 
+  it.live("leaves a text file in an older encoding as it is, since the rest of it would be lost", () =>
+    withTempDir((tmp) => {
+      const edit = makeEditFixture()
+      const target = path.join(tmp.path, "집행.csv")
+      // "부서,1200" in code page 949.
+      const korean = Buffer.from("bacebcad2c31323030", "hex")
+      return Effect.promise(() => fs.writeFile(target, korean)).pipe(
+        Effect.andThen(
+          withTool(tmp.path, edit, (registry) =>
+            Effect.gen(function* () {
+              expect(
+                yield* executeTool(registry, call({ path: "집행.csv", oldString: "1200", newString: "1500" })),
+              ).toMatchObject({
+                status: "error",
+                error: { message: expect.stringContaining("집행.csv is a code page 949 text file, not UTF-8") },
+              })
+              expect(yield* Effect.promise(() => fs.readFile(target))).toEqual(korean)
+              expect(edit.writes).toEqual([])
+            }),
+          ),
+        ),
+      )
+    }),
+  )
+
   it.live("returns the diff for final formatted content", () =>
     withTempDir((tmp) => {
       const edit = makeEditFixture()

@@ -58,6 +58,8 @@ for (const [width, height] of [
   [420, 640],
 ] as const)
   test(`the new session screen keeps its parts apart and within reach at ${width}x${height}`, async ({ page }) => {
+    // 자비수 asks how to start on its first run, over this screen.
+    await page.addLocatorHandler(page.getByRole("dialog"), () => page.keyboard.press("Escape"))
     await page.setViewportSize({ width, height })
     await openDraft(page, { name: "LowWindow" })
     const screen = page.locator('[data-component="new-session"]')
@@ -72,17 +74,19 @@ for (const [width, height] of [
           "[data-component='new-session-tip']",
         ].flatMap((selector) => root.querySelector(selector)?.getBoundingClientRect() ?? [])
 
-        const scroller = [...root.children].find((item) => item.scrollHeight > item.clientHeight)
-        const hidden = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
-        const end = root.getBoundingClientRect().bottom + hidden
-
-        return {
-          overlapping: found.some((one, index) => found.slice(index + 1).some((other) => other.top < one.bottom - 1)),
-          beyondReach: found.some((one) => one.bottom > end + 1),
-        }
+        return (
+          found.length > 2 &&
+          !found.some((one, index) => found.slice(index + 1).some((other) => other.top < one.bottom - 1))
+        )
       })
 
-    await expect.poll(parts).toEqual({ overlapping: false, beyondReach: false })
+    await expect.poll(parts).toBe(true)
+
+    // The first part is in view as it opens, and turning the wheel brings the last one there.
+    await expect(screen.locator("[data-component='new-session-wordmark']")).toBeInViewport({ ratio: 1 })
+    await screen.hover()
+    await page.mouse.wheel(0, 3_000)
+    await expect(screen.locator("[data-component='new-session-tip']")).toBeInViewport({ ratio: 0.99 })
   })
 
 test("the dark new session panel exposes no lighter background at its rounded corners", async ({ page }) => {
