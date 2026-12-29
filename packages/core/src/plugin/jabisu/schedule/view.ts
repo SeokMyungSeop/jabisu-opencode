@@ -41,7 +41,7 @@ const month = (now: Date) => new Date(now.getFullYear(), now.getMonth(), 1).getT
 const listed = (deps: Dependencies, store: ScheduleStore.Store, now: Date) =>
   Effect.gen(function* () {
     const next = yield* model(deps)
-    return { ...(yield* every(store, now)), ...(next ? { model: next.id } : {}) }
+    return { ...(yield* every(store, now)), ...(next ? { model: ScheduleTool.named(next.id) } : {}) }
   })
 
 const every = (store: ScheduleStore.Store, now: Date) =>
@@ -50,7 +50,7 @@ const every = (store: ScheduleStore.Store, now: Date) =>
     schedules: await Promise.all(
       store.list().map(async ({ failures: _, created: __, services: ___, model, ...schedule }) => ({
         ...schedule,
-        ...(model ? { model: model.id } : {}),
+        ...(model ? { model: ScheduleTool.named(model.id) } : {}),
         says: ScheduleWhen.say(schedule.when, now),
         perDay: ScheduleWhen.perDay(schedule.when),
         spent: store.spent(month(now), schedule.id),

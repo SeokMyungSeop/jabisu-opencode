@@ -93,7 +93,8 @@ const layer = Layer.effect(
     const providers = yield* Provider.Service
     const bus = yield* Bus.Service
     const location = yield* Location.Service
-    const disableFree = App.hidesFreeModels(yield* App.Metadata)
+    const app = yield* App.Metadata
+    const disableFree = App.hidesFreeModels(app)
     let input: Provider.Snapshot | undefined
     const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
       name: "model",
@@ -230,7 +231,10 @@ const layer = Layer.effect(
         const all = Array.from(byProvider.values())
           .flatMap((models) => Array.from(models.values()))
           .sort((left, right) => right.time.released - left.time.released)
-        cached = freeze({ data, all, available: preferFree(all.filter((model) => model.enabled)), byProvider }, true)
+        cached = freeze(
+          { data, all, available: recommend(app, preferFree(all.filter((model) => model.enabled))), byProvider },
+          true,
+        )
         return cached
       }
     })
@@ -314,6 +318,17 @@ function preferFree(models: Info[]) {
   if (!freeOnly) return models
   const picks = PREFERRED_FREE.flatMap((id) => models.find((model) => model.id === id) ?? [])
   return [...picks, ...models.filter((model) => !picks.includes(model))]
+}
+
+/**
+ * What 자비수 tells people to use who know nothing of models. The newest one stands first otherwise, and was one day a
+ * kind that cost many times as much for the same day's journal.
+ */
+const RECOMMENDED = "deepseek/deepseek-v4.1-flash"
+
+function recommend(app: App.Info, models: readonly Info[]) {
+  const pick = app.channel === "jabisu" && models.find((model) => model.id === RECOMMENDED)
+  return pick ? [pick, ...models.filter((model) => model !== pick)] : models
 }
 
 export function supportsText(model: Pick<Info, "capabilities">) {

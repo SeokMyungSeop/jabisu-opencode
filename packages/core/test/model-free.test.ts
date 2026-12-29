@@ -108,3 +108,27 @@ it.effect("자비수 leaves out OpenCode's free models with no setting, and keep
     }).pipe(Effect.provide(build("jabisu"))),
   ),
 )
+
+for (const channel of ["jabisu", "test"])
+  it.effect(
+    `the first model for one who chose none is ${channel === "jabisu" ? "what 자비수 recommends" : "the newest"}`,
+    () =>
+      Effect.gen(function* () {
+        const providers = yield* Provider.Service
+        const models = yield* Model.Service
+        const [recommended, newest] = ["deepseek/deepseek-v4.1-flash", "maker/dear:tee"].map((id) => Model.ID.make(id))
+        yield* providers.transform((editor) => {
+          editor.update(other, () => {})
+          for (const [index, id] of [recommended!, newest!].entries())
+            editor.models.update(other, id, (model) => {
+              model.time.released = index * 1000
+            })
+        })
+        const order = channel === "jabisu" ? [recommended!, newest!] : [newest!, recommended!]
+        expect((yield* models.available()).map((model) => model.id)).toEqual(order)
+        expect((yield* models.default())?.id).toBe(order[0])
+        // One the person set stands before it.
+        yield* models.transform((editor) => editor.default.set(other, newest!))
+        expect((yield* models.default())?.id).toBe(newest)
+      }).pipe(Effect.provide(build(channel))),
+  )

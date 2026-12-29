@@ -510,7 +510,7 @@ describe("what a command is known to do", () => {
       "Set-Content C:..\\b.txt x",
       "Copy-Item C:\\b.txt -Path a.txt",
       "Set-Content -WarningAction SilentlyContinue C:\\b.txt x",
-      "Copy-Item a.txt b.txt -ToSession $s",
+      "Copy-Item a.txt b.txt -ToSession s",
     ]
     expect(await asked(lost)).toEqual(lost.map((command) => [command, true]))
     // `C:b.txt` is told from where the command last stood on that drive, which is not where the engine stands.
@@ -1109,7 +1109,7 @@ describe("the window", () => {
       // SAFETY: the window looks up the last conversations and goes on with one; it uses nothing else.
       sessions: {
         list: () =>
-          Effect.succeed({ data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m` } })) }),
+          Effect.succeed({ data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m-${providerID}` } })) }),
         prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(text)),
       } as unknown as ScheduleView.Dependencies["sessions"],
     }
@@ -1120,7 +1120,7 @@ describe("the window", () => {
   test("works with the model last used, never with the free console", async () => {
     const it = await view([FREE, "openrouter"])
     const list = await Effect.runPromise(ScheduleView.save(it.deps, it.input))
-    expect([list.model, list.schedules[0]?.model]).toEqual(["openrouter/m", "openrouter/m"])
+    expect([list.model, list.schedules[0]?.model]).toEqual(["m-openrouter", "m-openrouter"])
     const free = await view([FREE])
     expect((await Effect.runPromiseExit(ScheduleView.save(free.deps, free.input)))._tag).toBe("Failure")
     expect(

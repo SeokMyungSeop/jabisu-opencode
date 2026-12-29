@@ -109,6 +109,9 @@ export function problem(input: Pick<typeof AddInput.Type, "name" | "text" | "whe
   return kept ? undefined : ScheduleWhen.problem(input.when, now)
 }
 
+/** An AI by its own name, without that of its maker before it. */
+export const named = (model: string) => model.replace(/^.*\//, "")
+
 /** What a person is shown of a schedule before it is kept, changed or removed. */
 const cardOf = (schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failures" | "created">, now: Date): Card => {
   const next = ScheduleWhen.next(schedule.when, now)
@@ -119,7 +122,7 @@ const cardOf = (schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failur
     first: next ? ScheduleWhen.sayDate(next, now) : "이미 지남",
     text: schedule.text,
     perDay: ScheduleWhen.perDay(schedule.when),
-    ...(schedule.model ? { model: schedule.model.id } : {}),
+    ...(schedule.model ? { model: named(schedule.model.id) } : {}),
     ...(schedule.kind === "work" ? { room: path.basename(schedule.directory) } : {}),
     services: schedule.services,
   }

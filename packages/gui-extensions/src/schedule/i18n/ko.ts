@@ -40,7 +40,7 @@ export default {
   "outcome.continued": "대화에서 이어 함",
   "outcome.reminded": "알림",
   "action.now": "지금 한 번",
-  "action.stop": "멈추기",
+  "action.stop": "하던 일 멈추기",
   "action.pause": "멈춰 두기",
   "action.resume": "다시 시작",
   "action.edit": "고치기",
