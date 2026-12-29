@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "fs"
 import path from "path"
+import { freeOpen } from "@opencode/util/jabisu-free"
 import { dict } from "@/runtime/i18n/ko"
 import { pageLabels } from "./pages"
 import { clientSettings } from "./search-catalog"
@@ -35,9 +36,10 @@ const pages = () => {
   return found
 }
 
+const folder = "packages/core/src/plugin/jabisu/skills/jabisu-guide"
+const files = [...readdirSync(path.join(root, folder)).map((file) => `${folder}/${file}`), "README.md"]
+
 test("the manual names places in the settings that are there", () => {
-  const folder = "packages/core/src/plugin/jabisu/skills/jabisu-guide"
-  const files = [...readdirSync(path.join(root, folder)).map((file) => `${folder}/${file}`), "README.md"]
   const found = pages()
   const wrong: string[] = []
   let places = 0
@@ -64,4 +66,55 @@ test("the manual names places in the settings that are there", () => {
 
   expect(wrong).toEqual([])
   expect(places).toBeGreaterThan(40)
+})
+
+/** What is to be pressed elsewhere: in Windows, Edge, the installer, or on a page of the web. */
+const ELSEWHERE = [
+  "추가 정보",
+  "실행",
+  "유지",
+  "더 보기",
+  "그래도 계속",
+  "작업 끝내기",
+  "제거",
+  "설치",
+  "≡",
+  "+ 다운로드",
+]
+/** What is pressed, turned on or chosen, or stands on the way to it. */
+const PRESSED =
+  /「([^」]{1,40})」(?=[^「」\n]{0,10}(?:누르|눌러|누른|누릅|고르|골라|고른|고릅|켜|켠|켭|끄|끈|끕))|→ 「([^」]{1,40})」|「([^」]{1,40})」 →/g
+
+test("the manual names buttons that are there, and the day the free model ends", () => {
+  const words = new Set(Object.values(dict as Record<string, string>))
+  const take = (file: string) => {
+    for (const [, said] of read(file).matchAll(/"((?:[^"\\]|\\.)*)"/g)) words.add(said)
+  }
+  const under = (folder: string, fits: RegExp) => {
+    for (const entry of readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true }))
+      if (entry.isFile() && fits.test(entry.name))
+        take(path.relative(root, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+  }
+  take("packages/ui/src/i18n/ko.ts")
+  under("packages/gui-extensions/src", /^ko\.ts$/)
+  under("packages/desktop/src", /^ko\.ts$/)
+  under("packages/core/src/plugin/jabisu", /\.ts$/)
+  const known = [...words].map((said) => said.replace(/\{\{\s*\w+\s*\}\}/g, "○"))
+  const pressed = files.flatMap((file) =>
+    [...read(file).replaceAll("*", "").matchAll(PRESSED)].map(([, ...names]) => names.find(Boolean)!),
+  )
+  const wrong = pressed.filter(
+    (name) =>
+      !ELSEWHERE.includes(name) &&
+      // Something to say to 자비수, the name of a file, or a number as it stands on a button.
+      !/ [가-힣]+ 줘$|\.\w{2,4}$|^\d/.test(name) &&
+      !known.some((said) => said === name || (name.length > 2 && said.includes(name))),
+  )
+
+  expect([...new Set(wrong)]).toEqual([])
+  expect(pressed.length).toBeGreaterThan(80)
+  // The guide tells when the free model ends, which the app goes by.
+  expect(read(`${folder}/SKILL.md`)).toContain("2027년 1월 31일까지만")
+  expect(freeOpen(Date.parse("2027-01-31T23:59:59+09:00"))).toBe(true)
+  expect(freeOpen(Date.parse("2027-02-01T00:00:00+09:00"))).toBe(false)
 })
