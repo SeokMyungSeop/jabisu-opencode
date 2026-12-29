@@ -3,6 +3,7 @@ import { filter, firstBy, flat, groupBy, mapValues, pipe, uniqueBy, values } fro
 import { createSimpleContext } from "@opencode/ui/context"
 import { useProviders } from "@/providers/catalog/providers"
 import { useGlobal } from "@/runtime/server/runtime"
+import { RECOMMENDED } from "./starting"
 
 export type ModelKey = { providerID: string; modelID: string }
 
@@ -114,6 +115,9 @@ const createModelsController = (directory: Accessor<string | undefined>) => {
     if (state === "show") return true
 
     if (latestSet().has(key)) return true
+
+    // Of each family only the newest is listed, and a later variant took the place of the one people are told to use.
+    if (model.modelID === RECOMMENDED) return true
 
     // Models without a parseable release date stay visible.
     return !Number.isFinite(release().get(key) ?? NaN)

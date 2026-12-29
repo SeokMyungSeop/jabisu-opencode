@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
 import { RECOMMENDED, startingModel } from "./starting"
@@ -22,6 +22,18 @@ test("without it the first usable model of the first provider that has one is ta
     modelID: "anthropic/claude-opus-5.6",
   })
   expect(startingModel([], () => true)).toBeUndefined()
+})
+
+// The box one writes in had a choice of its own, and went on starting with the first provider's model.
+test("whatever picks a first model goes by this, and the list always has the recommended one", () => {
+  const read = (file: string) => readFileSync(join(import.meta.dir, "../..", file), "utf8")
+  for (const file of ["composer/selection.ts", "providers/models/selection.tsx"])
+    expect(read(file)).toContain("startingModel(providers.connected(), ")
+  expect(read("providers/models/models.tsx")).toContain("model.modelID === RECOMMENDED")
+  const own = readdirSync(join(import.meta.dir, "../.."), { recursive: true, encoding: "utf8" }).filter(
+    (file) => /(?<!test)\.tsx?$/.test(file) && /Object\.values\([\w.]*models\)\[0\]/.test(read(file)),
+  )
+  expect(own).toEqual([])
 })
 
 test("the engine recommends the same one", () => {

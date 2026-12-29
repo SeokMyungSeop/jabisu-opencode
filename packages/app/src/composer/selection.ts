@@ -1,3 +1,4 @@
+import { startingModel } from "@/providers/models/starting"
 import { batch, createEffect, createMemo, on } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { ComposerControls } from "./adapter"
@@ -71,12 +72,7 @@ export function createComposerModelSelection(input: {
 
   const recent = () => models.recent.list().find(valid)
 
-  const fallback = () =>
-    providers.connected().flatMap((provider) => {
-      const modelID = Object.values(provider.models)[0]?.id
-
-      return modelID ? [{ providerID: provider.id, modelID }] : []
-    })[0]
+  const fallback = () => startingModel(providers.connected(), valid)
 
   const current = () => {
     if (!configuredModel.ready()) return
