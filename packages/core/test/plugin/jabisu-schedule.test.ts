@@ -504,7 +504,7 @@ describe("what a command is known to do", () => {
       "$PWD = 'C:\\'; Set-Content \"$PWD\\b.txt\" x",
       "function F { Set-Content b.txt x }; cd ..; F",
       "1..2 | % { cd .. }; Set-Content b.txt x",
-      "cd sub; [IO.File]::WriteAllText('..\\..\\b.txt', 'x')",
+      "cd sub; [IO.File]::WriteAllText('..\\b.txt', 'x')",
       "cd none; Set-Content ..\\b.txt x",
       "cd C:\\; popd; Set-Content b.txt x",
       "Set-Content C:..\\b.txt x",
@@ -513,6 +513,13 @@ describe("what a command is known to do", () => {
       "Copy-Item a.txt b.txt -ToSession $s",
     ]
     expect(await asked(lost)).toEqual(lost.map((command) => [command, true]))
+    // `C:b.txt` is told from where the command last stood on that drive, which is not where the engine stands.
+    const here = { shell: "powershell" as const, directory: process.cwd(), there: () => true, ours: () => false }
+    const found = await ScheduleKnown.look("cd D:\\; Set-Content C:b.txt x", {
+      ...{ ...here, modules: new Set<string>(), read: async () => undefined, spare: async () => false },
+      inside: (file) => !path.relative(process.cwd(), file).startsWith(".."),
+    })
+    expect(found.reason).toContain("작업실 밖")
     const kept = [
       "Remove-Item _b.txt, _c.txt",
       "Set-Content b.txt x; 'y' >> b.txt; 'z' > $null",

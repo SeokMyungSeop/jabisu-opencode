@@ -147,6 +147,9 @@ def _hold():
     writing = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
     def hook(event, args):
+        # The start that was looked at is the very next thing Python tells of, and of that one it does not say what it is.
+        looked = bool(starting)
+        starting.clear()
         if event == "open":
             name, mode, flags = args
             if isinstance(name, int):
@@ -160,8 +163,8 @@ def _hold():
             stop("인터넷에 접속할")
         elif event == "subprocess.Popen" and ours(args[0], args[1], args[3]):
             starting.append(1)
-        elif event in ("_winapi.CreateProcess", "os.posix_spawn") and starting:
-            starting.clear()
+        elif event == "_winapi.CreateProcess" and looked:
+            pass
         elif event in run:
             stop("다른 프로그램을 돌릴")
         elif event == "import":
