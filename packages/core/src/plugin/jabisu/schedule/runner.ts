@@ -349,7 +349,9 @@ const NAMES: Readonly<Record<string, string>> = {
 
 /** What waits for approval: the reason a run asks, or else what is asked. */
 const said = (request: Permission.Request) => {
-  const what = `${NAMES[request.action] ?? request.action}: ${request.resources.join(", ").slice(0, 160)}`
+  const asked = request.resources.join(", ")
+  // The whole of it stands on the card in the conversation; what is cut here has to look cut.
+  const what = `${NAMES[request.action] ?? request.action}: ${asked.length > 300 ? `${asked.slice(0, 300)}…` : asked}`
   return request.message ? `${request.message} (${what})` : what
 }
 
