@@ -81,26 +81,45 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   }
 }
 
+interface Widget {
+  readonly type?: string
+  readonly value?: unknown
+  readonly password?: boolean
+  readonly hidden?: boolean
+  /** What a box is called when it is ticked. */
+  readonly exportValues?: unknown
+  /** What a list offers: the value kept, and what the person sees. */
+  readonly items?: readonly { readonly exportValue?: unknown; readonly displayValue?: unknown }[]
+}
+
 /** What a filled-in form says, a line for each field with an answer. */
 function formAnswers(fields: unknown) {
   if (!fields || typeof fields !== "object") return []
 
-  return Object.entries(fields).flatMap(([name, widgets]) => {
-    if (!Array.isArray(widgets)) return []
+  return Object.entries(fields).flatMap(([name, found]) => {
+    if (!Array.isArray(found)) return []
+    const widgets = found.filter((item): item is Widget => !!item && typeof item === "object" && "value" in item)
     // A field drawn in several places has the same answer in each; a parent of other fields has none.
-    const widget = widgets.findLast((item) => item && typeof item === "object" && "value" in item)
+    const widget = widgets.at(-1)
     if (!widget || widget.type === "button") return []
     // A password, and what the form does not show the person, is not for a model to read.
-    if (widgets.some((item) => item?.password || item?.hidden)) return []
-    const value = Array.isArray(widget.value) ? widget.value.join(", ") : widget.value
-
-    if (widget.type === "checkbox") return [`- ${name}: ${value && value !== "Off" ? "☑" : "☐"}`]
-    if ((typeof value !== "string" && typeof value !== "number") || !String(value).trim()) return []
-
-    return [
-      `- ${name}: ${String(value)
+    if (widgets.some((item) => item.password || item.hidden)) return []
+    if (widget.type === "checkbox" || widget.type === "radiobutton") {
+      const on = widgets.flatMap((item, index) => (item.value && item.value !== "Off" ? [{ item, index }] : []))
+      if (widgets.length === 1) return [`- ${name}: ${on.length ? "☑" : "☐"}`]
+      // Several boxes of one name are choices, each known by what it is called or else by its place.
+      const chosen = on.filter(({ item }) => item.exportValues === undefined || item.exportValues === item.value)
+      const words = (chosen.length ? chosen : on).map(({ item, index }) =>
+        /\p{L}{2}/u.test(String(item.value)) ? String(item.value) : `${widgets.length}개 가운데 ${index + 1}번째`,
+      )
+      return [`- ${name}: ${words.length ? `☑ ${[...new Set(words)].join(", ")}` : "☐ (고르지 않음)"}`]
+    }
+    const seen = (value: unknown) =>
+      String(widget.items?.find((item) => item.exportValue === value)?.displayValue ?? value ?? "")
         .trim()
-        .replace(/\s*[\r\n]+\s*/g, " ")}`,
-    ]
+        .replace(/\s*[\r\n]+\s*/g, " ")
+    const answer = (Array.isArray(widget.value) ? widget.value : [widget.value]).map(seen).filter(Boolean).join(", ")
+
+    return answer ? [`- ${name}: ${answer}`] : []
   })
 }

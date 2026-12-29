@@ -5,6 +5,7 @@ import { Context, Effect, Layer } from "effect"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bom } from "@opencode/util/bom"
+import { DocumentText } from "@opencode/util/document-text"
 import { Environment } from "./environment/index.js"
 import type { Files } from "./environment/index.js"
 import type { FileAccess } from "./file-access.js"
@@ -43,8 +44,13 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@opencode/FileMutation") {}
 
 export const readText = Effect.fn("FileMutation.readText")(function* (files: Files, target: string) {
-  return Bom.decodeBytes((yield* files.read(target)).bytes)
+  const bytes = (yield* files.read(target)).bytes
+  return { ...Bom.decodeBytes(bytes), old: DocumentText.oldText(bytes)?.label }
 })
+
+/** Why text in an older encoding is not changed in place: written back as UTF-8, all its other letters would be lost. */
+export const oldTextReason = (name: string, label: string) =>
+  `${name} is a ${label}, not UTF-8, so changing a part of it here would spoil the rest. Change it with a script that reads and writes it in its own encoding, or write the whole file anew as UTF-8.`
 
 export const syncTextBom = Effect.fn("FileMutation.syncTextBom")(function* (
   files: Files,

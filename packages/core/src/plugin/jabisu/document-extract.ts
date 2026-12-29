@@ -2,7 +2,6 @@ export * as DocumentExtract from "./document-extract.js"
 
 import { DocumentText } from "@opencode/util/document-text"
 import { Effect, Result } from "effect"
-import { isUtf8 } from "node:buffer"
 import { Mime } from "../../mime.js"
 import { ReadDocument } from "../../tool/read-document.js"
 
@@ -14,23 +13,9 @@ export type Extracted =
   | { readonly status: "ready"; readonly text: string; readonly blank: readonly number[] }
   | { readonly status: "unsupported" | "unreadable"; readonly reason: string }
 
-const broken = (text: string) => text.split("\ufffd").length
-
-/**
- * What a plain text file says. Notepad's and Excel's older Korean files, such as a CSV saved from Excel, are in code
- * page 949, and a file saved as 유니코드 starts with a mark that says it is UTF-16. A letter cut in two, as some programs
- * leave at the end of a field, breaks in either, so the one with fewer broken letters is right.
- */
-function plain(bytes: Uint8Array) {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes)
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes)
-  if (bytes.includes(0)) return undefined
-  const text = new TextDecoder().decode(bytes)
-  if (isUtf8(bytes)) return text
-  const korean = new TextDecoder("euc-kr").decode(bytes)
-
-  return broken(korean) < broken(text) ? korean : text
-}
+/** What a plain text file says, or nothing when it is not text. */
+const plain = (bytes: Uint8Array) =>
+  DocumentText.oldText(bytes)?.text ?? (bytes.includes(0) ? undefined : new TextDecoder().decode(bytes))
 
 /** The searchable text of a file's bytes; `file` names it, for its extension. */
 export const fromBytes = Effect.fn("DocumentExtract.fromBytes")(function* (

@@ -68,21 +68,33 @@ import file60 from "./skills/hwpx/templates/proposal/header.xml" with { type: "t
 import file61 from "./skills/hwpx/templates/proposal/section0.xml" with { type: "text" }
 import file62 from "./skills/hwpx/templates/report/header.xml" with { type: "text" }
 import file63 from "./skills/hwpx/templates/report/section0.xml" with { type: "text" }
-import file64 from "./skills/myungkyung/SKILL.md" with { type: "text" }
-import file65 from "./skills/pptx/SKILL.md" with { type: "text" }
-import file66 from "./skills/pptx/scripts/md2pptx.py" with { type: "text" }
-import file67 from "./skills/research-helper/SKILL.md" with { type: "text" }
-import file68 from "./skills/research-helper/interview.md" with { type: "text" }
-import file69 from "./skills/research-helper/parallel.md" with { type: "text" }
-import file70 from "./skills/research-helper/verify.md" with { type: "text" }
-import file71 from "./skills/sketchy-explain/SKILL.md" with { type: "text" }
-import file72 from "./skills/tdd/SKILL.md" with { type: "text" }
-import file73 from "./skills/tdd/mocking.md" with { type: "text" }
-import file74 from "./skills/tdd/tests.md" with { type: "text" }
-import file75 from "./skills/work-card/SKILL.md" with { type: "text" }
-import file76 from "./skills/work-profile/SKILL.md" with { type: "text" }
-import file77 from "./skills/xlsx/SKILL.md" with { type: "text" }
-import file78 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
+import file64 from "./skills/jabisu-guide/SKILL.md" with { type: "text" }
+import file65 from "./skills/jabisu-guide/documents.md" with { type: "text" }
+import file66 from "./skills/jabisu-guide/law.md" with { type: "text" }
+import file67 from "./skills/jabisu-guide/more.md" with { type: "text" }
+import file68 from "./skills/jabisu-guide/safety.md" with { type: "text" }
+import file69 from "./skills/jabisu-guide/schedule.md" with { type: "text" }
+import file70 from "./skills/jabisu-guide/search.md" with { type: "text" }
+import file71 from "./skills/jabisu-guide/skills.md" with { type: "text" }
+import file72 from "./skills/jabisu-guide/start.md" with { type: "text" }
+import file73 from "./skills/jabisu-guide/sync.md" with { type: "text" }
+import file74 from "./skills/jabisu-guide/trouble.md" with { type: "text" }
+import file75 from "./skills/jabisu-guide/workroom.md" with { type: "text" }
+import file76 from "./skills/myungkyung/SKILL.md" with { type: "text" }
+import file77 from "./skills/pptx/SKILL.md" with { type: "text" }
+import file78 from "./skills/pptx/scripts/md2pptx.py" with { type: "text" }
+import file79 from "./skills/research-helper/SKILL.md" with { type: "text" }
+import file80 from "./skills/research-helper/interview.md" with { type: "text" }
+import file81 from "./skills/research-helper/parallel.md" with { type: "text" }
+import file82 from "./skills/research-helper/verify.md" with { type: "text" }
+import file83 from "./skills/sketchy-explain/SKILL.md" with { type: "text" }
+import file84 from "./skills/tdd/SKILL.md" with { type: "text" }
+import file85 from "./skills/tdd/mocking.md" with { type: "text" }
+import file86 from "./skills/tdd/tests.md" with { type: "text" }
+import file87 from "./skills/work-card/SKILL.md" with { type: "text" }
+import file88 from "./skills/work-profile/SKILL.md" with { type: "text" }
+import file89 from "./skills/xlsx/SKILL.md" with { type: "text" }
+import file90 from "./skills/xlsx/scripts/csv2xlsx.py" with { type: "text" }
 
 /** Each bundled skill file by its path under the skills folder, as text or as the path of an embedded file. */
 export const files: ReadonlyArray<{ readonly path: string; readonly text: string } | { readonly path: string; readonly file: string }> = [
@@ -150,19 +162,31 @@ export const files: ReadonlyArray<{ readonly path: string; readonly text: string
   { path: "hwpx/templates/proposal/section0.xml", text: String(file61) },
   { path: "hwpx/templates/report/header.xml", text: String(file62) },
   { path: "hwpx/templates/report/section0.xml", text: String(file63) },
-  { path: "myungkyung/SKILL.md", text: String(file64) },
-  { path: "pptx/SKILL.md", text: String(file65) },
-  { path: "pptx/scripts/md2pptx.py", text: String(file66) },
-  { path: "research-helper/SKILL.md", text: String(file67) },
-  { path: "research-helper/interview.md", text: String(file68) },
-  { path: "research-helper/parallel.md", text: String(file69) },
-  { path: "research-helper/verify.md", text: String(file70) },
-  { path: "sketchy-explain/SKILL.md", text: String(file71) },
-  { path: "tdd/SKILL.md", text: String(file72) },
-  { path: "tdd/mocking.md", text: String(file73) },
-  { path: "tdd/tests.md", text: String(file74) },
-  { path: "work-card/SKILL.md", text: String(file75) },
-  { path: "work-profile/SKILL.md", text: String(file76) },
-  { path: "xlsx/SKILL.md", text: String(file77) },
-  { path: "xlsx/scripts/csv2xlsx.py", text: String(file78) },
+  { path: "jabisu-guide/SKILL.md", text: String(file64) },
+  { path: "jabisu-guide/documents.md", text: String(file65) },
+  { path: "jabisu-guide/law.md", text: String(file66) },
+  { path: "jabisu-guide/more.md", text: String(file67) },
+  { path: "jabisu-guide/safety.md", text: String(file68) },
+  { path: "jabisu-guide/schedule.md", text: String(file69) },
+  { path: "jabisu-guide/search.md", text: String(file70) },
+  { path: "jabisu-guide/skills.md", text: String(file71) },
+  { path: "jabisu-guide/start.md", text: String(file72) },
+  { path: "jabisu-guide/sync.md", text: String(file73) },
+  { path: "jabisu-guide/trouble.md", text: String(file74) },
+  { path: "jabisu-guide/workroom.md", text: String(file75) },
+  { path: "myungkyung/SKILL.md", text: String(file76) },
+  { path: "pptx/SKILL.md", text: String(file77) },
+  { path: "pptx/scripts/md2pptx.py", text: String(file78) },
+  { path: "research-helper/SKILL.md", text: String(file79) },
+  { path: "research-helper/interview.md", text: String(file80) },
+  { path: "research-helper/parallel.md", text: String(file81) },
+  { path: "research-helper/verify.md", text: String(file82) },
+  { path: "sketchy-explain/SKILL.md", text: String(file83) },
+  { path: "tdd/SKILL.md", text: String(file84) },
+  { path: "tdd/mocking.md", text: String(file85) },
+  { path: "tdd/tests.md", text: String(file86) },
+  { path: "work-card/SKILL.md", text: String(file87) },
+  { path: "work-profile/SKILL.md", text: String(file88) },
+  { path: "xlsx/SKILL.md", text: String(file89) },
+  { path: "xlsx/scripts/csv2xlsx.py", text: String(file90) },
 ]

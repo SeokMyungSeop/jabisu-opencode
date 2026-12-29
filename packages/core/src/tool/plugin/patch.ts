@@ -162,6 +162,10 @@ export const Plugin = {
                             }),
                         ),
                       )
+                      if (content.old)
+                        return yield* new ToolFailure({
+                          message: `patch verification failed: ${FileMutation.oldTextReason(target.absolute, content.old)}`,
+                        })
                       return Bom.join(content.text, content.bom)
                     }))
                   const before = Bom.split(original).text

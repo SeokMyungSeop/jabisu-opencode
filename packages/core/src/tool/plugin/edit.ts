@@ -254,6 +254,8 @@ export const Plugin = {
                     : Effect.fail(new ToolFailure({ message: `Unable to edit ${input.path}`, error })),
                 ),
               )
+              if (original.old)
+                return yield* new ToolFailure({ message: FileMutation.oldTextReason(input.path, original.old) })
               const source = original.text
               // Strings that differ only in \r ask to change line endings themselves, so they apply to the exact
               // bytes. Every other edit matches the LF view Read shows the model and keeps the file's endings.

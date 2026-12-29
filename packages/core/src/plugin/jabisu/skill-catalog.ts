@@ -14,6 +14,13 @@ export interface Entry {
 }
 
 export const ENTRIES: Readonly<Record<string, Entry>> = {
+  // What 자비수 itself can do and what to do when it fails, from the same text as the printed manual.
+  "jabisu-guide": {
+    title: "자비수 설명서",
+    summary: "자비수 쓰는 법과 안 될 때의 해결책을 설명서에서 찾아 알려 줘요",
+    keywords: ["사용법", "설명서", "도움말", "어떻게 해", "안 돼", "오류", "설정", "업데이트"],
+    on: true,
+  },
   hwpx: {
     title: "한글 문서 만들기",
     summary: "한글(.hwpx) 공문을 서식에 맞춰 만들고, 한글 문서를 고치거나 .hwp를 .hwpx로 바꿔요",
