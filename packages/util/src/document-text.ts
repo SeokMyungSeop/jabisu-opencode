@@ -8,8 +8,18 @@ import type { CellObject, WorkBook, WorkSheet } from "xlsx"
 
 export type Format = "docx" | "pptx" | "hwpx" | "sheet" | "hwp" | "doc" | "ppt"
 
-/** An expected reason a document has no readable text, reported as its own message. */
-export class Unreadable extends Error {}
+/** An expected reason a document has no readable text, reported as its own message; `kind` is for a screen to say it. */
+export class Unreadable extends Error {
+  constructor(
+    message: string,
+    readonly kind: "locked" | "sealed" | "old" | "large" | "damaged" = "damaged",
+  ) {
+    super(message)
+  }
+}
+
+const locked = () => new Unreadable("it is password-protected (encrypted)", "locked")
+const ruined = () => new Unreadable("it is damaged")
 
 /**
  * What a plain text file says when it is in an older encoding than UTF-8, and which one that is. Notepad's and Excel's
@@ -111,21 +121,21 @@ export async function sniff(bytes: Uint8Array): Promise<Format | undefined> {
   if (streams.has("/WordDocument")) return "doc"
   if (streams.has("/PowerPoint Document")) return "ppt"
   if (streams.has("/Workbook") || streams.has("/Book")) return "sheet"
-  if (streams.has("/EncryptedPackage")) throw new Unreadable("it is password-protected (encrypted)")
+  if (streams.has("/EncryptedPackage")) throw locked()
 }
 
 export async function text(format: Format, bytes: Uint8Array) {
   if (format === "sheet") return sheet(bytes)
   if (!startsWith(bytes, COMPOUND_MAGIC)) {
-    if (format === "hwp") throw new Unreadable("HWP 3.0 and older documents are not supported; save it as HWPX first")
+    if (format === "hwp")
+      throw new Unreadable("HWP 3.0 and older documents are not supported; save it as HWPX first", "old")
     const archive = zip(bytes)
     const read = await (format === "docx" ? docx(archive) : format === "pptx" ? pptx(archive) : hwpx(archive))
     return archive.damaged() ? `${read}\n\n${DAMAGED}` : read
   }
-  if (format === "docx" || format === "pptx" || format === "hwpx")
-    throw new Unreadable("it is password-protected (encrypted)")
+  if (format === "docx" || format === "pptx" || format === "hwpx") throw locked()
   const { streams, damaged } = compound(bytes)
-  if (streams.has("/EncryptedPackage")) throw new Unreadable("it is password-protected (encrypted)")
+  if (streams.has("/EncryptedPackage")) throw locked()
   const read: string = format === "hwp" ? hwp(streams) : format === "doc" ? doc(streams) : ppt(streams)
   return damaged && !read.endsWith(DAMAGED) ? `${read}\n\n${DAMAGED}` : read
 }
@@ -138,9 +148,9 @@ const NO_SECTOR = 0xfffffffa
 function compound(bytes: Uint8Array) {
   const data = view(bytes)
   const streams = new Map<string, Uint8Array>()
-  if (bytes.length < 512) throw new Unreadable("it is damaged")
+  if (bytes.length < 512) throw ruined()
   const [sector, small] = [1 << data.getUint16(30, true), 1 << data.getUint16(32, true)]
-  if ((sector !== 512 && sector !== 4096) || small !== 64) throw new Unreadable("it is damaged")
+  if ((sector !== 512 && sector !== 4096) || small !== 64) throw ruined()
   const count = Math.ceil(bytes.length / sector) - 1
   const at = (id: number) => (id + 1) * sector
   let damaged = false
@@ -235,7 +245,7 @@ function compound(bytes: Uint8Array) {
     damaged = true
     take(index, "")
   })
-  if (streams.size === 0) throw new Unreadable("it is damaged")
+  if (streams.size === 0) throw ruined()
   return { streams, damaged }
 }
 
@@ -251,28 +261,46 @@ function utf8(text: string) {
 
 type SheetCell = CellObject & { readonly c?: readonly { readonly t?: string }[] }
 
+// As far as a sheet goes. A damaged file may put a cell billions of columns away.
+const MAX_SHEET_COLUMNS = 16_384
+const MAX_SHEET_ROWS = 1_048_576
+
 async function sheet(bytes: Uint8Array) {
   const { CFB, read, utils } = await import("xlsx")
   const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes, MAX_SHEET_BYTES) : undefined
   const old = startsWith(bytes, COMPOUND_MAGIC) ? compound(bytes) : undefined
-  if (old?.streams.has("/EncryptedPackage")) throw new Unreadable("it is password-protected (encrypted)")
-  // An old workbook is a stream in its container, which SheetJS takes as it is.
-  const book = [...(old?.streams ?? [])].find(([name]) => /^\/(?:workbook|book)$/i.test(name))?.[1]
-  if (book && (book[0] !== 0x09 || book[1] > 0x08)) throw new Unreadable("it is damaged")
-  // SheetJS never ends on some containers that are not as they say, so one goes to it packed anew with what was read.
-  const repacked = async (lost: readonly string[]) => {
-    const container = CFB.utils.cfb_new(archive ? { fileType: "zip" } : {})
-    if (archive) for await (const [name, content] of archive.parts()) CFB.utils.cfb_add(container, `/${name}`, content)
+  if (old?.streams.has("/EncryptedPackage")) throw locked()
+  // An old workbook is a stream in its container, which SheetJS takes as it is. One saved for Excel 95 and 97 both has
+  // a stream for each, of which the later one, in Unicode, is right wherever it is read.
+  const named = (name: string) => [...(old?.streams ?? [])].find(([path]) => path.slice(1).toLowerCase() === name)?.[1]
+  const book = named("workbook") ?? named("book")
+  if (book && (book[0] !== 0x09 || book[1] > 0x08)) throw ruined()
+  const say = book ? sheetText(book) : (text: string) => text
+  let short = false
+  // SheetJS's own reader of containers never ends on some that are not as they say, so what it gets is packed anew with
+  // what was read.
+  const packed = async (lost: readonly string[]) => {
+    if (archive) {
+      const parts = new Map<string, Uint8Array>(lost.map((name) => [name, NOTHING]))
+      // Pictures say nothing here, and are most of what a large workbook holds.
+      for await (const [name, content] of archive.parts(/\.(?:xml|rels|bin)$/i)) {
+        parts.set(name, content)
+        if (/\.xml$/i.test(name) && !closed(content)) short = true
+      }
+      return store(parts)
+    }
+    const container = CFB.utils.cfb_new({})
     for (const [name, content] of old?.streams ?? []) CFB.utils.cfb_add(container, name, content)
-    for (const name of lost) CFB.utils.cfb_add(container, `/${name}`, new TextEncoder().encode("<none/>"))
-    return new Uint8Array(CFB.write(container, { type: "buffer", ...(archive ? { fileType: "zip" } : {}) }))
+    return new Uint8Array(CFB.write(container, { type: "buffer" }))
   }
-  const whole = archive ? await archive.whole() : !old?.damaged
   const open = async (lost: readonly string[]): Promise<{ workbook: WorkBook; damaged: boolean }> => {
-    const content = book ?? (whole && !lost.length ? bytes : await repacked(lost))
+    const content = book ?? (await packed(lost))
+    // Of a Buffer, where there is one, SheetJS makes text with half the memory.
+    const source =
+      typeof Buffer === "undefined" ? content : Buffer.from(content.buffer, content.byteOffset, content.length)
     try {
       const { value, bounded } = withBoundedReads(() =>
-        read(content, {
+        read(source, {
           type: book ? "buffer" : "array",
           dense: true,
           // Number format 14 is the reader's locale short date, which SheetJS would print as US m/d/yy.
@@ -282,48 +310,104 @@ async function sheet(bytes: Uint8Array) {
           bookVBA: false,
         }),
       )
-      return { workbook: value, damaged: bounded || lost.length > 0 || !!old?.damaged || !!archive?.damaged() }
+      return { workbook: value, damaged: bounded || short || lost.length > 0 || !!old?.damaged || !!archive?.damaged() }
     } catch (error) {
       // It gives the whole workbook up for one part that is not there, such as its styles.
       // What it says of a damaged record it throws as plain text.
-      if (typeof error === "string") throw new Unreadable("it is damaged")
-      const name = error instanceof Error ? /^Cannot find file (.+) in zip$/.exec(error.message)?.[1] : undefined
-      if (!name || lost.includes(name)) throw error
-      return open([...lost, name])
+      const reason = error instanceof Error ? error.message : String(error)
+      const name = /^Cannot find file (.+) in zip$/.exec(reason)?.[1]
+      if (name && !lost.includes(name)) return open([...lost, name])
+      throw /password|encrypt/i.test(reason) ? locked() : ruined()
     }
   }
   const { workbook, damaged } = await open([])
+  let far = false
   const sheets = workbook.SheetNames.map((name, index) => {
-    const title = `## Sheet: ${name}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`
+    const title = `## Sheet: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`
     const content: WorkSheet | undefined = workbook.Sheets[name]
     if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
-    const first = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
+    const start = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
     const rows: string[] = []
     const comments: string[] = []
     // Only the rows and cells there are: SheetJS's own text goes over each cell between the first and the last, and two
     // far apart make billions of them.
     const cells: readonly (readonly SheetCell[])[] = content["!data"] ?? []
-    cells.forEach((row, r) => {
-      const texts: string[] = []
-      row?.forEach((cell, c) => {
-        for (const comment of cell.c ?? []) {
-          const text = utf8(comment.t ?? "")
-            .trim()
-            .replace(/\s*\n\s*/g, " ")
-          if (text) comments.push(`- ${utils.encode_cell({ r, c })}: ${text}`)
-        }
-        if (cell.v === undefined || cell.v === null || c < first) return
-        const text = utils.format_cell(cell)
-        texts[c - first] = /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-      })
-      while (texts.length && !texts[texts.length - 1]) texts.length--
-      if (texts.length) rows.push(Array.from(texts, (text) => text ?? "").join(","))
-    })
-    const text = rows.join("\n").trimEnd() || (damaged ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
+    if (cells.length > MAX_SHEET_ROWS) far = true
+    for (let r = 0; r < Math.min(cells.length, MAX_SHEET_ROWS); r++) {
+      const row = cells[r]
+      if (!row) continue
+      if (row.length > MAX_SHEET_COLUMNS) far = true
+      let line = ""
+      let last = start
+      for (let c = 0; c < Math.min(row.length, MAX_SHEET_COLUMNS); c++) {
+        const cell = row[c]
+        if (!cell) continue
+        if (cell.c)
+          for (const comment of cell.c) {
+            const text = say(utf8(comment.t ?? ""))
+              .trim()
+              .replace(/\s*\n\s*/g, " ")
+            if (text) comments.push(`- ${utils.encode_cell({ r, c })}: ${text}`)
+          }
+        if (cell.v === undefined || cell.v === null || c < start) continue
+        const text = say(cell.w ?? utils.format_cell(cell))
+        if (!text) continue
+        line += ",".repeat(c - last) + (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text)
+        last = c
+      }
+      if (line) rows.push(line)
+    }
+    const text = rows.join("\n").trimEnd() || (damaged || far ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
     return [title, text, ...(comments.length ? ["### 메모", ...comments] : [])].join("\n")
   })
-  return [...sheets, ...(damaged ? [DAMAGED] : [])].join("\n\n")
+  return [...sheets, ...(damaged || far ? [DAMAGED] : [])].join("\n\n")
 }
+
+/** Whether an XML part ends with the end of what it begins with; one cut short has lost what came after. */
+function closed(content: Uint8Array) {
+  const root = /<([A-Za-z_][\w.:-]*)/.exec(UTF8.decode(content.subarray(0, 2_000)).replace(/<[?!][^>]*>/g, ""))?.[1]
+  if (!root) return true
+  let last = content.length
+  while (last > 0 && content[last - 1] <= 0x20) last--
+  const end = UTF8.decode(content.subarray(Math.max(0, last - 2_000), last))
+  return end.includes(`</${root}`) || (last < 2_000 && end.endsWith("/>"))
+}
+
+const CODE_PAGES = new Map([
+  [932, "shift_jis"],
+  [936, "gbk"],
+  [949, "euc-kr"],
+  [950, "big5"],
+] as const)
+
+/**
+ * What a workbook's texts say. Excel 5.0/95 kept them in the code page it names, which SheetJS gives a byte a letter;
+ * later ones keep them in Unicode.
+ */
+function sheetText(book: Uint8Array) {
+  const data = view(book)
+  if (book.length < 8 || (book[1] === 0x08 && data.getUint16(4, true) >= 0x0600)) return (text: string) => text
+  let page = 949
+  for (let at = 0; at + 6 <= Math.min(book.length, 64 * 1024); at += 4 + data.getUint16(at + 2, true)) {
+    if (data.getUint16(at, true) !== 0x42) continue
+    page = data.getUint16(at + 4, true)
+    break
+  }
+  const label = [...CODE_PAGES].find(([number]) => number === page)?.[1]
+  if (!label) return (text: string) => text
+  const decoder = new TextDecoder(label, { fatal: true })
+  return (text: string) => {
+    if (!/[\x80-\xff]/.test(text) || /[^\x00-\xff]/.test(text)) return text
+    try {
+      return decoder.decode(Uint8Array.from(text, (letter) => letter.charCodeAt(0)))
+    } catch {
+      return text
+    }
+  }
+}
+
+// A sound record may be a few numbers short, never this many.
+const MOST_PAST = 10_000
 
 type SheetRecord = Uint8Array & { l: number }
 type ReadShift = (this: SheetRecord, size: number, kind?: string) => unknown
@@ -339,8 +423,14 @@ function withBoundedReads<Value>(run: () => Value) {
   Object.defineProperty(Uint8Array.prototype, "read_shift", {
     configurable: true,
     set(this: SheetRecord, read: ReadShift) {
+      let past = 0
       const value: ReadShift = function (size, kind) {
         const left = Math.max(0, this.length - this.l)
+        // A list that says it has billions, all of them past the end.
+        if (left === 0 && ++past > MOST_PAST) {
+          bounded = true
+          throw new Error("a record is far shorter than it says")
+        }
         // Without a kind, or with one of a letter, it is a number of so many bytes. Some sound records are a number or
         // two short of what SheetJS looks for, so only a text tells of damage.
         if (kind === undefined || kind.length < 2) {
@@ -936,8 +1026,9 @@ function hwp(streams: Map<string, Uint8Array>) {
   if (!header || header.length < 40 || !startsWith(header, HWP_MAGIC))
     throw new Unreadable("it is not a valid HWP document")
   const flags = view(header).getUint32(36, true)
-  if (flags & 0b10) throw new Unreadable("it is password-protected (encrypted)")
-  if (flags & 0b100) throw new Unreadable("it is a distribution document (배포용 문서), whose text HWP encrypts")
+  if (flags & 0b10) throw locked()
+  if (flags & 0b100)
+    throw new Unreadable("it is a distribution document (배포용 문서), whose text HWP encrypts", "sealed")
   const sections = [...streams.keys()]
     .flatMap((name) => {
       const index = /^\/BodyText\/Section(\d+)$/.exec(name)?.[1]
@@ -1022,9 +1113,9 @@ function doc(streams: Map<string, Uint8Array>) {
   const data = word && view(word)
   if (!word || !data || word.length < 0x200 || data.getUint16(0, true) !== 0xa5ec)
     throw new Unreadable("it is not a valid Word 97-2003 document")
-  if (data.getUint16(2, true) < 0xc1) throw new Unreadable("Word 6.0/95 and older documents are not supported")
+  if (data.getUint16(2, true) < 0xc1) throw new Unreadable("Word 6.0/95 and older documents are not supported", "old")
   const flags = data.getUint16(0x0a, true)
-  if (flags & 0x100) throw new Unreadable("it is password-protected (encrypted)")
+  if (flags & 0x100) throw locked()
   const tableStream = streams.get(flags & 0x200 ? "/1Table" : "/0Table")
   if (!tableStream) throw new Unreadable("it has no text table; it may be damaged")
   // The FIB's variable-length arrays each follow their own count: FibRgW, FibRgLw, then FibRgFcLcb.
@@ -1257,8 +1348,7 @@ function ppt(streams: Map<string, Uint8Array>) {
   if (!stream) throw new Unreadable("it is not a valid PowerPoint 97-2003 presentation")
   const user = streams.get("/Current User")
   const userData = user && user.length >= 20 ? view(user) : undefined
-  if (userData && userData.getUint32(12, true) === 0xf3d1c4df)
-    throw new Unreadable("it is password-protected (encrypted)")
+  if (userData && userData.getUint32(12, true) === 0xf3d1c4df) throw locked()
   const slides = userData ? pptSlides(stream, userData.getUint32(16, true)) : undefined
   // Without a usable edit chain, every text record in stream order still reads.
   return slides ?? lines(pptTexts(stream, 0, stream.length).map((text) => text.text))
@@ -1378,17 +1468,16 @@ const pptTitle = (text: { kind?: number }) => text.kind === 0 || text.kind === 6
 type Zip = {
   readonly names: string[]
   readonly xml: (name: string) => Promise<Element | undefined>
-  /** Every part, unzipped as far as it goes. */
-  readonly parts: () => AsyncGenerator<readonly [name: string, content: Uint8Array]>
+  /** The parts of such names, unzipped as far as they go. */
+  readonly parts: (wanted: RegExp) => AsyncGenerator<readonly [name: string, content: Uint8Array]>
   /** Whether a part read so far, or the list of them, was damaged. */
   readonly damaged: () => boolean
-  /** Whether it is as its list says throughout, so that another reader finds the same in it. */
-  readonly whole: () => Promise<boolean>
 }
 
 type Entry = { method: number; flags: number; check: number; size: number; expanded: number; local: number }
 
 const ZIP_END = 0x06054b50
+const ZIP_PART = 0x04034b50
 const ZIP_LONG = 0xffffffff
 
 function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
@@ -1400,8 +1489,7 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
   let [count, position] = [data.getUint16(end + 10, true), data.getUint32(end + 16, true)]
   const long = (offset: number) => Number(data.getBigUint64(offset, true))
   // A file past 4 GiB, or from a program that always writes for one, says these in a longer record before that one.
-  let wide = end >= 20 && data.getUint32(end - 20, true) === 0x07064b50
-  if (wide) {
+  if (end >= 20 && data.getUint32(end - 20, true) === 0x07064b50) {
     const record = long(end - 12)
     if (record + 56 <= bytes.length && data.getUint32(record, true) === 0x06064b50)
       [count, position] = [long(record + 32), long(record + 48)]
@@ -1414,7 +1502,6 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     const extra = position + 46 + nameLength
     const next = extra + data.getUint16(position + 30, true) + data.getUint16(position + 32, true)
     const sizes = [24, 20, 42].map((offset) => data.getUint32(position + offset, true))
-    if (sizes.includes(ZIP_LONG)) wide = true
     if (sizes.includes(ZIP_LONG))
       for (let at = extra; at + 4 <= Math.min(next, bytes.length); at += 4 + data.getUint16(at + 2, true)) {
         if (data.getUint16(at, true) !== 1) continue
@@ -1434,30 +1521,67 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     })
     position = next
   }
-  let cut = found < count
-  let broken = cut
-  const there = (entry: Entry) => entry.local + 30 <= bytes.length && data.getUint32(entry.local, true) === 0x04034b50
+  let broken = found < count
+  // Each part also has its name and how it is packed before itself.
+  const nameAt = (at: number) => UTF8.decode(bytes.subarray(at + 30, at + 30 + data.getUint16(at + 26, true)))
+  const there = (name: string, entry: Entry) =>
+    entry.local + 30 <= bytes.length && (data.getUint32(entry.local, true) === ZIP_PART || nameAt(entry.local) === name)
+  const known = new Map<number, Entry>()
+  for (const [name, entry] of [...entries]) {
+    if (!there(name, entry)) {
+      broken = true
+      continue
+    }
+    known.set(entry.local, entry)
+    // A name damaged in the list alone is right here.
+    if (!entries.has(nameAt(entry.local))) entries.set(nameAt(entry.local), entry)
+  }
+  // Parts the list lost, or has in the wrong place, are found by what stands before each.
+  for (let at = 0; broken && at + 30 <= bytes.length; ) {
+    if (bytes[at] !== 0x50 || data.getUint32(at, true) !== ZIP_PART) {
+      at++
+      continue
+    }
+    const name = nameAt(at)
+    const start = at + 30 + data.getUint16(at + 26, true) + data.getUint16(at + 28, true)
+    const size = data.getUint32(at + 18, true)
+    const entry = entries.get(name)
+    if (!known.has(at) && (!entry || !there(name, entry)))
+      entries.set(name, {
+        flags: data.getUint16(at + 6, true),
+        method: data.getUint16(at + 8, true),
+        check: data.getUint32(at + 14, true),
+        // One written while it was made says its size only after itself, but packed it says where it ends.
+        size: size || bytes.length - start,
+        expanded: data.getUint32(at + 22, true),
+        local: at,
+      })
+    at = Math.max(at + 4, start + (known.get(at)?.size ?? size))
+  }
   const read = async (name: string) => {
     const entry = entries.get(name)
     if (!entry) return
-    if (entry.flags & 1) throw new Unreadable("it is password-protected (encrypted)")
-    if (!there(entry) || (entry.method !== 0 && entry.method !== 8)) {
-      cut = broken = true
-      return
-    }
+    if (entry.local + 30 > bytes.length) return
+    // Damage to the list alone does not lock a part.
+    if (entry.flags & 1 && data.getUint16(entry.local + 6, true) & 1) throw locked()
+    const method = [entry.method, data.getUint16(entry.local + 8, true)].find((way) => way === 0 || way === 8)
+    if (method !== entry.method) broken = true
+    if (method === undefined) return
     const start = entry.local + 30 + data.getUint16(entry.local + 26, true) + data.getUint16(entry.local + 28, true)
     const content = bytes.subarray(start, start + entry.size)
     const output =
-      entry.method === 0
+      method === 0
         ? content
-        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (cut = broken = true), limit))
+        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (broken = true), limit))
     // Some programs leave the check empty.
     if (entry.check && crc32(output) !== entry.check) broken = true
-    return output
+    // Damage may unpack to thousands of times the size it should have, all of which would be read.
+    const size = Math.max(entry.expanded, data.getUint32(entry.local + 22, true))
+    return broken && size ? output.subarray(0, size) : output
   }
-  async function* parts() {
+  async function* parts(wanted: RegExp) {
     for (const name of entries.keys()) {
-      const content = name.endsWith("/") ? undefined : await read(name)
+      const content = wanted.test(name) ? await read(name) : undefined
       if (content) yield [name, content] as const
     }
   }
@@ -1469,21 +1593,43 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     },
     parts,
     damaged: () => broken,
-    whole: async () => {
-      // SheetJS does not know the longer records. Each part says again before itself how it is packed; SheetJS goes by
-      // that, and never ends when it is wrong.
-      const agrees = (entry: Entry) =>
-        there(entry) &&
-        data.getUint16(entry.local + 8, true) === entry.method &&
-        (data.getUint16(entry.local + 6, true) & 8 ||
-          [18, 22].every(
-            (offset) => data.getUint32(entry.local + offset, true) === (offset === 18 ? entry.size : entry.expanded),
-          ))
-      if (cut || wide || ![...entries.values()].every(agrees)) return false
-      for await (const _ of parts()) if (cut) return false
-      return !cut
-    },
   }
+}
+
+const NOTHING = new TextEncoder().encode("<none/>")
+
+/** An archive of parts as they are, not packed. */
+function store(parts: ReadonlyMap<string, Uint8Array>) {
+  const files = [...parts].map(([name, content]) => ({ name: new TextEncoder().encode(name), content }))
+  const listed = files.reduce((total, file) => total + 46 + file.name.length, 0)
+  const output = new Uint8Array(
+    files.reduce((total, file) => total + 30 + file.name.length + file.content.length, listed + 22),
+  )
+  const data = view(output)
+  let at = 0
+  let entry = output.length - listed - 22
+  for (const { name, content } of files) {
+    data.setUint32(entry, 0x02014b50, true)
+    data.setUint32(entry + 42, at, true)
+    output.set(name, entry + 46)
+    data.setUint32(at, ZIP_PART, true)
+    output.set(name, at + 30)
+    output.set(content, at + 30 + name.length)
+    // The sizes, packed and not, then how long the name is, stand in this order in both.
+    for (const place of [entry + 20, at + 18]) {
+      data.setUint32(place, content.length, true)
+      data.setUint32(place + 4, content.length, true)
+      data.setUint16(place + 8, name.length, true)
+    }
+    at += 30 + name.length + content.length
+    entry += 46 + name.length
+  }
+  data.setUint32(entry, ZIP_END, true)
+  data.setUint16(entry + 8, files.length, true)
+  data.setUint16(entry + 10, files.length, true)
+  data.setUint32(entry + 12, listed, true)
+  data.setUint32(entry + 16, at, true)
+  return output
 }
 
 /** What a part holds by the runtime's own inflater, which is quick and never hangs; nothing when it will not have it. */
@@ -1519,18 +1665,30 @@ async function unpack(bytes: Uint8Array, limit: number) {
 }
 
 const tooLarge = (limit: number) =>
-  new Unreadable(`a part of it expands past the ${limit / 1024 / 1024} MiB document limit`)
+  new Unreadable(`a part of it expands past the ${limit / 1024 / 1024} MiB document limit`, "large")
 
-const CRC = Array.from({ length: 256 }, (_, index) => {
+// Four tables, so that four bytes go through at once.
+const CRC = new Int32Array(4 * 256)
+for (let index = 0; index < 256; index++) {
   let value = index
   for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
-  return value >>> 0
-})
+  CRC[index] = value
+}
+for (let index = 256; index < CRC.length; index++) CRC[index] = CRC[CRC[index - 256] & 0xff] ^ (CRC[index - 256] >>> 8)
 
 function crc32(bytes: Uint8Array) {
-  let value = 0xffffffff
-  for (let index = 0; index < bytes.length; index++) value = CRC[(value ^ bytes[index]) & 0xff] ^ (value >>> 8)
-  return (value ^ 0xffffffff) >>> 0
+  let value = -1
+  let at = 0
+  for (; at + 4 <= bytes.length; at += 4) {
+    value ^= bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)
+    value =
+      CRC[768 + (value & 0xff)] ^
+      CRC[512 + ((value >>> 8) & 0xff)] ^
+      CRC[256 + ((value >>> 16) & 0xff)] ^
+      CRC[value >>> 24]
+  }
+  for (; at < bytes.length; at++) value = CRC[(value ^ bytes[at]) & 0xff] ^ (value >>> 8)
+  return ~value >>> 0
 }
 
 // Raw DEFLATE that stops at the end of the stream as zlib does: Hancom writes some HWP sections with bytes after it, and
@@ -1607,9 +1765,13 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = M
         const far = symbolOf(distances)
         if (far > 29) throw damaged()
         const distance = DISTANCE_BASE[far] + bits(DISTANCE_BITS[far])
-        if (distance > length) throw damaged()
+        if (distance > length) {
+          if (!damage) throw damaged()
+          damage()
+        }
         room(run)
-        for (let index = 0; index < run; index++, length++) output[length] = output[length - distance]
+        for (let index = 0; index < run; index++, length++)
+          output[length] = distance > length ? 0x20 : output[length - distance]
       }
     }
   } catch (error) {

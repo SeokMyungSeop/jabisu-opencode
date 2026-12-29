@@ -297,7 +297,7 @@ describe("ReadTool documents", () => {
     expect(
       await read(
         "lineChart",
-        `${named("예산")}<c:cat>${numbers([2025, 2026], "0;[Red]\\-0")}</c:cat><c:val>${numbers([10, 20])}</c:val>`,
+        `${named("예산")}<c:cat>${numbers([2025, 2026], "[Red]0;[Red]\\-0")}</c:cat><c:val>${numbers([10, 20])}</c:val>`,
       ),
     ).toEndWith("| 2025 | 10 |\n| 2026 | 20 |")
     expect(
@@ -529,6 +529,181 @@ describe("ReadTool documents", () => {
       "## Sheet: 예산\n가",
     )
     expect(await DocumentText.text("sheet", zip(one, {}, undefined, true))).toBe("## Sheet: 예산\n가")
+  })
+
+  test("writes a sheet's cells where they stand, in quotes when a comma or a line is in them", async () => {
+    const cell = (at: string, text: string) => `<c r="${at}" t="inlineStr"><is><t>${text}</t></is></c>`
+    const rows = [
+      `<row r="2">${cell("B2", "항목")}${cell("C2", "금액")}${cell("E2", "비고")}</row>`,
+      `<row r="4">${cell("B4", "인건비")}${cell("C4", "1,200,000")}${cell("E4", `"확정" 전\n다시`)}</row>`,
+      `<row r="5">${cell("D5", "소계")}<c r="E5" s="1"/></row>`,
+    ].join("")
+    const from = (dimension: string) =>
+      sheetOf(rows).replace("<sheetData>", `<dimension ref="${dimension}"/><sheetData>`)
+
+    expect(await DocumentText.text("sheet", zip(book({ 예산: from("B2:E5") })))).toBe(
+      `## Sheet: 예산\n항목,금액,,비고\n인건비,"1,200,000",,"""확정"" 전\n다시"\n,,소계`,
+    )
+    expect(await DocumentText.text("sheet", zip(book({ 예산: from("A1:E5") })))).toStartWith(
+      "## Sheet: 예산\n,항목,금액,,비고\n",
+    )
+  })
+
+  // Each of these took the engine a minute and gigabytes, or never ended.
+  test("leaves out cells farther than a sheet goes, and lists longer than their record, and says so", async () => {
+    const cell = (at: string, text: string) => `<c r="${at}" t="inlineStr"><is><t>${text}</t></is></c>`
+    const far = sheetOf(
+      `<row r="1">${cell("A1", "가")}${cell("ZZZZZZ1", "먼 칸")}</row><row r="4000000000">${cell("A4000000000", "먼 줄")}</row>`,
+    )
+    const damaged = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+
+    expect(await DocumentText.text("sheet", zip(book({ 예산: far })))).toBe(`## Sheet: 예산\n가\n\n${damaged}`)
+
+    const workbook = utils.book_new()
+    utils.book_append_sheet(
+      workbook,
+      utils.aoa_to_sheet([
+        ["가", null, 1],
+        ["나", null, 2],
+      ]),
+      "예산",
+    )
+    const binary = CFB.read(write(workbook, { type: "buffer", bookType: "xlsb" }), { type: "buffer" })
+    const parts = (change: (name: string, content: Buffer) => Buffer) =>
+      zip(
+        Object.fromEntries(
+          binary.FullPaths.flatMap((name: string, index: number) => {
+            const content = binary.FileIndex[index].content
+            const short = name.replace(/^Root Entry\//, "")
+            return short && !short.endsWith("/") && content?.length
+              ? [[short, change(short, Buffer.from(content))]]
+              : []
+          }),
+        ),
+      )
+    // A number not beside the cell before it says first which column it is in, here the 300 millionth.
+    const moved = (name: string, content: Buffer) => {
+      const copy = Buffer.from(content)
+      if (name.endsWith("sheet1.bin"))
+        copy.writeUInt32LE(300_000_000, content.indexOf(Buffer.from([2, 12, 2, 0, 0, 0])) + 2)
+      return copy
+    }
+    // A record of metadata that says it has four billion entries, of which none is there.
+    const endless = (name: string, content: Buffer) =>
+      name.endsWith("sheet1.bin") ? Buffer.concat([Buffer.from([0x33, 4, 255, 255, 255, 255]), content]) : content
+
+    expect(
+      await DocumentText.text(
+        "sheet",
+        parts((_, content) => content),
+      ),
+    ).toBe("## Sheet: 예산\n가,,1\n나,,2")
+    expect(await DocumentText.text("sheet", parts(moved))).toBe(`## Sheet: 예산\n가\n나,,2\n\n${damaged}`)
+    expect(await DocumentText.text("sheet", parts(endless))).toEndWith(damaged)
+  })
+
+  test("finds the parts of an archive by what stands before each when the list at its end is damaged", async () => {
+    const cell = (text: string) => `<row r="1"><c r="A1" t="inlineStr"><is><t>${text}</t></is></c></row>`
+    const sound = zip(book({ "1월": sheetOf(cell("가")), "2월": sheetOf(cell("나")) }))
+    const text = "## Sheet: 1월\n가\n\n## Sheet: 2월\n나"
+    const list = sound.indexOf(Buffer.from([0x50, 0x4b, 1, 2]))
+    const change = (at: number, ...bytes: number[]) => {
+      const copy = Buffer.from(sound)
+      Buffer.from(bytes).copy(copy, at)
+      return copy
+    }
+    const entry = sound.indexOf("xl/worksheets/sheet1.xml", list)
+    const local = sound.readUInt32LE(entry - 46 + 42)
+
+    // The name in the list and the mark of a part; then the mark of an entry in the list, where the part is, how it is
+    // packed, that it is locked, and how it is packed as said before the part.
+    for (const damaged of [change(entry + 3, 0xff), change(local, 0)])
+      expect(await DocumentText.text("sheet", damaged)).toBe(text)
+    for (const damaged of [
+      change(entry - 46, 0),
+      change(entry - 46 + 42, 0xff, 0xff, 0xff),
+      change(entry - 46 + 10, 0x63),
+      change(entry - 46 + 8, 1),
+      change(local + 8, 0x63),
+    ])
+      expect((await DocumentText.text("sheet", damaged)).replace(/\n\n\(이 파일은 [^)]*\)$/, "")).toBe(text)
+  })
+
+  test("says so when a sheet is cut short though its part is whole", async () => {
+    const row = `<row r="1"><c r="A1" t="inlineStr"><is><t>가</t></is></c></row>`
+    const cut = sheetOf(row).replace("</sheetData></worksheet>", "")
+
+    expect(await DocumentText.text("sheet", zip(book({ 예산: cut })))).toBe(
+      "## Sheet: 예산\n(비었거나, 망가져서 읽지 못했어요.)\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)",
+    )
+    expect(await DocumentText.text("sheet", zip(book({ 예산: sheetOf("") })))).toBe("## Sheet: 예산\n(empty)")
+  })
+
+  test("reads a workbook of Excel 95 in its code page, and one for both 95 and 97 by its later half", async () => {
+    const make = (name: string, text: string, amount: number) => {
+      const workbook = utils.book_new()
+      utils.book_append_sheet(workbook, utils.aoa_to_sheet([[text, amount]]), name)
+      return (bookType: "biff5" | "biff8", stream: string) =>
+        Buffer.from(
+          CFB.find(CFB.read(write(workbook, { type: "buffer", bookType }), { type: "buffer" }), stream)!.content,
+        )
+    }
+    // "집행" and "총무과" as code page 949 has them, and the record that says it is in that.
+    const early = make("NAME", "OFFICE", 1200)("biff5", "/Book")
+    for (const [from, to] of [
+      ["4e414d45", "c1fdc7e0"],
+      ["4f4646494345", "c3d1b9abb0fa"],
+      ["42000200e404", "42000200b503"],
+    ])
+      Buffer.from(to, "hex").copy(early, early.indexOf(from, 0, "hex"))
+    const later = make("집행", "총무과", 1300)("biff8", "/Workbook")
+
+    expect(await DocumentText.text("sheet", compound({ "/Book": early }))).toBe("## Sheet: 집행\n총무과,1200")
+    expect(await DocumentText.text("sheet", compound({ "/Book": early, "/Workbook": later }))).toBe(
+      "## Sheet: 집행\n총무과,1300",
+    )
+  })
+
+  test("says of an old workbook whether it is locked or damaged", async () => {
+    const workbook = utils.book_new()
+    utils.book_append_sheet(workbook, utils.aoa_to_sheet([["가"]]), "예산")
+    const stream = Buffer.from(
+      CFB.find(CFB.read(write(workbook, { type: "buffer", bookType: "biff8" }), { type: "buffer" }), "/Workbook")!
+        .content,
+    )
+    const start = 4 + stream.readUInt16LE(2)
+    const locked = Buffer.concat([
+      stream.subarray(0, start),
+      Buffer.from([0x2f, 0, 6, 0, 0, 0, 1, 2, 3, 4]),
+      stream.subarray(start),
+    ])
+
+    expect(DocumentText.text("sheet", compound({ "/Workbook": locked }))).rejects.toMatchObject({ kind: "locked" })
+    expect(DocumentText.text("sheet", compound({ "/Workbook": Buffer.alloc(5000, "가나") }))).rejects.toMatchObject({
+      kind: "damaged",
+    })
+  })
+
+  // Past some 7 MB, the table of what follows what no longer fits where a compound file begins.
+  test("reads a file of the older formats however large", async () => {
+    const workbook = utils.book_new()
+    const rows = Array.from({ length: 300 }, (_, index) => [`항목 ${index}`, index])
+    utils.book_append_sheet(workbook, utils.aoa_to_sheet(rows), "예산")
+    const stream = CFB.find(
+      CFB.read(write(workbook, { type: "buffer", bookType: "biff8" }), { type: "buffer" }),
+      "/Workbook",
+    )!
+    const file = compound({ "/A": Buffer.alloc(9 * 1024 * 1024, 1), "/Workbook": Buffer.from(stream.content) })
+
+    expect(file.readUInt32LE(72)).toBeGreaterThan(0)
+    const unlinked = compound({ "/Workbook": Buffer.from(stream.content) })
+    const root = unlinked.indexOf(utf16("Root Entry"))
+    unlinked.writeUInt32LE(0xffffffff, root + 76)
+    // A stream the folder of the file no longer leads to is there all the same.
+    expect(await DocumentText.text("sheet", unlinked)).toStartWith("## Sheet: 예산\n항목 0,0\n")
+    expect(await DocumentText.text("sheet", file)).toBe(
+      ["## Sheet: 예산", ...rows.map((row) => row.join(","))].join("\n"),
+    )
   })
 
   it.live("reads a presentation's slides in order with titles, tables and notes", () =>
@@ -827,13 +1002,38 @@ describe("ReadTool documents", () => {
     }),
   )
 
+  it.live("goes on in the next line with a cell too long for one, and leaves nothing out", () =>
+    Effect.gen(function* () {
+      const said = Array.from({ length: 60 }, (_, index) => `제${index + 1}조 ${"정한 날까지 낸다. ".repeat(12)}끝`)
+      const one = (content: string) => `<w:tbl><w:tr><w:tc>${content}</w:tc></w:tr></w:tbl>`
+      const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
+      const whole = "가".repeat(1999) + "😀" + "나".repeat(3000)
+      const result = yield* readDocument(
+        "계약서.docx",
+        zip({
+          "word/document.xml": xml(
+            `<w:document ${W}><w:body>${one(said.map(paragraph).join(""))}${paragraph(whole)}${paragraph("끝")}</w:body></w:document>`,
+          ),
+        }),
+      )
+      const content = result.type === "text-page" ? result.content : ""
+
+      expect(content).not.toContain("truncated")
+      expect(content.split("\n").every((line) => line.length <= 2002)).toBe(true)
+      expect(content.replaceAll("\n↪ ", "")).toBe(`| ${said.join("<br>")} |\n| --- |\n${whole}\n끝`)
+      // It goes on after a paragraph of the cell.
+      expect(content.split("\n")[0]).toEndWith("끝<br>")
+    }),
+  )
+
   it.live("reports an encrypted Office document", () =>
     Effect.gen(function* () {
       const container = CFB.utils.cfb_new()
       CFB.utils.cfb_add(container, "/EncryptedPackage", Buffer.from("secret"))
       const error = yield* readDocument("locked.docx", CFB.write(container, { type: "buffer" })).pipe(Effect.flip)
 
-      expect(error.message).toBe("Cannot read locked.docx: it is password-protected (encrypted)")
+      expect(error.message).toStartWith("Cannot read locked.docx: it is password-protected (encrypted)")
+      expect(error.message).toContain("do not ask for the password")
     }),
   )
 
@@ -881,6 +1081,32 @@ describe("ReadTool text in older encodings", () => {
       expect(yield* readDocument("자료.bin", Buffer.from([0xb0, 0xa1, 0, 1])).pipe(Effect.flip)).toBeInstanceOf(
         ReadToolFileSystem.BinaryFileError,
       )
+    }),
+  )
+
+  it.live("reads the Korean of a large older file to its end, even when it begins with pages of numbers", () =>
+    Effect.gen(function* () {
+      const numbers = Array.from({ length: 30_000 }, (_, index) => `${index},${index * 7}`).join("\r\n")
+      for (const head of ["", "부서"]) {
+        const file = Buffer.concat([
+          ...[head ? KOREAN : Buffer.alloc(0), Buffer.from(`${numbers}\r\n`), KOREAN],
+          ...[Buffer.from(`${numbers}\r\n`), KOREAN],
+        ])
+        const lines = 60_004 + (head ? 2 : 0)
+
+        expect(file.length).toBeGreaterThan(600 * 1024)
+        expect(yield* readDocument("큰 집행.csv", file, undefined, { offset: lines - 1 })).toMatchObject({
+          document: "code page 949 text file",
+          content: "부서,금액\n총무과,1200",
+          offset: lines - 1,
+        })
+      }
+      // A letter of UTF-8 may be cut in two where one chunk ends and the next begins.
+      const utf8 = Buffer.from("가".repeat(66_000) + "\n" + "x".repeat(300_000) + "\n끝")
+      for (const shift of [0, 1, 2])
+        expect(
+          yield* readDocument("긴 글.txt", Buffer.concat([Buffer.alloc(shift, "a"), utf8]), undefined, { offset: 3 }),
+        ).toMatchObject({ content: "끝", offset: 3 })
     }),
   )
 
@@ -960,16 +1186,22 @@ describe("ReadDocument text to search", () => {
     const pdf = Buffer.from(
       [
         "%PDF-1.4",
-        "1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 10 0 R 20 0 R 30 0 R] >> >> endobj",
+        "1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 10 0 R 20 0 R 30 0 R 40 0 R] >> >> endobj",
         "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Annots [5 0 R 11 0 R 12 0 R 21 0 R 22 0 R 31 0 R 32 0 R 33 0 R] >> endobj",
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Annots [5 0 R 6 0 R 11 0 R 12 0 R 21 0 R 22 0 R 31 0 R 32 0 R 33 0 R 41 0 R 42 0 R 43 0 R] >> endobj",
         widget(5, "/FT /Ch /Ff 131072 /T (city) /V (36) /Opt [[(11) (Seoul)] [(36) (Sejong)]]"),
+        widget(
+          6,
+          "/FT /Ch /Ff 2097152 /T (fields) /V [(1) (3)] /Opt [[(1) (Startup)] [(2) (Welfare)] [(3) (Culture)]]",
+        ),
         group(10, "gender", 49152, "Off", [11, 12]),
         ...boxes(11, 10, ["M", "F"], ""),
         group(20, "kind", 49152, "renew", [21, 22]),
         ...boxes(21, 20, ["new", "renew"], "renew"),
         group(30, "paper", 0, "2", [31, 32, 33]),
         ...boxes(31, 30, ["1", "2", "3"], "2"),
+        group(40, "size", 49152, "1", [41, 42, 43]),
+        ...boxes(41, 40, ["0", "1", "2"], "1"),
         "trailer << /Root 1 0 R >>",
         "%%EOF",
       ].join("\n"),
@@ -979,9 +1211,11 @@ describe("ReadDocument text to search", () => {
       [
         "## 양식에 채운 값",
         "- city: Sejong",
+        "- fields: Startup, Culture",
         "- gender: ☐ (고르지 않음)",
         "- kind: ☑ renew",
         "- paper: ☑ 3개 가운데 2번째",
+        "- size: ☑ 3개 가운데 2번째",
       ].join("\n"),
     )
   })
@@ -1075,7 +1309,7 @@ const shape = (placeholder: string | undefined, text: string) =>
 // A ZIP archive of deflated entries, as Office and Hancom write them. `damage` alters an entry after it is packed; a `long`
 // one says its sizes and places in the wider fields a file past 4 GiB needs.
 function zip(
-  entries: Record<string, string>,
+  entries: Record<string, string | Buffer>,
   options: ZlibOptions = {},
   damage = (_: string, packed: Buffer): Buffer => packed,
   long = false,
