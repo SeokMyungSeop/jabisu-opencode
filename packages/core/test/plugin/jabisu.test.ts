@@ -464,6 +464,16 @@ describe("JabisuPlugin.Plugin", () => {
         // The chapters of the printed manual have numbers, which mean nothing here.
         expect(text).not.toMatch(/\(\d+장\)/)
       }
+      // It is told to answer in one way of speaking, which a model mixed with that of the pages it had read.
+      expect(main).toMatch(/모든 문장을 '~요'로 끝낸다/)
+      expect(main).toMatch(/'~니다'나 '~한다'로 끝내지 않는다/)
+      const own = new Set(["SKILL.md", "sync.md", "trouble.md"])
+      for (const page of ["SKILL.md", ...pages]) {
+        // What stands on the screen or is said to 자비수 keeps its own words.
+        const text = (await fs.readFile(path.join(folder, page), "utf8")).replace(/「[^」\n]*」|"[^"\n]*"/g, "…")
+        const stiff = own.has(page) ? /[^\n]{0,20}(?<!아)니다(?=[\s.,)]|$)/gm : /[^\n]{0,20}다(?=[.)]|$)/gm
+        expect({ page, stiff: text.match(stiff) ?? [] }).toEqual({ page, stiff: [] })
+      }
     }),
   )
 
@@ -1303,15 +1313,21 @@ describe("JabisuPlugin work assistant", () => {
 
       expect(answer?.content).toContain("먼저 jabisu-guide 일머리(설명서)를 읽고")
       // A cheap model told people that schedules run with the window closed, from what this tool said of itself.
-      expect(yield* Effect.promise(() => fs.readFile(source("schedule/tool.ts"), "utf8"))).toContain(
-        "Closing the window ends 자비수",
-      )
+      const tool = yield* Effect.promise(() => fs.readFile(source("schedule/tool.ts"), "utf8"))
+      expect(tool).toContain("Closing the window turns 자비수 off")
+      // Told only that, one said the schedules were gone as well.
+      expect(tool).toContain("Schedules are kept all the same")
       const guide = skills.find((item) => String(item.id) === "jabisu-guide")?.description
       expect(guide).toContain("먼저 읽는 설명서")
       // Asked in these words, a cheap model did not open the manual and answered of housekeeping or of handing work over.
       for (const words of ["이번 달에 얼마 썼어?", "이 PC 후임한테 넘겨야 해", "방화벽이 막아", "잘못 보냈어, 취소돼?"])
         expect(guide).toContain(words)
       expect(answer?.content).toContain("이 컴퓨터 후임한테 넘겨야 돼")
+      // Of these it does not say 「자비수」, and a model answered from what it knew of other programs.
+      const unnamed = answer?.content.split("\n").find((line: string) => line.includes("「자비수」라는 말이 없어도"))
+      expect(unnamed).toContain("이 프로그램 이야기면 그렇게 한다")
+      for (const words of ["답 나오는 중인데 또 보내도 돼?", "녹음 글로 바꾼 거 어디 있어?", "알림 소리 바꾸고 싶어"])
+        expect(unnamed).toContain(`「${words}」`)
       expect(skills.find((item) => String(item.id) === "opencode")?.description).toContain("that is in jabisu-guide")
       expect(skills.some((item) => String(item.id) === "report")).toBe(false)
     }),

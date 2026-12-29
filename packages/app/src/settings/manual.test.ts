@@ -140,6 +140,79 @@ test("the manual says how to move, to take back what was sent and to write a sec
   expect(line("법령 찾기의 인증키")).toContain("키를 다시 넣고 「저장」")
 })
 
+/** The sentences of a line, without the marks around its words. */
+const sentences = (line: string) => line.replaceAll("*", "").split(/(?<=[.?!])\s+/)
+/** What an extension of 자비수 calls something on the screen. */
+const words = (extension: string, key: string) => {
+  const said = new RegExp(`^  "?${key.replaceAll(".", "\\.")}"?:\\s*"([^"]+)"`, "m")
+  return said.exec(read(`packages/gui-extensions/src/${extension}/i18n/ko.ts`))?.[1] ?? `nothing called ${key}`
+}
+
+// Each of these could be turned into its opposite with every other test still passing, and the AI then told people so.
+test("the manual does not say the opposite of what 자비수 does", () => {
+  const lines = (file: string) => read(`${folder}/${file}`).split("\n")
+  const line = (file: string, name: string) =>
+    lines(file).find((text) => text.startsWith(`- **${name}`)) ?? `no line on ${name}`
+
+  // There are sounds to choose from, not only on and off.
+  const sounds = line("trouble.md", "알림이나 소리를 끄고 싶다")
+  expect(Object.keys(shown).filter((key) => /^sound\.option\.(?!none)/.test(key)).length).toBeGreaterThan(5)
+  expect(sentences(sounds).some((said) => /「효과음」.*소리 가운데 고른다/.test(said))).toBe(true)
+  expect(sounds).not.toMatch(/고를 수 없|고르지 못|바꿀 수 없/)
+
+  // One need not wait for an answer to say more, and one key sends it the other way this once.
+  const more = line("SKILL.md", "답이 나오는 중에 또 보내기")
+  expect(sentences(more).some((said) => /기다리지 않고 보내도 된다/.test(said))).toBe(true)
+  expect(lines("workroom.md").some((text) => /^- AI가 일하는 중에도 .*보낼 수 있어요/.test(text))).toBe(true)
+  for (const text of [more, ...lines("workroom.md").filter((said) => said.includes("일하는 중에도"))]) {
+    expect(text).not.toMatch(/기다려야|끝난 뒤에만|보낼 수 없|보내지 못|보내면 안/)
+    expect(sentences(text).some((said) => /한 번만.*반대로.*Ctrl\+Enter/.test(said))).toBe(true)
+  }
+  expect(shown["settings.general.row.followUpBehavior.description"]).toContain("반대로 보내요")
+  expect(read("packages/app/src/settings/general/general.tsx")).toContain('formatKeybind("mod+enter"')
+
+  // What a schedule uses unasked is on the card, in the window and in what a conversation lists.
+  const services = `「${shown["permission.detail.services"]}」`
+  expect(`「${words("schedule", "detail.unasked")}」`).toBe(services)
+  const unasked = lines("schedule.md").filter((text) => text.includes(services))
+  expect(unasked).toHaveLength(1)
+  for (const told of [
+    new RegExp(`카드의 ${services}.*묻지 않고 써요`),
+    new RegExp(`「예약」 창에서 .*${services} 줄에 보여요`),
+    /"예약 목록 보여 줘"라고 해도 알려 줘요/,
+    /빼려면 그 예약을 지우고 다시 만드세요/,
+  ])
+    expect(sentences(unasked[0]).some((said) => told.test(said))).toBe(true)
+  expect(unasked[0]).not.toMatch(/나오지 않|보이지 않|알려 주지 않/)
+
+  // 자비수 starting with Windows can be turned off, and it was told more than once that it cannot.
+  const start = `「${words("quick-call", "login.title")}」`
+  for (const text of [
+    line("SKILL.md", "컴퓨터를 켤 때마다 자비수가 저절로"),
+    line("trouble.md", "컴퓨터를 켤 때마다 자비수가 저절로"),
+  ]) {
+    expect(text).toContain(`설정 → 환경 설정 → 「${words("quick-call", "section")}」`)
+    expect(text).toContain(`${start}를 끈다`)
+    expect(text).toContain("처음에는 꺼져 있는")
+    expect(text).not.toMatch(/끌 수 없|끄지 못/)
+  }
+  expect(lines("SKILL.md").find((text) => text.startsWith("description:"))).toContain("켤 때마다 저절로 떠")
+
+  // Closing the window ends a schedule's work, not the schedule.
+  expect(line("SKILL.md", "예약을 걸고 창을 닫아도 되나")).toMatch(/창을 닫거나 PC를 꺼도 예약은 지워지지 않/)
+  expect(lines("schedule.md").some((text) => /창을 닫거나 PC를 꺼도 .*예약은 지워지지 않/.test(text))).toBe(true)
+
+  // What goes to others without one's seeing it: the sheets one hid, and one's name with a picture sent to the maker.
+  expect(lines("documents.md").some((text) => /숨긴 시트의 글도 AI에게 가/.test(text))).toBe(true)
+  const named = "구글 계정의 이름과 이메일이 함께 기록"
+  expect(read("packages/gui-extensions/src/support/i18n/ko.ts")).toContain(named)
+  for (const text of [
+    line("SKILL.md", "버그나 불편을"),
+    lines("trouble.md").findLast((said) => said.includes("「오류 신고」")),
+  ])
+    expect(text).toContain(`${named}된다`)
+})
+
 /** What is to be pressed elsewhere: in Windows, Edge, the installer, or on a page of the web. */
 const ELSEWHERE = [
   "추가 정보",
