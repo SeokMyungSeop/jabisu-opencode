@@ -21,6 +21,7 @@ const FIRST_CHUNK = 256 * 1024
 const MAX_LINE_LENGTH = 2_000
 const TREE_BASE = 6
 const MAX_LINE_SUFFIX = `... (line truncated to ${MAX_LINE_LENGTH} chars)`
+const CONTINUED = "↪ "
 export const MEDIA_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
 
 export class BinaryFileError extends Schema.TaggedError<BinaryFileError>()("ReadTool.BinaryFileError", {
@@ -181,7 +182,8 @@ export const read = Effect.fn("ReadTool.read")(function* (
   const format = DocumentText.detect(input, first.bytes)
   if (format !== undefined) return yield* document(files, input, resource, first, format, page)
 
-  const old = first.info.size <= DocumentText.MAX_DOCUMENT_BYTES ? DocumentText.oldText(first.bytes) : undefined
+  const small = first.info.size <= DocumentText.MAX_DOCUMENT_BYTES
+  const old = small ? DocumentText.oldText(first.bytes) : undefined
   if (old) {
     const whole = first.bytes.length >= first.info.size ? first.bytes : (yield* readFile(files, input, resource)).bytes
     return yield* textDocument(input, resource, DocumentText.oldText(whole)?.text ?? old.text, old.label, page)
@@ -218,6 +220,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
   let bytes = first.bytes.length
   let lines = leaves[0].summary.lines
   let ended = false
+  let known = !small
   while (true) {
     const eof = ended || bytes >= first.info.size
     if (lines >= offset - 1 || eof) {
@@ -254,6 +257,12 @@ export const read = Effect.fn("ReadTool.read")(function* (
     if (next.bytes.length === 0) {
       ended = true
       continue
+    }
+    // The first Korean letters of an older file may come after pages of numbers.
+    if (!known && DocumentText.oldText(next.bytes)) {
+      const late = DocumentText.oldText((yield* readFile(files, input, resource)).bytes)
+      if (late) return yield* textDocument(input, resource, late.text, late.label, page)
+      known = true
     }
     const leaf = textLeaf(next.bytes)
     leaves.push(leaf)
@@ -319,12 +328,36 @@ const document = Effect.fnUntraced(function* (
         resource,
         reason:
           cause instanceof DocumentText.Unreadable
-            ? cause.message
+            ? cause.kind === "locked"
+              ? `${cause.message}; do not ask for the password, but say to save a copy without one in the program it was made with`
+              : cause.message
             : `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
       }),
   })
-  return yield* textDocument(input, resource, content, label, page)
+  return yield* textDocument(input, resource, content.split("\n").flatMap(wrapped).join("\n"), label, page)
 })
+
+/**
+ * A line of a converted document, going on in the next when it is too long to show. A cell of a table is on one line
+ * however much is in it, and a framed box with a page of text is a table of one cell: cut short, its rest could not be
+ * read at all.
+ */
+const wrapped = (line: string) => {
+  const pieces: string[] = []
+  let rest = line
+  while (rest.length > MAX_LINE_LENGTH) {
+    const head = rest.slice(0, MAX_LINE_LENGTH)
+    // After a paragraph of a cell, else a sentence, else a word, unless that leaves less than half.
+    const end = ["<br>", ". ", " "]
+      .map((mark) => head.lastIndexOf(mark) + mark.length)
+      .find((place) => place > MAX_LINE_LENGTH / 2)
+    // A letter of two halves stays whole.
+    const cut = end ?? MAX_LINE_LENGTH - (/[\ud800-\udbff]$/.test(head) ? 1 : 0)
+    pieces.push(rest.slice(0, cut))
+    rest = CONTINUED + rest.slice(cut)
+  }
+  return [...pieces, rest]
+}
 
 // Text that stands for a file's content, such as a converted document or a transcript, pages like a whole text file.
 const textDocument = Effect.fnUntraced(function* (

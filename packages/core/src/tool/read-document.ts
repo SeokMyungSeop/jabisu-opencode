@@ -1,6 +1,7 @@
 export * as ReadDocument from "./read-document.js"
 
 import { DocumentText } from "@opencode/util/document-text"
+import type { PDFDocumentProxy } from "unpdf/pdfjs"
 
 // Office documents convert through `DocumentText`, which the app's file preview shares. Hangul documents read through
 // kordoc, and PDF text stays here: only the read tool and 집현전 search need them.
@@ -55,16 +56,18 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   // files off the console, which a terminal interface shares.
   const document = await getDocumentProxy(new Uint8Array(bytes), { verbosity: 0 }).catch((error: unknown) => {
     if (error instanceof Error && error.name === "PasswordException")
-      throw new DocumentText.Unreadable("it is password-protected (encrypted)")
+      throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
     throw error
   })
-  const [result, fields] = await Promise.all([
+  const [result, answers] = await Promise.all([
     extractText(document, { mergePages: false }),
     // A form's answers are drawn over the page and are not part of its text.
-    document.getFieldObjects().catch(() => null),
+    document
+      .getFieldObjects()
+      .then(async (fields) => formAnswers(fields, await severalChosen(document, fields)))
+      .catch(() => []),
   ]).finally(() => document.loadingTask.destroy())
   const pages = result.text.map((page) => page.trim())
-  const answers = formAnswers(fields)
   if (!pages.some(readable) && !answers.length)
     throw new DocumentText.Unreadable(
       "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
@@ -82,6 +85,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
 }
 
 interface Widget {
+  readonly id?: string
   readonly type?: string
   readonly value?: unknown
   readonly password?: boolean
@@ -90,10 +94,26 @@ interface Widget {
   readonly exportValues?: unknown
   /** What a list offers: the value kept, and what the person sees. */
   readonly items?: readonly { readonly exportValue?: unknown; readonly displayValue?: unknown }[]
+  /** How many of them are chosen, and the page the list is on, from 0. */
+  readonly numItems?: number
+  readonly page?: number
+}
+
+/** All that is chosen in each list where that is more than one, of which PDF.js gives only the first with the fields. */
+async function severalChosen(document: PDFDocumentProxy, fields: Record<string, object[]> | null) {
+  const lists = Object.values(fields ?? {}).flatMap((found: readonly Widget[]) =>
+    found.filter((item) => (item.numItems ?? 0) > 1 && item.page !== undefined),
+  )
+  const pages = await Promise.all(
+    [...new Set(lists.map((item) => item.page!))].map((page) =>
+      document.getPage(page + 1).then((found) => found.getAnnotations()),
+    ),
+  )
+  return new Map<unknown, unknown>(pages.flat().map((item) => [item.id, item.fieldValue]))
 }
 
 /** What a filled-in form says, a line for each field with an answer. */
-function formAnswers(fields: unknown) {
+function formAnswers(fields: unknown, several: ReadonlyMap<unknown, unknown>) {
   if (!fields || typeof fields !== "object") return []
 
   return Object.entries(fields).flatMap(([name, found]) => {
@@ -118,7 +138,8 @@ function formAnswers(fields: unknown) {
       String(widget.items?.find((item) => item.exportValue === value)?.displayValue ?? value ?? "")
         .trim()
         .replace(/\s*[\r\n]+\s*/g, " ")
-    const answer = (Array.isArray(widget.value) ? widget.value : [widget.value]).map(seen).filter(Boolean).join(", ")
+    const value = several.get(widget.id) ?? widget.value
+    const answer = (Array.isArray(value) ? value : [value]).map(seen).filter(Boolean).join(", ")
 
     return answer ? [`- ${name}: ${answer}`] : []
   })

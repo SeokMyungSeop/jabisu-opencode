@@ -27,7 +27,7 @@ export default function DocumentTextView(props: FileViewerProps) {
 
       void DocumentText.sniff(bytes)
         .then(async (format) => {
-          if (format === undefined) throw new DocumentText.Unreadable(ctx.t("problem.format"))
+          if (format === undefined) return props.onError(ctx.t("problem.format"))
           const converted = await DocumentText.text(format, bytes)
 
           if (controller.signal.aborted) return
@@ -36,7 +36,7 @@ export default function DocumentTextView(props: FileViewerProps) {
         })
         .catch((error) => {
           if (controller.signal.aborted) return
-          props.onError(error instanceof DocumentText.Unreadable ? error.message : undefined)
+          props.onError(error instanceof DocumentText.Unreadable ? ctx.t(`problem.${error.kind}`) : undefined)
         })
     },
   )
