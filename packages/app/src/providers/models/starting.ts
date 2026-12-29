@@ -13,7 +13,10 @@ export function startingModel(providers: readonly Provider[], valid: (model: Key
     const models = Object.values(provider.models)
     return { provider, pick: models.find((model) => model.id === RECOMMENDED), first: models[0] }
   })
-  return [...each.map((item) => ({ ...item, model: item.pick })), ...each.map((item) => ({ ...item, model: item.first }))]
+  return [
+    ...each.map((item) => ({ ...item, model: item.pick })),
+    ...each.map((item) => ({ ...item, model: item.first })),
+  ]
     .flatMap((item) => (item.model ? [{ providerID: item.provider.id, modelID: item.model.id }] : []))
     .find(valid)
 }

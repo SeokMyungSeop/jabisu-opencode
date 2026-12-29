@@ -16,8 +16,13 @@ test("a new conversation starts with the recommended model whichever provider wa
 })
 
 test("without it the first usable model of the first provider that has one is taken", () => {
-  expect(startingModel([provider("empty"), openai], () => true)).toEqual({ providerID: "openai", modelID: "gpt-6.3-astra" })
-  expect(startingModel([openai, openrouter], (model) => model.modelID !== RECOMMENDED && model.providerID !== "openai")).toEqual({
+  expect(startingModel([provider("empty"), openai], () => true)).toEqual({
+    providerID: "openai",
+    modelID: "gpt-6.3-astra",
+  })
+  expect(
+    startingModel([openai, openrouter], (model) => model.modelID !== RECOMMENDED && model.providerID !== "openai"),
+  ).toEqual({
     providerID: "openrouter",
     modelID: "anthropic/claude-opus-5.6",
   })
@@ -37,5 +42,7 @@ test("whatever picks a first model goes by this, and the list always has the rec
 })
 
 test("the engine recommends the same one", () => {
-  expect(readFileSync(join(import.meta.dir, "../../../../core/src/model.ts"), "utf8")).toContain(`const RECOMMENDED = "${RECOMMENDED}"`)
+  expect(readFileSync(join(import.meta.dir, "../../../../core/src/model.ts"), "utf8")).toContain(
+    `const RECOMMENDED = "${RECOMMENDED}"`,
+  )
 })
