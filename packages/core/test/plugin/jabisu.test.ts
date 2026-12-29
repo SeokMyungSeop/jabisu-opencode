@@ -909,6 +909,21 @@ describe("JabisuPlugin work assistant", () => {
     }),
   )
 
+  it.live("gives every conversation the document rules: only what was asked, what looks wrong, last time's first", () =>
+    Effect.gen(function* () {
+      const config = (yield* tmpdirScoped()).path
+      const rules = (list: unknown): string =>
+        (Array.isArray(list)
+          ? list.find((item: { path: string }) => item.path === path.join(config, "jabisu-drafting"))
+          : undefined
+        )?.content ?? ""
+
+      const drafting = rules((yield* run("jabisu", {}, undefined, { config })).instructions)
+      for (const rule of ["시킨 곳만 고친다", "「맞춤법만」", "「살펴볼 곳」", "지난번 것을 찾는다", "「(확인 필요)」"])
+        expect(drafting).toContain(rule)
+    }),
+  )
+
   it.live("asks before edits outside the 작업실 and before deleting, and never loosens a denial", () =>
     Effect.gen(function* () {
       const decide = (agents: readonly Agent.Info[], id: string, action: string, resource: string) =>

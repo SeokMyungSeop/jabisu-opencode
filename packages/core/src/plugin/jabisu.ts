@@ -24,6 +24,7 @@ import { Permission } from "../permission.js"
 import { JabisuAnswer } from "./jabisu/answer.js"
 import { CompareTool } from "./jabisu/compare/tool.js"
 import { FilmCraft } from "./jabisu/filmcraft.js"
+import { JabisuDrafting } from "./jabisu/drafting.js"
 import { Exaone } from "./jabisu/exaone.js"
 import { FileName } from "./jabisu/file-name.js"
 import { FreeConsole } from "./jabisu/free-console.js"
@@ -587,6 +588,16 @@ export const Plugin = define({
         new InstructionDiscovery.File({
           path: path.join(global.config, "jabisu-workflow"),
           content: JabisuWorkflow.INSTRUCTIONS,
+        }),
+      ),
+    )
+
+    // How the user's documents are changed and written.
+    yield* discovery.transform((editor) =>
+      editor.add(
+        new InstructionDiscovery.File({
+          path: path.join(global.config, "jabisu-drafting"),
+          content: JabisuDrafting.INSTRUCTIONS,
         }),
       ),
     )
