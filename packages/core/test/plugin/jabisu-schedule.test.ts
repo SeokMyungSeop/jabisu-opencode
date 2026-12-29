@@ -815,6 +815,38 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  // An engine that lived for one command could not clear its folder away in time while it held a file open for this.
+  test("makes and opens nothing until there is a schedule", async () => {
+    const root = folder()
+    const global = { data: path.join(root, "data"), config: path.join(root, "config") }
+    const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
+    const begun: string[] = []
+    // SAFETY: a runner that only reminds uses no conversation.
+    const deps = { fs, global, sessions: {}, instances: {}, pace: { look: 10 } } as never
+    const controller = new AbortController()
+    const running = Effect.runPromise(Effect.scoped(ScheduleRunner.run(deps)), { signal: controller.signal }).catch(
+      () => {},
+    )
+    await Bun.sleep(60)
+    expect(existsSync(global.data)).toBe(false)
+
+    const store = ScheduleStore.open(global)!
+    const { id } = store.add(
+      {
+        ...{ kind: "remind", name: "내기", text: "내세요", directory: root, services: [] },
+        when: { type: "every", minutes: 10 },
+      },
+      Date.now(),
+    )
+    store.wish(id, "now")
+    for (const end = Date.now() + 5_000; !begun.length && Date.now() < end; await Bun.sleep(5))
+      begun.push(...store.runs({ schedule: id, limit: 1 }).map((run) => run.outcome))
+    expect(begun).toEqual(["reminded"])
+    controller.abort()
+    await running
+    store.close()
+  })
+
   test("does not begin one again while it is at work, works on two at once, and lets one that waits hold up no other", async () => {
     const it = await start()
     const [one, two, three] = ["하나", "둘", "셋"].map((name) => it.add(name).id)

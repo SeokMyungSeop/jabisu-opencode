@@ -3,7 +3,7 @@ export * as ScheduleStore from "./store.js"
 import { openWorkDatabase } from "#jabisu-work-database"
 import type { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
-import { mkdirSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import path from "path"
 import type { Value, WorkDatabase } from "../work/database-types.js"
 import { ScheduleWhen } from "./when.js"
@@ -186,6 +186,9 @@ function prepare(db: WorkDatabase) {
 }
 
 /** Opens the file, making it when there is none; nothing on a runtime without SQLite. */
+/** Whether anything was ever kept here, so that there is something to look at. */
+export const there = (global: Pick<Global.Interface, "data" | "config">) => existsSync(file(global))
+
 export function open(global: Pick<Global.Interface, "data" | "config">): Store | undefined {
   const target = file(global)
   mkdirSync(path.dirname(target), { recursive: true })
