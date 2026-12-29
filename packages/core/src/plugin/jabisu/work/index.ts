@@ -49,10 +49,16 @@ export function migrate(db: WorkDatabase) {
   const version = db.get<{ value: string }>("select value from meta where key = 'version'")?.value
 
   if (version === String(VERSION)) return
-  // Version 2 read every text file as UTF-8, so what older Korean ones say was never found; only theirs is read again.
+  // Version 2 read every text file as UTF-8, so what older Korean ones say was never found. Only those whose text came out
+  // broken, or not at all, are read again.
   if (version === "2") {
     db.transaction(() => {
-      db.run("update files set text_state = 'pending', text_reason = null where ext in ('txt', 'md', 'csv')")
+      db.run(
+        `update files set text_state = 'pending', text_reason = null where ext in ('txt', 'md', 'csv') and (
+          text_state = 'unsupported' or
+          exists (select 1 from texts where texts.rowid = files.id and instr(texts.body, char(65533)))
+        )`,
+      )
       db.run("insert or replace into meta (key, value) values ('version', ?)", String(VERSION))
     })
 

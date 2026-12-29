@@ -96,17 +96,21 @@ describe("WorkIndex", () => {
       yield* indexAll(db)
       expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
 
-      // An index of version 2 holds broken text for them; opening it reads the text files again and no others.
+      // An index of version 2 holds broken text for the one and none for the other; opening it reads those two again, and
+      // no text that was read well, which a file that is open elsewhere just then would lose.
       yield* write(path.join(folder, "그림.hwpx"), "not really one")
       yield* WorkIndex.scan(db, folder)
       yield* indexAll(db)
       db.run("update texts set body = '����' where rowid in (select id from files where ext = 'csv')")
+      db.run("delete from texts where rowid in (select id from files where name = '메모.txt')")
+      db.run("update files set text_state = 'unsupported' where name = '메모.txt'")
       db.run("update meta set value = '2' where key = 'version'")
-      expect(search()).toEqual(["메모.txt", "보고.md"])
+      expect(search()).toEqual(["보고.md"])
       WorkIndex.migrate(db)
       const waiting = () =>
         db.all<{ name: string }>("select name from files where text_state = 'pending'").map((row) => row.name)
-      expect(waiting().toSorted()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
+      expect(waiting().toSorted()).toEqual(["메모.txt", "집행 현황.csv"])
+      expect(search()).toEqual(["보고.md"])
       yield* indexAll(db)
       expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
       // Once is enough.
