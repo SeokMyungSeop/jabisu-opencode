@@ -264,6 +264,63 @@ describe("ReadTool documents", () => {
     expect(await DocumentText.text("hwpx", hangul("4000000000", "4000000000"))).toBe("| 가 |\n| --- |")
   })
 
+  test("puts the rows a damaged table ran together back in rows as wide as the others", async () => {
+    const cell = (text: string) => `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+    const row = (...cells: string[]) => `<w:tr>${cells.map(cell).join("")}</w:tr>`
+    const amounts = Array.from({ length: 1500 }, (_, index) => `${index}`)
+    const read = (rows: string) =>
+      DocumentText.text(
+        "docx",
+        zip({ "word/document.xml": xml(`<w:document ${W}><w:body><w:tbl>${rows}</w:tbl></w:body></w:document>`) }),
+      )
+
+    expect(await read(row("항목", "금액", "비고") + row("국비", "120") + row(...amounts) + row("끝"))).toBe(
+      [
+        "| 항목 | 금액 | 비고 |",
+        "| --- | --- | --- |",
+        "| 국비 | 120 |  |",
+        ...Array.from({ length: 500 }, (_, index) => `| ${index * 3} | ${index * 3 + 1} | ${index * 3 + 2} |`),
+        "| 끝 |  |  |",
+      ].join("\n"),
+    )
+    // Filled up to the longest of them, sixteen thousand rows were two hundred million letters.
+    const [head, , ...rest] = (await read(row(...amounts))).split("\n")
+    expect(head.split(" | ")).toHaveLength(100)
+    expect(rest).toHaveLength(14)
+  })
+
+  test("reads all of a document that lost the ends of its parts, however deep that puts the rest", async () => {
+    const run = (index: number) => `<w:r><w:t>${index},</w:t></w:r>`
+    const read = (body: string) =>
+      DocumentText.text(
+        "docx",
+        zip({ "word/document.xml": xml(`<w:document ${W}><w:body>${body}</w:body></w:document>`) }),
+      )
+    const numbers = (text: string) => text.match(/\d+(?=,)/g)?.map(Number)
+    const count = Array.from({ length: 12_000 }, (_, index) => index)
+
+    // Cells each in the paragraph of the one before with tags that end nothing, then tables each in a cell of the one
+    // before.
+    const cells = count.map((index) => `<w:tc><w:p>${run(index)}</w:q></w:t></w:tq>`).join("")
+    expect(numbers(await read(`<w:tbl><w:tr>${cells}`))).toEqual(count)
+    expect(
+      numbers(
+        await read(
+          count
+            .slice(0, 2000)
+            .map((index) => `<w:tbl><w:tr><w:tc><w:p>${run(index)}</w:p>`)
+            .join(""),
+        ),
+      ),
+    ).toEqual(count.slice(0, 2000))
+    // A sound one may have tables in tables, which stay where they are.
+    const nested = [1, 2, 3].reduceRight(
+      (inner, index) => `<w:tbl><w:tr><w:tc><w:p>${run(index)}</w:p>${inner}</w:tc></w:tr></w:tbl>`,
+      "",
+    )
+    expect(await read(nested)).toBe("| 1,<br>\\| 2,<br>\\\\| 3, \\\\|<br>\\\\| --- \\\\| \\|<br>\\| --- \\| |\n| --- |")
+  })
+
   test("reads charts with labels in tiers, years in red and points of several groups", async () => {
     const point = (value: string | number, index: number) => `<c:pt idx="${index}"><c:v>${value}</c:v></c:pt>`
     const numbers = (values: readonly (string | number)[], format = "General") =>
@@ -462,6 +519,45 @@ describe("ReadTool documents", () => {
     ).not.toContain("망가져")
   })
 
+  test("reads no more of a damaged part than it says it holds, and gives up one far past what a document has", async () => {
+    const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
+    const said = xml(`<w:document ${W}><w:body>${paragraph("가".repeat(3000))}</w:body></w:document>`)
+    const more = xml(`<w:document ${W}><w:body>${paragraph("가".repeat(300_000))}</w:body></w:document>`)
+    const swollen = await DocumentText.text(
+      "docx",
+      zip({ "word/document.xml": said }, {}, () => deflateRawSync(Buffer.from(more))),
+    )
+
+    expect(swollen).toStartWith("가가가")
+    expect(swollen.length).toBeLessThan(4000)
+
+    const blank = Buffer.alloc(DocumentText.MAX_DOCUMENT_BYTES + 1, " ")
+    expect(DocumentText.text("docx", zip({ "word/document.xml": blank }))).rejects.toMatchObject({ kind: "large" })
+    // A section of 한글 is unpacked by the reader's own inflater.
+    expect(
+      DocumentText.text(
+        "hwp",
+        hwp(1, () => deflateRawSync(blank)),
+      ),
+    ).rejects.toMatchObject({ kind: "large" })
+  })
+
+  it.live("does not take in a document larger than it can hold", () =>
+    Effect.gen(function* () {
+      const large = { size: DocumentText.MAX_DOCUMENT_BYTES + 1 }
+      const files = { read: () => Effect.succeed({ info: large, bytes: zip({ "word/document.xml": "" }) }) }
+      const error = yield* ReadToolFileSystem.read(
+        files as unknown as Parameters<typeof ReadToolFileSystem.read>[0],
+        AbsolutePath.make("/큰 보고서.docx"),
+        "큰 보고서.docx",
+      ).pipe(Effect.flip)
+
+      expect(error.message).toBe(
+        "Cannot read 큰 보고서.docx: the Word document is larger than the 64 MiB document limit",
+      )
+    }),
+  )
+
   // SheetJS never came back from some of these either: a container whose sectors run in a circle, a record without the
   // length of its text.
   test("never hangs on a damaged file of the older formats", async () => {
@@ -495,6 +591,23 @@ describe("ReadTool documents", () => {
         }
     }
     expect(read).toBeGreaterThan(100)
+    // What stands in for SheetJS's own reader while it reads is gone after it.
+    expect("read_shift" in Uint8Array.prototype).toBe(false)
+  })
+
+  test("says that a file of the older formats is damaged when what leads to its texts is", async () => {
+    const lost = (file: Buffer) => {
+      const copy = Buffer.from(file)
+      copy.writeUInt32LE(0xffffffff, copy.indexOf(utf16("Root Entry")) + 76)
+      return copy
+    }
+    const damaged = "\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+
+    for (const [format, file] of [
+      ["doc", doc()],
+      ["ppt", ppt()],
+    ] as const)
+      expect(await DocumentText.text(format, lost(file))).toBe(`${await DocumentText.text(format, file)}${damaged}`)
   })
 
   test("reads what is left of a workbook without one of its sheets or its styles", async () => {
@@ -662,6 +775,64 @@ describe("ReadTool documents", () => {
     expect(await DocumentText.text("sheet", compound({ "/Book": early, "/Workbook": later }))).toBe(
       "## Sheet: 집행\n총무과,1300",
     )
+
+    // A comment is in the same code page, and stands before the end of the sheet.
+    const end = early.lastIndexOf(Buffer.from([0x0a, 0, 0, 0]))
+    const note = Buffer.concat([u16(0x1c, 12, 0, 1, 6), Buffer.from("c3d1b9abb0fa", "hex")])
+    const noted = Buffer.concat([early.subarray(0, end), note, early.subarray(end)])
+    expect(await DocumentText.text("sheet", compound({ "/Book": noted }))).toBe(
+      "## Sheet: 집행\n총무과,1200\n### 메모\n- B1: 총무과",
+    )
+
+    // "予算" and "経理" as code page 932 has them.
+    const japanese = make("NAME", "KIND", 900)("biff5", "/Book")
+    for (const [from, to] of [
+      ["4e414d45", "975c8e5a"],
+      ["4b494e44", "8c6f979d"],
+      ["42000200e404", "42000200a403"],
+    ])
+      Buffer.from(to, "hex").copy(japanese, japanese.indexOf(from, 0, "hex"))
+    expect(await DocumentText.text("sheet", compound({ "/Book": japanese }))).toBe("## Sheet: 予算\n経理,900")
+  })
+
+  // SheetJS takes the bytes of a comment for its letters, and reads on into how it is to look.
+  test("reads the comments of an old workbook to their end and no further", async () => {
+    const workbook = utils.book_new()
+    const sheet = utils.aoa_to_sheet([["항목", 1200]])
+    sheet.A1.c = [{ a: "KIM", t: "CHECK AGAIN" }]
+    utils.book_append_sheet(workbook, sheet, "예산")
+    const stream = Buffer.from(
+      CFB.find(CFB.read(write(workbook, { type: "buffer", bookType: "biff8" }), { type: "buffer" }), "/Workbook")!
+        .content,
+    )
+    // The record with the text goes on from the one that says how long it is: a zero, then a byte a letter.
+    const at = stream.indexOf("CHECK AGAIN") - 5
+    const said = async (text: string) => {
+      const letters = utf16(text)
+      const wide = Buffer.concat([u16(0x3c, letters.length + 1), Buffer.from([1]), letters])
+      const copy = Buffer.concat([stream.subarray(0, at), wide, stream.subarray(at + 5 + "CHECK AGAIN".length)])
+      copy.writeUInt16LE(text.length, at - 8)
+      return DocumentText.text("sheet", compound({ "/Workbook": copy }))
+    }
+
+    expect(await DocumentText.text("sheet", compound({ "/Workbook": stream }))).toBe(
+      "## Sheet: 예산\n항목,1200\n### 메모\n- A1: CHECK AGAIN",
+    )
+    for (const text of ["금액은 부가세 포함", "가", "담당 바뀜 3월부터 ".repeat(40).trim()])
+      expect(await said(text)).toBe(`## Sheet: 예산\n항목,1200\n### 메모\n- A1: ${text}`)
+  })
+
+  test("says which sheets are hidden, and writes a short date the same wherever it is read", async () => {
+    const workbook = utils.book_new()
+    const day = { t: "n", v: 46_113, z: "m/d/yy" } as const
+    utils.book_append_sheet(workbook, { "!ref": "A1:B1", A1: { t: "s", v: "기한" }, B1: day }, "일정")
+    utils.book_append_sheet(workbook, utils.aoa_to_sheet([["단가"]]), "계산")
+    workbook.Workbook = { Sheets: [{ Hidden: 0 }, { Hidden: 1 }] }
+
+    for (const bookType of ["xlsx", "biff8"] as const)
+      expect(await DocumentText.text("sheet", write(workbook, { type: "buffer", bookType }))).toBe(
+        "## Sheet: 일정\n기한,2026-04-01\n\n## Sheet: 계산 (hidden)\n단가",
+      )
   })
 
   test("says of an old workbook whether it is locked or damaged", async () => {
@@ -823,6 +994,24 @@ describe("ReadTool documents", () => {
       expect(error.message).toBe(
         "Cannot read 배포.hwp: it is a distribution document (배포용 문서), whose text HWP encrypts",
       )
+    }),
+  )
+
+  it.live("says that an old Word or Hangul document is locked, and not to ask for its password", () =>
+    Effect.gen(function* () {
+      const word = doc()
+      // The flag stands in the header of the document, which begins with its magic number.
+      const header = word.indexOf(u16(0xa5ec, 0xc1))
+      word.writeUInt16LE(word.readUInt16LE(header + 10) | 0x100, header + 10)
+
+      for (const [name, bytes] of [
+        ["잠긴 공문.hwp", hwp(0b11)],
+        ["잠긴 보고서.doc", word],
+      ] as const) {
+        const error = yield* readDocument(name, bytes).pipe(Effect.flip)
+        expect(error.message).toStartWith(`Cannot read ${name}: it is password-protected (encrypted)`)
+        expect(error.message).toContain("do not ask for the password")
+      }
     }),
   )
 
@@ -1023,6 +1212,23 @@ describe("ReadTool documents", () => {
       expect(content.replaceAll("\n↪ ", "")).toBe(`| ${said.join("<br>")} |\n| --- |\n${whole}\n끝`)
       // It goes on after a paragraph of the cell.
       expect(content.split("\n")[0]).toEndWith("끝<br>")
+    }),
+  )
+
+  // Copied anew for each line it went on in, the rest of one so long took forty seconds and twenty gigabytes.
+  it.live("goes on with a line of millions of letters without copying it each time", () =>
+    Effect.gen(function* () {
+      const whole = "정한 날까지 낸다. ".repeat(600_000)
+      const file = zip({
+        "word/document.xml": xml(
+          `<w:document ${W}><w:body><w:p><w:r><w:t>${whole}</w:t></w:r></w:p></w:body></w:document>`,
+        ),
+      })
+      const before = process.memoryUsage().rss
+      const result = yield* readDocument("긴 줄.docx", file)
+
+      expect(result).toMatchObject({ truncated: true, content: expect.stringContaining("낸다. \n↪ 정한") })
+      expect(process.memoryUsage().rss - before).toBeLessThan(2 * 1024 ** 3)
     }),
   )
 

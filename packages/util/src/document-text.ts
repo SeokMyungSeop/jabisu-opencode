@@ -344,7 +344,9 @@ async function sheet(bytes: Uint8Array) {
         if (!cell) continue
         if (cell.c)
           for (const comment of cell.c) {
-            const text = say(utf8(comment.t ?? ""))
+            // Of an old workbook SheetJS takes as many letters as the comment has bytes, half of them of what comes after
+            // it: how it is to look, which begins with a zero.
+            const text = say(utf8((comment.t ?? "").split("\0", 1)[0]))
               .trim()
               .replace(/\s*\n\s*/g, " ")
             if (text) comments.push(`- ${utils.encode_cell({ r, c })}: ${text}`)
@@ -583,7 +585,7 @@ function docxBlocks(node: Element, reader: DocxReader): string[] {
             .filter((row) => !first(row, "w:trPr", "w:del"))
             .map((row) =>
               elements(row, "w:tc").flatMap((cell) => {
-                const span = within(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"], MAX_COLUMNS) ?? 1
+                const span = within(first(cell, "w:tcPr", "w:gridSpan")?.attributes["w:val"], OFFICE_COLUMNS) ?? 1
                 const down = first(cell, "w:tcPr", "w:vMerge")
                 const content =
                   down && down.attributes["w:val"] !== "restart"
@@ -592,6 +594,7 @@ function docxBlocks(node: Element, reader: DocxReader): string[] {
                 return [content, ...Array<string>(Math.max(0, span - 1)).fill("")]
               }),
             ),
+          OFFICE_COLUMNS,
         ),
       ]
     // Content controls, custom XML and similar wrappers hold ordinary blocks.
@@ -808,6 +811,7 @@ function drawing(node: Element, omit?: Element): string[] {
               cell.attributes.hMerge ? "" : cell.attributes.vMerge ? DITTO : drawing(cell).join("\n"),
             ),
           ),
+          OFFICE_COLUMNS,
         ),
       ]
     return drawing(child, omit)
@@ -1848,21 +1852,40 @@ type Element = { readonly name: string; readonly attributes: Record<string, stri
 type Node = Element | string
 const EMPTY: Element = { name: "", attributes: {}, children: [] }
 
+// No sound document has elements this deep in one another. In a damaged one that lost what ends them, each may be in the
+// one before, thousands deep, which is too deep for what reads them by calling itself. Past this, one goes beside the
+// first of its kind that it is in, as it would be had that ended.
+const MAX_DEPTH = 400
+
 function parseXml(content: string) {
   const root: Element = { name: "", attributes: {}, children: [] }
-  const stack = [root]
+  const stack = [{ element: root, depth: 0 }]
+  /** Where in the stack the first of each kind stands. */
+  const firsts = new Map<string, number>()
   const parser = new Parser(
     {
       onopentag: (name, attributes) => {
         const element = { name, attributes, children: [] }
-        stack[stack.length - 1].children.push(element)
-        stack.push(element)
+        const inner = stack[stack.length - 1]
+        const kin = inner.depth < MAX_DEPTH ? undefined : firsts.get(name)
+        const parent = kin === undefined ? inner : stack[kin - 1]
+        parent.element.children.push(element)
+        if (!firsts.has(name)) firsts.set(name, stack.length)
+        stack.push({ element, depth: parent.depth + 1 })
       },
-      ontext: (value) => void stack[stack.length - 1].children.push(value),
-      onclosetag: () => void (stack.length > 1 && stack.pop()),
+      ontext: (value) => void stack[stack.length - 1].element.children.push(value),
+      onclosetag: () => {
+        if (stack.length === 1) return
+        const { name } = stack[stack.length - 1].element
+        stack.pop()
+        if (firsts.get(name) === stack.length) firsts.delete(name)
+      },
     },
     { xmlMode: true, decodeEntities: true },
   )
+  // For a tag that ends nothing it goes through all that is open, each time anew.
+  const close = parser.onclosetag.bind(parser)
+  parser.onclosetag = (start, end) => void (firsts.has(content.slice(start, end)) && close(start, end))
   parser.end(content)
   return root
 }
@@ -1914,8 +1937,9 @@ function inline(node: Element, rules: Inline, inText = false): string {
 // Output
 
 // Layout tables without text, common in Hangul forms, are left out.
-// Far past what Word, PowerPoint and 한글 let a table have; a damaged file may say billions.
+// Far past what 한글 lets a table have, and what Word (63) and PowerPoint (75) do; a damaged file may say billions.
 const MAX_COLUMNS = 1_000
+const OFFICE_COLUMNS = 100
 const MAX_ROWS = 100_000
 
 /** A place or a count a file gives in a table, unless it is none that a table can have. */
@@ -1924,17 +1948,30 @@ function within(value: string | number | undefined, most: number) {
   return Number.isInteger(number) && number >= 0 && number < most ? number : undefined
 }
 
-function table(rows: string[][]) {
-  const width = Math.max(0, ...rows.map((row) => row.length))
+function table(rows: string[][], limit = MAX_COLUMNS) {
   if (rows.every((row) => row.every((cell) => !cell?.trim()))) return ""
-  const line = (cells: string[]) =>
-    `| ${Array.from({ length: width }, (_, index) =>
-      (cells[index] ?? "")
-        .trim()
-        .replace(/\|/g, "\\|")
-        .replace(/\s*\n\s*/g, "<br>"),
-    ).join(" | ")} |`
-  return [line(rows[0]), line(Array<string>(width).fill("---")), ...rows.slice(1).map(line)].join("\n")
+  // A row of more cells than a table can have is all the rows of a damaged one run together. It goes on in rows as wide
+  // as the others, which would else each be filled up to its thousands of cells.
+  const most = rows.reduce((widest, row) => (row.length > limit ? widest : Math.max(widest, row.length)), 0)
+  const width = most || limit
+  const [head, ...rest] = rows
+    .flatMap((row) =>
+      row.length > limit
+        ? Array.from({ length: Math.ceil(row.length / width) }, (_, index) =>
+            row.slice(index * width, (index + 1) * width),
+          )
+        : [row],
+    )
+    .map((row) => {
+      const cells = Array.from(row, (cell) =>
+        (cell ?? "")
+          .trim()
+          .replace(/\|/g, "\\|")
+          .replace(/\s*\n\s*/g, "<br>"),
+      )
+      return `| ${cells.join(" | ")}${" | ".repeat(width - Math.max(1, cells.length))} |`
+    })
+  return [head, `| ${Array<string>(width).fill("---").join(" | ")} |`, ...rest].join("\n")
 }
 
 // Blocks joined one per line, with runs of blank lines collapsed to one.
