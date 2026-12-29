@@ -649,7 +649,7 @@ describe("ReadTool", () => {
     Effect.gen(function* () {
       readResult = new ReadToolFileSystem.TextPage({
         type: "text-page",
-        content: "## Sheet: 예산",
+        content: "## 시트: 예산",
         mime: "application/vnd.ms-excel",
         offset: 1,
         truncated: true,

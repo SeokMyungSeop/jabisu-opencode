@@ -41,6 +41,8 @@ export const text = (format: Format, bytes: Uint8Array) => convert(format, bytes
  * to `DocumentText`, which also reports encrypted documents.
  */
 async function hangul(format: "hwp" | "hwpx", bytes: Uint8Array) {
+  // It leaves out what a damaged file lost, and does not say so.
+  if (format === "hwpx" && (await DocumentText.torn(bytes))) return DocumentText.text(format, bytes)
   // Its OCR and formula models are not shipped and would be downloaded, so both stay off.
   const result = await import("kordoc")
     .then(({ parse }) => parse(Buffer.from(bytes), { ocr: false, formulaOcr: false, plain: true }))

@@ -163,7 +163,13 @@ export async function text(format: Format, bytes: Uint8Array) {
       throw new Unreadable("HWP 3.0 and older documents are not supported; save it as HWPX first", "old")
     const archive = zip(bytes)
     const read = await (format === "docx" ? docx(archive) : format === "pptx" ? pptx(archive) : hwpx(archive))
-    return archive.damaged() ? `${read}\n\n${DAMAGED}` : read
+    // What to know of the text before any of it is used comes first: a long one is read a part at a time.
+    return [
+      ...(spoiled(archive) ? [SPOILED] : []),
+      ...(archive.cut ? [CUT] : []),
+      read,
+      ...(archive.cut ? [CUT] : archive.damaged() ? [DAMAGED] : []),
+    ].join("\n\n")
   }
   if (format === "docx" || format === "pptx" || format === "hwpx") throw locked()
   const { streams, damaged } = compound(bytes)
@@ -311,6 +317,10 @@ type SheetPart = {
   readonly unsolved: readonly string[]
   /** The last row before the damage, of a sheet that lost its end. */
   readonly last?: number
+  /** The last row it had, where it says so. */
+  readonly whole?: number
+  /** Whether no row could be kept because their texts are lost. */
+  readonly nameless?: boolean
 }
 
 async function sheet(bytes: Uint8Array) {
@@ -341,14 +351,21 @@ async function sheet(bytes: Uint8Array) {
         if (!whole || archive.damaged()) torn.push(name)
       }
       // Of a list of texts that lost its end SheetJS takes none, and a cell that names one it has not fails the sheet.
-      const strings = torn.length ? parts.get("xl/sharedStrings.xml") : undefined
+      if (archive.torn.get(SHEET_TEXTS) === "cut")
+        parts.set(SHEET_TEXTS, new TextEncoder().encode(soundTexts(UTF8.decode(parts.get(SHEET_TEXTS)))))
+      const strings = torn.length ? parts.get(SHEET_TEXTS) : undefined
       const texts = strings && closed(strings) ? (UTF8.decode(strings).match(/<(?:\w+:)?si[\s/>]/g)?.length ?? 0) : 0
       for (const name of torn) {
-        const sound = soundRows(UTF8.decode(parts.get(name)), texts)
-        if (!sound) continue
+        const rows = UTF8.decode(parts.get(name))
+        const nameless = namesLost(rows, texts)
+        const sound = soundRows(rows, texts, nameless)
+        if (!sound) {
+          if (nameless) sheetParts.set(name, { unsolved: [], nameless })
+          continue
+        }
         const content = new TextEncoder().encode(sound.text)
         parts.set(name, content)
-        sheetParts.set(name, { unsolved: unsolved(content), last: sound.last })
+        sheetParts.set(name, { unsolved: unsolved(content), last: sound.last, whole: sound.whole })
       }
       return store(parts)
     }
@@ -391,13 +408,14 @@ async function sheet(bytes: Uint8Array) {
   const said = (cell: SheetCell | undefined) =>
     cell === undefined || cell.v === undefined || cell.v === null ? "" : say(cell.w ?? utils.format_cell(cell))
   const sheets = workbook.SheetNames.map((name, index) => {
-    const title = `## Sheet: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`
+    const title = `## 시트: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (숨김)" : ""}`
     const content: WorkSheet | undefined = workbook.Sheets[name]
-    if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
-    const start = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
     const link = (workbook.Workbook?.Sheets?.[index] as { readonly id?: string } | undefined)?.id
     // Without what says which part a sheet is, SheetJS takes them in their order.
     const part = sheetParts.get(links?.get(link ?? "")?.target ?? `xl/worksheets/sheet${index + 1}.xml`)
+    if (part?.nameless) return `${title}\n${NAMELESS}`
+    if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
+    const start = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
     const rows: string[] = []
     const comments: string[] = []
     // Rows as Excel numbers them: the first and the last with a value, and the runs between of those without.
@@ -452,7 +470,7 @@ async function sheet(bytes: Uint8Array) {
       latest = r + 1
       rows.push(line)
     }
-    const text = rows.join("\n").trimEnd() || (damaged || far ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
+    const text = rows.join("\n").trimEnd() || (damaged || far ? "(비었거나, 망가져서 읽지 못했어요.)" : "(비었어요)")
     const place = [
       ...(first > 1 || (first && start > 0) ? [`시트의 ${utils.encode_col(start)}열 ${first}행부터 적었어요.`] : []),
       ...(blank.length
@@ -468,11 +486,7 @@ async function sheet(bytes: Uint8Array) {
       title,
       ...(place ? [`(${place})`] : []),
       text,
-      ...(part?.last
-        ? [
-            `(이 시트는 ${part.last}행까지만 읽었어요. 그 뒤는 망가져서 파일을 직접 열어 봐도 나오지 않아요. 여기서 센 개수나 합계는 전체가 아니라 ${part.last}행까지의 값이에요.)`,
-          ]
-        : []),
+      ...(part?.last ? [endedEarly(part.last, part.whole)] : []),
       ...(part?.unsolved.length
         ? [
             `(셈 결과가 저장되지 않은 수식 칸이 있어요: ${listed(part.unsolved, `모두 ${part.unsolved.length}칸`)}. 파일을 열어 한 번 저장하면 값이 보여요.)`,
@@ -481,7 +495,26 @@ async function sheet(bytes: Uint8Array) {
       ...(comments.length ? ["### 칸에 달린 메모", COMMENTS_NOTE, ...comments] : []),
     ].join("\n")
   })
-  return [...sheets, ...(damaged || far ? [DAMAGED] : [])].join("\n\n")
+  // The rows before the damage are told by how they are written, and one of other values may be written as well.
+  return [
+    ...(archive && spoiled(archive) ? [SPOILED] : []),
+    ...(archive?.cut ? [CUT] : []),
+    ...sheets,
+    ...(archive?.cut ? [CUT] : damaged || far ? [DAMAGED] : []),
+  ].join("\n\n")
+}
+
+// Numbers alone, without the names beside them, would be taken for something they are not.
+const NAMELESS =
+  "(이 시트는 읽지 못했어요. 칸의 글자를 모아 둔 곳이 망가져서, 남은 숫자만으로는 무엇의 값인지 알 수 없어요.)"
+
+/** Says where a sheet that lost its end was read to. Told only that, a model took the sheet to have ended there. */
+function endedEarly(last: number, whole: number | undefined) {
+  const [read, all, rest] = [last, whole ?? 0, (whole ?? 0) - last].map((row) => row.toLocaleString("en-US"))
+  const lost = whole
+    ? `원래 ${all}행까지 있던 시트인데 ${read}행까지만 읽었어요. 나머지 ${rest}행은 망가져서 파일을 직접 열어 봐도 나오지 않아요.`
+    : `이 시트는 ${read}행까지만 읽었어요. 그 뒤는 망가져서 파일을 직접 열어 봐도 나오지 않아요. 원래 몇 행까지 있었는지는 알 수 없으니, 여기서 끝나는 시트라고 보면 안 돼요.`
+  return `(${lost} 여기서 센 개수나 합계는 전체가 아니라 ${read}행까지의 값이에요.)`
 }
 
 const quoted = (text: string) => (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text)
@@ -529,14 +562,30 @@ const SHEET_CELL = new RegExp(
   "y",
 )
 
+const SHEET_TEXTS = "xl/sharedStrings.xml"
+
+/** The list of a workbook's texts that lost its end, ended after the last one that is whole. */
+function soundTexts(list: string) {
+  const root = /<((?:\w+:)?)sst[\s>]/.exec(list)
+  const end = root ? list.lastIndexOf(`</${root[1]}si>`) : -1
+  return root && end >= 0 ? `${list.slice(0, end)}</${root[1]}si></${root[1]}sst>` : list
+}
+
+/** Whether a cell of a sheet names a text past those there are. */
+function namesLost(sheet: string, texts: number) {
+  for (const [, index] of sheet.matchAll(/\st=["']s["'][^<>]{0,200}>\s*<(?:\w+:)?v>(\d+)</g))
+    if (Number(index) >= texts) return true
+  return false
+}
+
 /**
- * A sheet that lost the end of its rows, ended after the last one before the damage. What comes after may repeat rows
- * from before it with other values, so they are taken only while each goes on right where the one before it ended, with a
- * higher number and nothing but cells of its own.
+ * A sheet that lost the end of its rows, or the texts some name, ended after the last one before that. What comes after
+ * damage may repeat rows from before it with other values, so they are taken only while each goes on right where the one
+ * before it ended, with a higher number and nothing but cells of its own.
  */
-function soundRows(sheet: string, texts: number) {
+function soundRows(sheet: string, texts: number, nameless: boolean) {
   const open = /<((?:\w+:)?)sheetData(?:\s[^<>]*)?(?<!\/)>/.exec(sheet)
-  if (!open || sheet.includes(`</${open[1]}sheetData>`)) return
+  if (!open || (sheet.includes(`</${open[1]}sheetData>`) && !nameless)) return
   let end = open.index + open[0].length
   let last = 0
   for (;;) {
@@ -548,7 +597,14 @@ function soundRows(sheet: string, texts: number) {
     last = number
     end = SHEET_ROW.lastIndex
   }
-  return last ? { last, text: `${sheet.slice(0, end)}</${open[1]}sheetData></${open[1]}worksheet>` } : undefined
+  if (!last) return
+  const range = /<(?:\w+:)?dimension(\s[^<>]*)>/.exec(sheet.slice(0, open.index))?.[1]
+  const whole = Number(/\d+$/.exec(attribute(range ?? "", "ref") ?? "")?.[0] ?? 0)
+  return {
+    last,
+    whole: whole > last && whole <= MAX_SHEET_ROWS ? whole : undefined,
+    text: `${sheet.slice(0, end)}</${open[1]}sheetData></${open[1]}worksheet>`,
+  }
 }
 
 const SHEET_TYPES = new Set(["b", "d", "e", "inlineStr", "n", "s", "str"])
@@ -978,7 +1034,8 @@ async function pptx(archive: Zip) {
   })
   const rendered = await Promise.all(
     parts.map(async (part, index) => {
-      const slide = (await archive.xml(part)) ?? EMPTY
+      const slide = await archive.xml(part)
+      if (!slide) return `## Slide ${index + 1}\n(이 슬라이드는 읽지 못했어요.)`
       const title = descendants(slide, "p:sp").find((shape) => ["title", "ctrTitle"].includes(placeholder(shape) ?? ""))
       const relations = [...(await relationships(archive, part)).values()]
       const notes = relations.find((item) => item.type.endsWith("/notesSlide"))
@@ -1004,6 +1061,7 @@ async function pptx(archive: Zip) {
       return [
         `## Slide ${index + 1}${title ? `: ${drawing(title).join(" ")}` : ""}`,
         ...drawing(slide, title),
+        ...(archive.torn.get(part) === "cut" ? ["(이 슬라이드는 여기까지만 읽었어요.)"] : []),
         ...(await diagrams(archive, relations)),
         ...(await charts(archive, relations)),
         ...(notesText.length === 0 ? [] : ["### Notes", ...notesText]),
@@ -1699,12 +1757,18 @@ type Zip = {
   readonly parts: (wanted: RegExp) => AsyncGenerator<readonly [name: string, content: Uint8Array]>
   /** Whether a part read so far, or the list of them, was damaged. */
   readonly damaged: () => boolean
+  /** Whether the list of parts at the file's end is gone, as from a download that broke off, and maybe parts with it. */
+  readonly cut: boolean
+  /** The damaged ones of the parts read so far: those the file ends in, and those that are not what was put in. */
+  readonly torn: ReadonlyMap<string, "cut" | "spoiled">
 }
 
 type Entry = { method: number; flags: number; check: number; size: number; expanded: number; local: number }
 
 const ZIP_END = 0x06054b50
 const ZIP_PART = 0x04034b50
+const ZIP_LISTED = 0x02014b50
+const ZIP_AFTER = 0x08074b50
 const ZIP_LONG = 0xffffffff
 
 function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
@@ -1712,8 +1776,7 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
   // The record that closes the list of parts stands at the end, before a comment or what some program put after it.
   let end = bytes.length - 22
   while (end >= 0 && (bytes[end] !== 0x50 || data.getUint32(end, true) !== ZIP_END)) end--
-  if (end < 0) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
-  let [count, position] = [data.getUint16(end + 10, true), data.getUint32(end + 16, true)]
+  let [count, position] = end < 0 ? [0, 0] : [data.getUint16(end + 10, true), data.getUint32(end + 16, true)]
   const long = (offset: number) => Number(data.getBigUint64(offset, true))
   // A file past 4 GiB, or from a program that always writes for one, says these in a longer record before that one.
   if (end >= 20 && data.getUint32(end - 20, true) === 0x07064b50) {
@@ -1724,7 +1787,7 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
   const entries = new Map<string, Entry>()
   let found = 0
   for (; found < count; found++) {
-    if (position + 46 > bytes.length || data.getUint32(position, true) !== 0x02014b50) break
+    if (position + 46 > bytes.length || data.getUint32(position, true) !== ZIP_LISTED) break
     const nameLength = data.getUint16(position + 28, true)
     const extra = position + 46 + nameLength
     const next = extra + data.getUint16(position + 30, true) + data.getUint16(position + 32, true)
@@ -1748,7 +1811,9 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     })
     position = next
   }
-  let broken = found < count
+  // Of a file cut short, the record found may be that of another archive inside it, whose list is not where it says.
+  const cut = entries.size === 0
+  let broken = cut || found < count
   // Each part also has its name and how it is packed before itself.
   const nameAt = (at: number) => UTF8.decode(bytes.subarray(at + 30, at + 30 + data.getUint16(at + 26, true)))
   const there = (name: string, entry: Entry) =>
@@ -1763,28 +1828,53 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     // A name damaged in the list alone is right here.
     if (!entries.has(nameAt(entry.local))) entries.set(nameAt(entry.local), entry)
   }
+  // One written while it was made says its check and sizes only after itself, right before what comes next.
+  let open: { readonly entry: Entry; readonly start: number } | undefined
+  const close = (next: number) => {
+    if (!open) return
+    const { entry, start } = open
+    open = undefined
+    const after = next - 16
+    if (
+      after >= start &&
+      data.getUint32(after, true) === ZIP_AFTER &&
+      data.getUint32(after + 8, true) === after - start
+    ) {
+      entry.check = data.getUint32(after + 4, true)
+      entry.expanded = data.getUint32(after + 12, true)
+      entry.size = after - start
+    } else entry.size = next < bytes.length ? next - start : Infinity
+  }
   // Parts the list lost, or has in the wrong place, are found by what stands before each.
   for (let at = 0; broken && at + 30 <= bytes.length; ) {
-    if (bytes[at] !== 0x50 || data.getUint32(at, true) !== ZIP_PART) {
+    const mark = bytes[at] === 0x50 ? data.getUint32(at, true) : 0
+    if (mark === ZIP_PART || mark === ZIP_LISTED) close(at)
+    if (mark !== ZIP_PART) {
       at++
       continue
     }
     const name = nameAt(at)
     const start = at + 30 + data.getUint16(at + 26, true) + data.getUint16(at + 28, true)
-    const size = data.getUint32(at + 18, true)
+    // One past 4 GiB, or from a program that always writes for one, does not say its size here either.
+    const [size, expanded] = [18, 22]
+      .map((offset) => data.getUint32(at + offset, true))
+      .map((value) => (value === ZIP_LONG ? 0 : value))
     const entry = entries.get(name)
-    if (!known.has(at) && (!entry || !there(name, entry)))
-      entries.set(name, {
+    if (!known.has(at) && (!entry || !there(name, entry))) {
+      const lost: Entry = {
         flags: data.getUint16(at + 6, true),
         method: data.getUint16(at + 8, true),
         check: data.getUint32(at + 14, true),
-        // One written while it was made says its size only after itself, but packed it says where it ends.
-        size: size || bytes.length - start,
-        expanded: data.getUint32(at + 22, true),
-        local: at,
-      })
+        ...{ size, expanded, local: at },
+      }
+      entries.set(name, lost)
+      if (!size) open = { entry: lost, start }
+    }
     at = Math.max(at + 4, start + (known.get(at)?.size ?? size))
   }
+  close(bytes.length)
+  if (entries.size === 0) throw new Unreadable("it is not a valid ZIP-based document; it may be damaged")
+  const torn = new Map<string, "cut" | "spoiled">()
   const read = async (name: string) => {
     const entry = entries.get(name)
     if (!entry) return
@@ -1796,12 +1886,17 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     if (method === undefined) return
     const start = entry.local + 30 + data.getUint16(entry.local + 26, true) + data.getUint16(entry.local + 28, true)
     const content = bytes.subarray(start, start + entry.size)
+    const short = content.length < entry.size
+    let whole = method === 8 || !short
     const output =
       method === 0
         ? content
-        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (broken = true), limit))
+        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (whole = false), limit))
     // Some programs leave the check empty.
-    if (entry.check && crc32(output) !== entry.check) broken = true
+    if (!whole || (entry.check && crc32(output) !== entry.check)) {
+      broken = true
+      torn.set(name, cut && short ? "cut" : "spoiled")
+    }
     // Damage may unpack to thousands of times the size it should have, all of which would be read.
     const size = Math.max(entry.expanded, data.getUint32(entry.local + 22, true))
     return broken && size ? output.subarray(0, size) : output
@@ -1816,11 +1911,23 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     names: [...entries.keys()],
     xml: async (name) => {
       const content = await read(name)
-      return content && parseXml(UTF8.decode(content))
+      return content && parseXml(torn.has(name) ? brokenOff(UTF8.decode(content)) : UTF8.decode(content))
     },
     parts,
     damaged: () => broken,
+    cut,
+    torn,
   }
+}
+
+/**
+ * A part that may have lost its end, without half a tag or letter there and with a mark in their place: 3 of what was 37
+ * would pass for a number of its own. Outside of a text the mark is not read.
+ */
+function brokenOff(content: string) {
+  const tag = content.lastIndexOf("<")
+  if (tag > content.lastIndexOf(">")) return `${content.slice(0, tag)}…`
+  return `${content.slice(0, -12)}${content.slice(-12).replace(/&[^;]*$|\ufffd+$/, "")}…`
 }
 
 const NOTHING = new TextEncoder().encode("<none/>")
@@ -1971,11 +2078,12 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = M
         held = 0
         count = 0
         const stored = bytes[position] | (bytes[position + 1] << 8)
-        if (position + 4 + stored > bytes.length) throw damaged()
-        room(stored)
-        output.set(bytes.subarray(position + 4, position + 4 + stored), length)
-        length += stored
+        const block = bytes.subarray(position + 4, position + 4 + stored)
+        room(block.length)
+        output.set(block, length)
+        length += block.length
         position += 4 + stored
+        if (position > bytes.length) throw damaged()
         continue
       }
       const [literals, distances] = type === 1 ? FIXED_CODES : dynamicCodes(bits, symbolOf, damaged)
@@ -2012,6 +2120,21 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = M
 class Damaged extends Unreadable {}
 
 const DAMAGED = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+const CUT =
+  "(이 파일은 끝부분이 잘렸거나 망가져 있어서 남아 있는 데까지만 읽었어요. 빠지거나 틀린 글이 있을 수 있으니, 이것이 전부라고 보면 안 돼요.)"
+// Past the damage a text goes on with other letters and digits in their places, which look right.
+const SPOILED =
+  "(주의: 이 파일은 글이 든 곳이 망가져 있어서 아래 글자와 숫자가 원래와 다를 수 있어요. 그럴듯해 보여도 숫자를 그대로 믿지 말고, 온전한 파일과 맞춰 보세요.)"
+/** The parts of a document that hold how it looks or hangs together, and none of what it says. */
+const UNSAID = /\.rels$|\/(?:styles|settings|presentation|workbook|theme\d*|calcChain|app|core)\.xml$/
+const spoiled = (archive: Zip) => [...archive.torn].some(([name, how]) => how === "spoiled" && !UNSAID.test(name))
+
+/** Whether what a Hangul document says is damaged or cut short, for a reader of it that does not tell. */
+export async function torn(bytes: Uint8Array) {
+  const archive = zip(bytes)
+  for await (const _ of archive.parts(/^Contents\/section\d+\.xml$/i));
+  return archive.damaged()
+}
 
 /** A canonical Huffman code: how many codes have each length, and the symbols in the order of their codes. */
 type Codes = { readonly counts: Uint16Array; readonly symbols: Uint16Array }

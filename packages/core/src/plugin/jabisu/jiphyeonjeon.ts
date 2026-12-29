@@ -248,7 +248,7 @@ export const sources = Effect.fn("Jiphyeonjeon.sources")(function* (
 // numbered heading above it, or a transcript line's own time. Contents lines with dot leaders are not headings.
 const PAGE = /^## Page (\d+)$/
 const SLIDE = /^## Slide (\d+)/
-const SHEET = /^## Sheet: (.+?)(?: \(hidden\))?$/
+const SHEET = /^## 시트: (.+?)(?: \(숨김\))?$/
 const CHAPTER = /^제\s*(\d+)\s*장(?:\s|$)/
 const SECTION = /^제\s*(\d+)\s*절(?:\s|$)/
 const ARTICLE = /^제\s*(\d+)\s*조(?:의\s*(\d+))?\s*[(（]/
