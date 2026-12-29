@@ -1,3 +1,4 @@
+import { startingModel } from "./starting"
 import { createSimpleContext } from "@opencode/ui/context"
 import { base64Encode } from "@opencode/util/encode"
 import { useParams } from "@solidjs/router"
@@ -185,16 +186,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       }
     }
 
-    const defaultModel = () => {
-      for (const provider of providers.connected()) {
-        const first = Object.values(provider.models)[0]
-
-        if (!first) continue
-        const model = { providerID: provider.id, modelID: first.id }
-
-        if (validModel(model)) return model
-      }
-    }
+    const defaultModel = () => startingModel(providers.connected(), validModel)
 
     const fallback = createMemo(() => firstModel(configuredModel, recentModel, defaultModel))
 

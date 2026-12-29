@@ -113,7 +113,10 @@ export function Dialog(props: DialogProps) {
           data-slot="dialog-content"
           onCloseAutoFocus={local.onCloseAutoFocus}
           onPointerDownOutside={(event) => {
-            if (local.preventBackdropDismiss) event.preventDefault()
+            // A notice lies outside the dialog, and pressing one closed the dialog with all that was written in it.
+            const pressed = event.detail.originalEvent.target
+            const notice = pressed instanceof Element && pressed.closest(".toast-v2-region")
+            if (local.preventBackdropDismiss || notice) event.preventDefault()
           }}
           classList={{
             ...local.classList,

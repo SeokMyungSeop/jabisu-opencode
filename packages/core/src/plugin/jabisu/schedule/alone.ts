@@ -1,6 +1,7 @@
 export * as ScheduleAlone from "./alone.js"
 
 import path from "path"
+import { McpTool } from "../../../tool/mcp.js"
 
 // A schedule's conversation works while no one may be watching. It may do what any conversation may; what it is asked
 // about besides is only what could carry the person's papers out or could not be undone: a site that neither the request
@@ -27,6 +28,8 @@ export interface Alone {
   whole?: Promise<string | undefined>
   /** Why the whole 작업실 was not kept before a command, for the person to read. */
   large?: string
+  /** Set when a file that was there could not be kept, so that no file can be told to be the run's own. */
+  missed?: boolean
 }
 
 const working = new Map<string, Alone>()
@@ -43,6 +46,8 @@ export const keeps = (session: string) => {
 export const members = (alone: Alone) => [...working].flatMap(([session, run]) => (run === alone ? [session] : []))
 /** Whether any run is at work, so that ordinary conversations are not looked up. */
 export const any = () => working.size > 0
+/** A run at work, for what cannot be told to be an ordinary conversation's. */
+export const some = () => working.values().next().value
 /** A helper a run hands work to is held to the same. */
 export const join = (session: string, alone: Alone) => void working.set(session, alone)
 
@@ -76,6 +81,13 @@ const PUBLIC = new Set([
 // The MCP servers 자비수 comes with that keep to this PC or to a calculation of their own.
 const OWN = new Set(["sketchy", "filmcraft", "myungkyung"])
 
+// The tools whose use is looked at elsewhere or stays on this PC. One that is on no list is asked about, be it a
+// plugin's or a service's when the list of services cannot be read.
+const TOOLS = new Set([
+  ...["read", "glob", "grep", "edit", "external_directory", "question", "skill", "subagent", "todowrite", "websearch"],
+  ...["make_image", "sketchy_install", "shell_change", "schedule_add", "schedule_change", "schedule_remove"],
+])
+
 const known = (sites: ReadonlySet<string>, host: string) =>
   [...sites].some((site) => host === site || host.endsWith(`.${site}`))
 
@@ -95,11 +107,12 @@ export function why(
     }
     return undefined
   }
-  const server = servers.find((name) => event.action.startsWith(`${name}_`))
-
-  return server && !OWN.has(server) && !alone.services.has(server)
-    ? `예약할 때 정하지 않은 「${server}」 서비스를 쓰려고 해요.`
-    : undefined
+  if (TOOLS.has(event.action)) return undefined
+  // A service's tools go by its name as the registry writes it, in which a space or 한글 is `_`.
+  const named = servers.filter((name) => event.action.startsWith(`${McpTool.namespace(name)}_`))
+  const other = named.find((name) => !OWN.has(name) && !alone.services.has(name))
+  if (other) return `예약할 때 정하지 않은 「${other}」 서비스를 쓰려고 해요.`
+  return named.length ? undefined : `예약에서 미리 알 수 없는 도구예요: ${event.action}`
 }
 
 /** A file of the 작업실 by its path in it; nothing for one outside, which is asked about anyway. */

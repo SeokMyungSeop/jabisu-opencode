@@ -30,6 +30,8 @@ def _hold():
     home = tuple(dict.fromkeys(known))
     room = known[:2]
     kept = os.environ.get("JABISU_KEPT", "")
+    # Folders of which nothing is kept (SKIPPED in runner.ts), so that what was there before cannot be told.
+    not_kept = {"node_modules", ".git", ".jabisu"}
     own = tuple(os.path.normcase(part) for part in os.environ.get("JABISU_OWN", "").split(os.pathsep) if part)
     fixed = {key: value for key, value in os.environ.items() if bound(key)}
     sep = os.sep
@@ -81,7 +83,8 @@ def _hold():
         whole = normcase(abspath(text(name) or ""))
         for own in room:
             if whole == own or whole.startswith(own.rstrip(sep) + sep):
-                if not kept or whole == own or there(os.path.join(kept, whole[len(own):].lstrip(sep))):
+                rest = whole[len(own):].lstrip(sep)
+                if not kept or whole == own or there(os.path.join(kept, rest)) or not_kept.intersection(rest.split(sep)):
                     stop("처음부터 있던 파일을 지우거나 옮길", " 꼭 필요하면 Remove-Item이나 Move-Item 명령만 따로 실행하면 사람에게 허락을 물어요.")
                 return
 

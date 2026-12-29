@@ -402,10 +402,13 @@ export async function keep(alone: ScheduleAlone.Alone, file: string) {
   alone.kept.add(relative.toLowerCase())
   const target = path.join(alone.folder, WAS, relative)
 
+  const source = path.join(alone.directory, relative)
   await mkdir(path.dirname(target), { recursive: true })
-    .then(() => copyFile(path.join(alone.directory, relative), target, constants.COPYFILE_EXCL))
-    // A file that is made anew has nothing to keep.
-    .catch(() => undefined)
+    .then(() => copyFile(source, target, constants.COPYFILE_EXCL))
+    // A file that is made anew has nothing to keep. One that is there and cannot be read is not the run's own.
+    .catch(async () => {
+      if (!(await there(target)) && (await there(source))) alone.missed = true
+    })
 }
 
 /** Keeps the whole 작업실 before the first command, since what a script changes cannot be told beforehand. */
@@ -415,9 +418,12 @@ export function keepAll(alone: ScheduleAlone.Alone) {
   return alone.whole
 }
 
-/** Where the files are that were in the 작업실 before a run's first command; nothing when it is too large to keep. */
+/**
+ * Where the files are that were in the 작업실 before a run's first command; nothing when it is too large to keep or
+ * a file could not be, since the run would then take that one for its own.
+ */
 export const before = (alone: ScheduleAlone.Alone) =>
-  alone.whole !== undefined && alone.large === undefined ? path.join(alone.folder, WAS) : undefined
+  alone.whole !== undefined && alone.large === undefined && !alone.missed ? path.join(alone.folder, WAS) : undefined
 
 /** Whether a file or a folder of the 작업실 came about in the run, so that nothing is lost with it. */
 export async function made(alone: ScheduleAlone.Alone, file: string) {

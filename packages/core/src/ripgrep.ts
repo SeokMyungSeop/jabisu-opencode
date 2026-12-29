@@ -19,6 +19,18 @@ import { RipgrepBinary } from "./ripgrep/binary.js"
 const ERROR_BYTES = 8 * 1024
 const MAX_SUBMATCHES = 100
 
+/**
+ * Ripgrep gives what is not UTF-8 as bytes, and one Korean file of an older program among those searched made the whole
+ * search fail. Such a file is nearly always of code page 949, as the read tool takes it to be.
+ */
+const worded = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(worded)
+  if (!value || typeof value !== "object") return value
+  if ("bytes" in value && typeof value.bytes === "string")
+    return { text: new TextDecoder("euc-kr").decode(Buffer.from(value.bytes, "base64")) }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, worded(item)]))
+}
+
 const RawMatch = Schema.Struct({
   type: Schema.Literal("match"),
   data: Schema.Struct({
@@ -238,7 +250,7 @@ const layer = Layer.effect(
               Effect.flatMap((json) => {
                 if (!json || typeof json !== "object" || !("type" in json) || json.type !== "match")
                   return Effect.undefined
-                return Schema.decodeUnknownEffect(RawMatch)(json).pipe(
+                return Schema.decodeUnknownEffect(RawMatch)(worded(json)).pipe(
                   Effect.map((match) => ({
                     ...match.data,
                     path: { text: normalizePath(match.data.path.text) },

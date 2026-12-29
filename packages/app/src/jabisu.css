@@ -13,3 +13,9 @@
 body:has([data-component="dock-prompt"]) .toast-v2-region[data-y-position="bottom"] {
   bottom: max(24px, calc(100dvh - 240px)) !important;
 }
+
+/* A dialog's buttons are at its right, below and above; there a notice hid 「예약하기」. */
+body:has([data-component="dialog-v2"]) .toast-v2-region[data-y-position="bottom"] {
+  right: auto !important;
+  left: 24px !important;
+}

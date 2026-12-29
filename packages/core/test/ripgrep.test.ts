@@ -83,6 +83,20 @@ describe("Ripgrep", () => {
     ),
   )
 
+  it.live("searches on past a file of code page 949, and gives its lines as they read", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      // 「총무과,1200」 as an older Excel saves it.
+      const line = Buffer.from([0xc3, 0xd1, 0xb9, 0xab, 0xb0, 0xfa, 0x2c, 0x31, 0x32, 0x30, 0x30, 0x0a])
+      yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "a.csv"), line))
+      yield* Effect.promise(() => fs.writeFile(path.join(tmp.path, "b.csv"), "총무과,1200\n"))
+
+      const ripgrep = yield* Ripgrep.Service
+      const result = yield* ripgrep.grep({ cwd: tmp.path, pattern: "1200", limit: 10 })
+      expect(result.map((item) => item.text.trim())).toEqual(["총무과,1200", "총무과,1200"])
+    }),
+  )
+
   it.live("keeps ignored files out of catch-all find results", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => tmpdir()),

@@ -3,10 +3,11 @@ export * as ScheduleGuard from "./guard.js"
 import { SystemPart, ToolFailure } from "@opencode/ai"
 import type { Context as PluginContext } from "@opencode/plugin/effect/plugin"
 import type { FSUtil } from "@opencode/util/fs-util"
-import { Effect, Predicate } from "effect"
+import { Effect, Option, Predicate } from "effect"
 import { statSync } from "fs"
 import path from "path"
 import type { SessionSchema } from "../../../session/schema.js"
+import { McpTool } from "../../../tool/mcp.js"
 import { JabisuCommand } from "../command.js"
 import { ScheduleAlone } from "./alone.js"
 import { ScheduleHeld } from "./held.js"
@@ -49,10 +50,10 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       const found = ScheduleAlone.of(sessionID)
       if (found) return found
       if (!ScheduleAlone.any() || ordinary.has(sessionID)) return undefined
-      const parent = yield* ctx.session.get({ sessionID }).pipe(
-        Effect.map((session) => session.parentID),
-        Effect.orElseSucceed(() => undefined),
-      )
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.option)
+      // One that cannot be looked up may be a run's helper, and is looked up again the next time.
+      if (Option.isNone(session)) return ScheduleAlone.some()
+      const parent = session.value.parentID
       const run = parent && (yield* alone(parent))
       if (run) ScheduleAlone.join(sessionID, run)
       else ordinary.add(sessionID)
@@ -170,7 +171,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       // A file is kept before it is changed, also when the person approves the change later.
       if (event.action === "edit")
         yield* Effect.promise(() => Promise.all(event.resources.map((file) => ScheduleRunner.keep(run, file))))
-      if (event.action === "shell" || named.some((name) => event.action.startsWith(`${name}_`)))
+      if (event.action === "shell" || named.some((name) => event.action.startsWith(`${McpTool.namespace(name)}_`)))
         yield* Effect.promise(() => ScheduleRunner.keepAll(run))
       const reason =
         event.action === "shell"

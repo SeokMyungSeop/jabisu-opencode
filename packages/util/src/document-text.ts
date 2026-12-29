@@ -321,6 +321,8 @@ async function sheet(bytes: Uint8Array) {
     }
   }
   const { workbook, damaged } = await open([])
+  // A workbook has a sheet at the least, so one without any is not empty but has lost the list of them.
+  if (!workbook.SheetNames.length) throw ruined()
   let far = false
   const sheets = workbook.SheetNames.map((name, index) => {
     const title = `## Sheet: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`

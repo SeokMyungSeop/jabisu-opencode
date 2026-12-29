@@ -230,6 +230,20 @@ describe("what a run asks about", () => {
     ).toBeUndefined()
   })
 
+  test("knows a service by the name its tools go by, and asks about a tool it does not know", () => {
+    const run = { ...alone("C:/work"), services: new Set(["일정", "my cal"]) }
+    const why = (action: string, servers: string[]) => ScheduleAlone.why(run, { action, resources: ["*"] }, servers)
+    // A space, a stop and 한글 are each written `_` in a tool's name.
+    expect(why("_____send", ["내 메일"])).toContain("내 메일")
+    expect(why("corp_mail_send", ["corp.mail"])).toContain("corp.mail")
+    expect(why("___list", ["일정"])).toBeUndefined()
+    expect(why("my_cal_list", ["my cal"])).toBeUndefined()
+    expect(why("gmail_send", [])).toContain("gmail_send")
+    expect(why("someones_plugin", ["gmail"])).toContain("someones_plugin")
+    for (const own of ["read", "glob", "grep", "edit", "skill", "subagent", "todowrite", "websearch", "make_image"])
+      expect(why(own, ["gmail"])).toBeUndefined()
+  })
+
   test("knows a request for a picture from one that mentions one", () => {
     expect(ScheduleAlone.pictures("매일 아침 오늘의 그림을 하나 그려 줘")).toBe(true)
     expect(ScheduleAlone.pictures("그림이 든 문서를 찾아 줘")).toBe(false)
@@ -570,6 +584,22 @@ describe("what a command is known to do", () => {
     expect(await asked(posix, "posix")).toEqual(posix.map((command) => [command, false]))
   }, 60_000)
 
+  test("takes a name for a function, a word for a question and a path for this PC's only when it is", async () => {
+    const all: [string, boolean][] = [
+      ["function mytool($x) { $x + 1 }; mytool 3", false],
+      ["function mytool { 1 }; mytool.exe a.txt", true],
+      ["mytool a.txt; function mytool { 1 }", true],
+      ["if ($false) { function mytool { 1 } }; mytool a.txt", true],
+      ["mytool --version; mytool -h", false],
+      ["mytool version", true],
+      ["mytool help", true],
+      ["Get-Content (Join-Path -ChildPath 'a.txt' -Path .)", false],
+      ["Get-Content (Join-Path -ChildPath 'a.txt' -Path '\\\\server\\share')", true],
+      ["Get-Content (Join-Path -ChildPath 'a.txt' '\\\\server\\share')", true],
+    ]
+    expect(await asked(all.map(([command]) => command))).toEqual(all)
+  }, 60_000)
+
   test("hands on the scripts it read, for what they delete", async () => {
     expect((await look("python run.py")).scripts).toEqual([files["run.py"], files["helper.py"]])
     expect((await look("python total.py")).scripts).toEqual([files["total.py"]!])
@@ -604,6 +634,27 @@ describe("files kept as they were", () => {
     expect(await ScheduleRunner.restore(run.folder, directory)).toMatchObject({ again: true, left: [] })
     // What the run had deleted is not deleted again.
     expect([read("가.txt"), read("안쪽/나.txt")]).toEqual(["바뀜", "그대로"])
+  })
+
+  test("takes no file for the run's own when one that was there could not be kept", async () => {
+    const directory = room()
+    const [run, other] = [alone(directory), alone(directory)]
+    folders.push(run.folder)
+    // A file where the folder of the kept ones belongs, so that nothing can be written into it.
+    mkdirSync(path.join(run.folder, "was"), { recursive: true })
+    writeFileSync(path.join(run.folder, "was", "안쪽"), "")
+    await ScheduleRunner.keepAll(run)
+    writeFileSync(path.join(directory, "새것.txt"), "새 파일")
+    expect(await ScheduleRunner.made(run, path.join(directory, "안쪽", "나.txt"))).toBe(false)
+    expect(await ScheduleRunner.made(run, path.join(directory, "새것.txt"))).toBe(false)
+    expect(ScheduleRunner.before(run)).toBeUndefined()
+    rmSync(run.folder, { recursive: true })
+    rmSync(path.join(directory, "새것.txt"))
+    await ScheduleRunner.keepAll(other)
+    // One about to be made has nothing to keep, which is no failure.
+    await ScheduleRunner.keep(other, path.join(directory, "새것.txt"))
+    writeFileSync(path.join(directory, "새것.txt"), "새 파일")
+    expect(await ScheduleRunner.made(other, path.join(directory, "새것.txt"))).toBe(true)
   })
 
   test("leaves a file that is held open as it is, and never loses what it was", async () => {
@@ -1141,7 +1192,9 @@ describe("the window", () => {
       // SAFETY: the window looks up the last conversations and goes on with one; it uses nothing else.
       sessions: {
         list: () =>
-          Effect.succeed({ data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m-${providerID}` } })) }),
+          Effect.succeed({
+            data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m-${providerID}` } })),
+          }),
         prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(text)),
       } as unknown as ScheduleView.Dependencies["sessions"],
     }
@@ -1194,6 +1247,8 @@ describe("the guard", () => {
         return { dispose: Effect.void }
       })
     const parents: Record<string, string> = { ses_helper: "ses_run", ses_inner: "ses_helper" }
+    /** What cannot be looked up for now. */
+    const lost = new Set<string>()
     const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
     await Effect.runPromise(
       ScheduleGuard.install(
@@ -1204,9 +1259,10 @@ describe("the guard", () => {
           shell: { hook },
           session: {
             hook,
-            get: ({ sessionID }: { sessionID: string }) => Effect.succeed({ parentID: parents[sessionID] }),
+            get: ({ sessionID }: { sessionID: string }) =>
+              lost.has(sessionID) ? Effect.fail("lost") : Effect.succeed({ parentID: parents[sessionID] }),
           },
-          mcp: { list: () => Effect.succeed({ data: [{ name: "gmail" }] }) },
+          mcp: { list: () => (lost.has("mcp") ? Effect.fail("lost") : Effect.succeed({ data: [{ name: "gmail" }] })) },
         } as never,
         {
           fs,
@@ -1254,7 +1310,7 @@ describe("the guard", () => {
           result: { content: output },
         } as never),
       )
-    return { ...{ directory, run, ask, before, after, env }, end: () => ScheduleAlone.end(run) }
+    return { ...{ directory, run, ask, before, after, env, lost }, end: () => ScheduleAlone.end(run) }
   }
   const person = ["ask", true, true]
 
@@ -1327,6 +1383,10 @@ describe("the guard", () => {
       expect([text, await run(text)]).toEqual([text, "막음"])
     // What it made itself it may clear away.
     expect(await run("import os\nopen('임시.txt', 'w').write('x')\nos.remove('임시.txt')\nprint('됨')")).toBe("됨")
+    // Nothing is kept of what is in these folders, so what was there before cannot be told.
+    mkdirSync(path.join(it.directory, ".git"), { recursive: true })
+    writeFileSync(path.join(it.directory, ".git", "config"), "처음")
+    expect(await run("import os\nos.remove('.git/config')")).toBe("막음")
     // 자비수's own scripts, which are not looked into, are held as well, and start only one another.
     mkdirSync(path.join(it.directory, "..", "own"))
     const starts = (script: string) =>
@@ -1361,6 +1421,18 @@ describe("the guard", () => {
     expect(await it.ask("shell", "py -3.99 a.py")).toEqual(person)
     it.end()
   }, 60_000)
+
+  test("asks when it cannot be told whose a conversation or a tool is", async () => {
+    const it = await guarded()
+    it.lost.add("ses_helper").add("mcp")
+    expect(await it.ask("gmail_send", "*")).toEqual(person)
+    expect(await it.ask("webfetch", "https://else.example/", "ses_helper")).toEqual(person)
+    it.lost.clear()
+    // It was not taken for an ordinary one meanwhile.
+    expect(await it.ask("webfetch", "https://else.example/", "ses_helper")).toEqual(person)
+    expect((await it.ask("webfetch", "https://else.example/", "ses_other"))[0]).toBe("allow")
+    it.end()
+  })
 
   test("clears away what the run made, and asks before what was there", async () => {
     const it = await guarded()

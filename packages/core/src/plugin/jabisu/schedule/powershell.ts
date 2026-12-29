@@ -293,6 +293,27 @@ function argumentsOf(command: Node): Argument[] {
   return found
 }
 
+/** What Join-Path puts together, in the order it does whichever is written first; nothing when it cannot be told. */
+function joins(command: Node): readonly [Node, Node] | undefined {
+  const named = new Map<string, Node>()
+  const plain: Node[] = []
+  const items = command.children.slice(1)
+  for (let at = 0; at < items.length; at++) {
+    const node = items[at]
+    if (kind(node) !== "CommandParameter") {
+      plain.push(node)
+      continue
+    }
+    const said = node.value.replace(/^-/, "").toLowerCase()
+    const role = said && ["path", "childpath"].find((name) => name.startsWith(said))
+    const value = node.children[0] ?? items[++at]
+    if (!role || !value || kind(value) === "CommandParameter" || named.has(role)) return undefined
+    named.set(role, value)
+  }
+  const [folder, child] = ["path", "childpath"].map((role) => named.get(role) ?? plain.shift())
+  return folder && child && !plain.length ? [folder, child] : undefined
+}
+
 /** What a program is given of a text with quotes in it: Windows PowerShell hands it over without guarding them. */
 const handed = (text: string) =>
   text.replace(/(\\*)"/g, (_, slashes: string) => "\\".repeat(slashes.length >> 1) + (slashes.length % 2 ? '"' : ""))
@@ -408,9 +429,10 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       if (named && isText(named)) lost.add(named.value.replace(/^\+/, "").toLowerCase())
     }
   }
-  const functions = new Set(
-    all.flatMap((node) => (kind(node) === "FunctionDefinition" ? node.value.toLowerCase() : [])),
-  )
+  const functions = all.filter((node) => kind(node) === "FunctionDefinition")
+  /** Whether a command calls a function made before it and not only within some block; otherwise a program answers. */
+  const calls = (name: string, node: Node) =>
+    functions.some((made) => made.value.toLowerCase() === name.toLowerCase() && before(made, node))
   const own = (name: string) => given.has(name) || lost.has(name)
   const inBlock = (node: Node) => blocksOf(node).some((block) => kind(block) === "ScriptBlockExpression")
   const empty = (name: string) => !own(name) && !FILLED.test(name)
@@ -424,7 +446,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       kind(node) === "ScriptBlockExpression" &&
       !["Command", "CommandParameter", "InvokeMemberExpression"].includes(kind(node.parent)),
   )
-  const tangled = moves.length > 0 && (functions.size > 0 || later || moves.some((move) => blocksOf(move).length > 0))
+  const tangled = moves.length > 0 && (functions.length > 0 || later || moves.some((move) => blocksOf(move).length > 0))
   let folder: string | undefined = tangled ? undefined : tools.directory
   /** Where it stands instead when a folder it goes to is not there. */
   let strays: readonly string[] = []
@@ -454,10 +476,8 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (kind(node) === "ExpandableStringExpression") return pieces(node)
     if (AROUND.has(kind(node)) && node.children.length === 1) return parts(node.children[0])
     if (kind(node) === "Command" && nameFrom(node) === "join-path") {
-      const [first, ...rest] = argumentsOf(node).map((item) => item.node)
-      return first && rest.length
-        ? [...(parts(first) ?? [first]), ...rest.flatMap((item) => ["\\", ...(parts(item) ?? [item])])]
-        : undefined
+      const joined = joins(node)
+      return joined && [...(parts(joined[0]) ?? [joined[0]]), "\\", ...(parts(joined[1]) ?? [joined[1]])]
     }
     if (kind(node) === "InvokeMemberExpression") {
       const [target, member, first, ...rest] = node.children
@@ -1052,7 +1072,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       // A program by its place is one of the PC's, not one that came with a paper or that a run has made.
       if (!PYTHON.test(name) || !file || RECEIVED.test(file) || tools.inside(file)) return said
     }
-    if (functions.has(name) && !PYTHON.test(name)) return undefined
+    if (calls(first, node) && !PYTHON.test(name)) return undefined
     if (args.some(({ node: item }) => kind(item) === "VariableExpression" && item.how === "Splat")) return said
 
     /** What a program is given, as far as it can be told. */
@@ -1241,8 +1261,12 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         (whole.includes('"') ? tools.again(handed(whole), folder, name) : undefined)
       )
     }
-    // Any program of the PC may say what it is.
-    if (plain.length && plain.every((item) => /^-{0,2}(?:v|version|h|help|\?)$/i.test(item.value))) return undefined
+    // Any program of the PC may say what it is. Without a dash the word may be a file it is to run.
+    const about = (item: Node) =>
+      kind(item) === "CommandParameter"
+        ? !item.children.length && /^(?:v|version|h|help|\?)$/i.test(item.value)
+        : /^--?(?:v|version|h|help|\?)$/i.test(says(item) ?? "")
+    if (plain.length && plain.every(about)) return undefined
     return REACHES.test(name) ? INTERNET : unknown(first)
   }
   /** The first thing in brackets or in a list. */

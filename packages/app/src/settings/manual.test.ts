@@ -80,11 +80,28 @@ test("the manual names every place that keeps something of the person", () => {
     `%APPDATA%\\${app}`,
     "자비수 작업실",
     "자비수 업무",
+    "자비수 집현전",
+    "자비수 오류 캡처",
   ])
     expect(given).toContain(place)
+  expect(read("packages/gui-extensions/src/support/main.ts")).toContain("자비수 오류 캡처")
   // The key of the law service goes to a place of its own.
   expect(guide).toContain("법제처 인증키는 설정 → 환경 설정 → 법령 찾기")
   expect(read("packages/gui-extensions/src/support/guide.tsx")).toContain("https://sejong-nexus.ai.kr/jabisu/guide/")
+})
+
+// Each of these was once told wrongly, or that there is no such thing.
+test("the manual says how to move, to take back what was sent and to write a second line", () => {
+  const lines = read(`${folder}/SKILL.md`).split("\n")
+  const line = (name: string) => lines.find((text) => text.startsWith(`- **${name}`)) ?? ""
+  expect(line("새 PC로 옮기기")).toContain("복사해서 옮기지 않는다")
+  expect(line("새 PC로 옮기기")).toContain("「자비수 업무」 폴더를 복사")
+  expect(line("입력창에서 줄 바꾸기")).toContain("Shift + Enter")
+  const back = line("보낸 글을 취소하거나")
+  for (const words of ["「메시지 되돌리기」", "`/undo`", "`/redo`", "파일은 돌아오지 않"]) expect(back).toContain(words)
+  expect(read("packages/app/src/session/commands/use-session-commands.tsx")).toMatch(/slash: "undo"[\s\S]*slash: "redo"/)
+  // A key refused on saving is not kept, so asking again does not help.
+  expect(line("법령 찾기의 인증키")).toContain("키를 다시 넣고 「저장」")
 })
 
 /** What is to be pressed elsewhere: in Windows, Edge, the installer, or on a page of the web. */

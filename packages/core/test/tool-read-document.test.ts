@@ -607,7 +607,11 @@ describe("ReadTool documents", () => {
           if (damage === "small")
             for (let at = start; at < start + 512; at += 4) copy.writeUInt32LE((at / 4) % sectors, at)
           await DocumentText.text(format, copy).then(
-            () => read++,
+            (text) => {
+              read++
+              // One that lost its list of sheets was said to be empty or a scan.
+              if (format === "sheet") expect(text).toContain("## Sheet: ")
+            },
             (error) => expect(error).toBeInstanceOf(Error),
           )
         }
@@ -630,6 +634,12 @@ describe("ReadTool documents", () => {
       ["ppt", ppt()],
     ] as const)
       expect(await DocumentText.text(format, lost(file))).toBe(`${await DocumentText.text(format, file)}${damaged}`)
+
+    // A part that ends before the length the file gives it.
+    const short = Buffer.from(doc())
+    const size = short.indexOf(utf16("WordDocument")) + 120
+    short.writeUInt32LE(short.readUInt32LE(size) + 512, size)
+    expect(await DocumentText.text("doc", short)).toEndWith(damaged)
   })
 
   test("reads what is left of a workbook without one of its sheets or its styles", async () => {
@@ -1323,6 +1333,12 @@ describe("ReadTool text in older encodings", () => {
         yield* readDocument(
           "메모.txt",
           Buffer.concat([Buffer.from([0xff, 0xfe]), utf16("부서,금액\r\n총무과,1200\r\n")]),
+        ),
+      ).toMatchObject({ document: "UTF-16 text file", content })
+      expect(
+        yield* readDocument(
+          "메모.txt",
+          Buffer.concat([Buffer.from([0xff, 0xfe]), utf16("부서,금액\r\n총무과,1200\r\n")]).swap16(),
         ),
       ).toMatchObject({ document: "UTF-16 text file", content })
       expect(yield* readDocument("메모.txt", Buffer.from("부서 \ufffd 금액"))).toMatchObject({
