@@ -919,7 +919,15 @@ describe("JabisuPlugin work assistant", () => {
         )?.content ?? ""
 
       const drafting = rules((yield* run("jabisu", {}, undefined, { config })).instructions)
-      for (const rule of ["시킨 곳만 고친다", "「맞춤법만」", "「살펴볼 곳」", "지난번 것을 찾는다", "「(확인 필요)」"])
+      for (const rule of [
+        "시킨 곳만 고친다",
+        "「맞춤법만」",
+        "「살펴볼 곳」",
+        "지난번 것을 찾는다",
+        "「(확인 필요)」",
+        // Without it the rules made the AI ask before it wrote anything.
+        "쓰기 전에 묻느라 멈추지 않는다",
+      ])
         expect(drafting).toContain(rule)
     }),
   )
