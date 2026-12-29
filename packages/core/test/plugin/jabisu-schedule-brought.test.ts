@@ -47,6 +47,7 @@ function setup() {
     ".GIT. /config",
     ".opencode./plugin/x.ts",
     "GIT~1/config",
+    ".git./objects/x",
   ]
   for (const [index, name] of [
     ...hidden,
@@ -100,7 +101,7 @@ test("asks before a folder or an archive brings what tells an AI or a program ho
     ["Expand-Archive -DestinationPath 새 -Path 설정.zip", true],
     ["Expand-Archive 깨짐.zip 새", true],
     ["Expand-Archive 없음.zip 새", true],
-    ...Array.from({ length: 9 }, (_, index): [string, boolean] => [`Expand-Archive 숨김${index}.zip . -Force`, true]),
+    ...Array.from({ length: 10 }, (_, index): [string, boolean] => [`Expand-Archive 숨김${index}.zip . -Force`, true]),
     ["Expand-Archive 나뉨.zip 새", true],
     ["Copy-Item 묶음 사본 -Recurse", true],
     ["Copy-Item 묶음\\* 사본 -Recurse", true],
