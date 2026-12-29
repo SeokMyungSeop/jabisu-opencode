@@ -2774,14 +2774,25 @@ export type JabisuScheduleListOutput = {
       readonly due: number
       readonly started: number
       readonly ended?: number | undefined
-      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly outcome:
+        | "queued"
+        | "running"
+        | "waiting"
+        | "done"
+        | "partly"
+        | "failed"
+        | "stopped"
+        | "continued"
+        | "reminded"
       readonly session?: string | undefined
       readonly note?: string | undefined
       readonly cost: number
       readonly changed: ReadonlyArray<string>
+      readonly back: boolean
     }>
   }>
   readonly spent: number
+  readonly model?: string | undefined
 }
 export type JabisuScheduleListOperation<E = never> = (
   input?: JabisuScheduleListInput,
@@ -2844,14 +2855,25 @@ export type JabisuScheduleSaveOutput = {
       readonly due: number
       readonly started: number
       readonly ended?: number | undefined
-      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly outcome:
+        | "queued"
+        | "running"
+        | "waiting"
+        | "done"
+        | "partly"
+        | "failed"
+        | "stopped"
+        | "continued"
+        | "reminded"
       readonly session?: string | undefined
       readonly note?: string | undefined
       readonly cost: number
       readonly changed: ReadonlyArray<string>
+      readonly back: boolean
     }>
   }>
   readonly spent: number
+  readonly model?: string | undefined
 }
 export type JabisuScheduleSaveOperation<E = never> = (
   input: JabisuScheduleSaveInput,
@@ -2896,14 +2918,25 @@ export type JabisuScheduleActOutput = {
       readonly due: number
       readonly started: number
       readonly ended?: number | undefined
-      readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+      readonly outcome:
+        | "queued"
+        | "running"
+        | "waiting"
+        | "done"
+        | "partly"
+        | "failed"
+        | "stopped"
+        | "continued"
+        | "reminded"
       readonly session?: string | undefined
       readonly note?: string | undefined
       readonly cost: number
       readonly changed: ReadonlyArray<string>
+      readonly back: boolean
     }>
   }>
   readonly spent: number
+  readonly model?: string | undefined
 }
 export type JabisuScheduleActOperation<E = never> = (
   input: JabisuScheduleActInput,
@@ -2913,7 +2946,11 @@ export type JabisuScheduleRestoreInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly run: number
 }
-export type JabisuScheduleRestoreOutput = { readonly files: ReadonlyArray<string> }
+export type JabisuScheduleRestoreOutput = {
+  readonly files: ReadonlyArray<string>
+  readonly left: ReadonlyArray<string>
+  readonly again: boolean
+}
 export type JabisuScheduleRestoreOperation<E = never> = (
   input: JabisuScheduleRestoreInput,
 ) => Effect.Effect<JabisuScheduleRestoreOutput, E>
@@ -2933,7 +2970,16 @@ export type JabisuScheduleNewsOutput = ReadonlyArray<{
   readonly name: string
   readonly kind: "work" | "remind"
   readonly text: string
-  readonly outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  readonly outcome:
+    | "queued"
+    | "running"
+    | "waiting"
+    | "done"
+    | "partly"
+    | "failed"
+    | "stopped"
+    | "continued"
+    | "reminded"
   readonly session?: string | undefined
   readonly note?: string | undefined
 }>

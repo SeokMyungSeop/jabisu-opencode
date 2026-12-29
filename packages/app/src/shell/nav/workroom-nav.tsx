@@ -39,7 +39,7 @@ import { groupWorkrooms, type Workroom } from "./workrooms"
 // Conversations an open room lists before 「더 보기」.
 const SHOWN = 6
 
-const JIPHYEONJEON = "jiphyeonjeon.open"
+const GUIDE = "support.guide"
 
 const SCHEDULE = "schedule.open"
 
@@ -303,7 +303,7 @@ function WorkingDot() {
 }
 
 /**
- * 자비수's left-hand list, as in Claude and ChatGPT: 「새 작업실」, conversation search and 집현전 on top, then every
+ * 자비수's left-hand list, as in Claude and ChatGPT: 「새 작업실」, conversation search and 예약 on top, then every
  * 작업실 with its conversations. The room of the conversation on screen opens by itself.
  */
 export function WorkroomNav() {
@@ -890,14 +890,6 @@ export function WorkroomNav() {
         hint={command.keybind("command.palette")}
         onClick={() => command.trigger("command.palette")}
       />
-      {/* 집현전 lives on the desktop's own server, so its command exists only in the desktop app. */}
-      <Show when={command.options.some((option) => option.id === JIPHYEONJEON)}>
-        <NavButton
-          icon="archive"
-          label={language.t("jabisu.nav.jiphyeonjeon")}
-          onClick={() => command.trigger(JIPHYEONJEON)}
-        />
-      </Show>
       <Show when={command.options.some((option) => option.id === SCHEDULE)}>
         <NavButton
           icon={<ClockMark />}
@@ -932,6 +924,10 @@ export function WorkroomNav() {
         </Show>
       </div>
       <div class="mt-2 flex shrink-0 flex-col gap-0.5 border-t border-v2-border-border-base pt-2">
+        {/* What to do when something does not work, and where to ask 자비수 itself. */}
+        <Show when={command.options.some((option) => option.id === GUIDE)}>
+          <NavButton icon="help" label={language.t("sidebar.help")} onClick={() => command.trigger(GUIDE)} />
+        </Show>
         {/* The person's account, where other apps show it: 「로그인」 until they sign in, then who they are. */}
         <Show when={signedIn()}>
           {(account) => (

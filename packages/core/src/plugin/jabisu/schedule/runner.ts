@@ -3,7 +3,8 @@ export * as ScheduleRunner from "./runner.js"
 import type { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { Clock, Effect } from "effect"
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises"
+import { constants } from "node:fs"
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "path"
 import type { Instance } from "../../../instance/service.js"
 import { Location } from "../../../location.js"
@@ -12,7 +13,7 @@ import { Permission } from "../../../permission.js"
 import { Provider } from "../../../provider.js"
 import { AbsolutePath } from "../../../schema.js"
 import type { Session } from "../../../session.js"
-import type { SessionSchema } from "../../../session/schema.js"
+import { SessionSchema } from "../../../session/schema.js"
 import { ScheduleAlone } from "./alone.js"
 import { ScheduleStore } from "./store.js"
 import { ScheduleWhen } from "./when.js"
@@ -50,23 +51,17 @@ const TOGETHER = 2
 const KEEP = { bytes: 200 * 1024 * 1024, files: 3_000, days: 30 }
 const SKIPPED = new Set(["node_modules", ".git", ".jabisu"])
 
-// Asked for from the app or a conversation, to be done at the next look.
-const wanted = new Set<string>()
-const stopped = new Set<string>()
-
-/** Does a schedule once now, whatever its time. */
-export const now = (id: string) => void wanted.add(id)
-/** Stops the run a schedule has at work. */
-export const stop = (id: string) => void stopped.add(id)
-
 export const folder = (global: Pick<Global.Interface, "data">) => path.join(global.data, "jabisu", "schedule", "kept")
 
 export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies) {
   const store = ScheduleStore.open(deps.global)
   if (!store) return
   const pace = { ...PACE, ...deps.pace }
+  // The schedules that have a run, and the 작업실 of each run at work.
   const busy = new Set<string>()
-  const working = new Set<number>()
+  const working = new Map<number, string>()
+  // The times that came while the run before was still at it.
+  const missed = new Map<string, number>()
 
   yield* Effect.addFinalizer(() => Effect.sync(() => store.close()))
   // A run this process's number is on was left by an earlier one that had the same. What it changed can still be put back.
@@ -76,23 +71,58 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
   }
   yield* Effect.promise(() => forget(folder(deps.global)))
 
-  const begin = (schedule: ScheduleStore.Schedule, due: number) =>
+  /** Waits until a run may begin, and returns its schedule as it is by then; nothing when it is no longer to be done. */
+  const turn = Effect.fnUntraced(function* (id: string, run: number, asked: boolean) {
+    for (;;) {
+      const at = yield* Clock.currentTimeMillis
+      const schedule = store.get(id)
+      // One that was removed took its runs with it.
+      if (!schedule) return undefined
+      if (store.grant(id, "stop") || (!asked && schedule.status === "paused")) {
+        store.record(run, {
+          outcome: "stopped",
+          ended: at,
+          note: "차례를 기다리는 동안 멈춰서 하지 않았어요.",
+          seen: true,
+        })
+        return undefined
+      }
+      // Two at once in one 작업실 could not be told apart afterwards.
+      const place = schedule.directory.toLowerCase()
+      if (working.size < TOGETHER && ![...working.values()].includes(place)) return schedule
+      yield* Effect.sleep(pace.look)
+    }
+  })
+
+  const begin = (schedule: ScheduleStore.Schedule, due: number, asked = false) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis
 
       if (schedule.kind === "remind") {
-        store.record(store.begin(schedule, due, at, "reminded"), { ended: at })
+        store.record(store.begin(schedule, due, at, "reminded"), {
+          ended: at,
+          note: late(due, at, "알릴 것이었는데, 그때 자비수가 꺼져 있어서 지금 알려요."),
+        })
         return
       }
-      // The one before is still at it, so this time is passed over.
-      if (busy.has(schedule.id)) return
+      if (busy.has(schedule.id)) {
+        if (!asked) missed.set(schedule.id, (missed.get(schedule.id) ?? 0) + 1)
+        return
+      }
       busy.add(schedule.id)
-      yield* Effect.gen(function* () {
-        while (working.size >= TOGETHER) yield* Effect.sleep(pace.look)
-        yield* work(deps, store, schedule, due, pace, working)
-      }).pipe(
+      store.grant(schedule.id, "stop")
+      const run = store.begin(schedule, due, at, "queued")
+      yield* turn(schedule.id, run, asked).pipe(
+        Effect.flatMap((current) =>
+          current ? work(deps, store, current, run, due, pace, working, missed) : Effect.void,
+        ),
         Effect.catchCause((cause) => Effect.logWarning("a schedule's run broke off", { cause })),
-        Effect.ensuring(Effect.sync(() => busy.delete(schedule.id))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            busy.delete(schedule.id)
+            missed.delete(schedule.id)
+          }),
+        ),
         Effect.forkScoped,
       )
     })
@@ -100,10 +130,10 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
   yield* Effect.gen(function* () {
     const at = yield* Clock.currentTimeMillis
 
-    for (const id of [...wanted]) {
-      wanted.delete(id)
+    for (const id of store.wanted()) {
+      if (!store.grant(id, "now")) continue
       const schedule = store.get(id)
-      if (schedule) yield* begin(schedule, at)
+      if (schedule) yield* begin(schedule, at, true)
     }
     for (const schedule of store.due(at)) if (store.claim(schedule, at)) yield* begin(schedule, schedule.due!)
   }).pipe(
@@ -112,6 +142,10 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
     Effect.forever,
   )
 })
+
+/** That something is done long after its time, for the person to read; nothing when it is not. */
+const late = (due: number, at: number, what: string) =>
+  at - due > ScheduleStore.LATE ? `${ScheduleWhen.sayDate(new Date(due), new Date(at))}에 ${what}` : undefined
 
 const running = (pid: number) => {
   try {
@@ -127,14 +161,16 @@ const work = (
   deps: Dependencies,
   store: ScheduleStore.Store,
   schedule: ScheduleStore.Schedule,
+  run: number,
   due: number,
   pace: typeof PACE,
-  working: Set<number>,
+  working: Map<number, string>,
+  missed: ReadonlyMap<string, number>,
 ) =>
   Effect.gen(function* () {
-    const run = store.begin(schedule, due, yield* Clock.currentTimeMillis, "running")
-    working.add(run)
-    yield* carry(deps, store, schedule, run, due, pace, working).pipe(
+    store.record(run, { outcome: "running", started: yield* Clock.currentTimeMillis, directory: schedule.directory })
+    working.set(run, schedule.directory.toLowerCase())
+    yield* carry(deps, store, schedule, run, due, pace, working, missed).pipe(
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
           const ended = yield* Clock.currentTimeMillis
@@ -154,24 +190,26 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   run: number,
   due: number,
   pace: typeof PACE,
-  working: Set<number>,
+  working: Map<number, string>,
+  missed: ReadonlyMap<string, number>,
 ) {
   const started = yield* Clock.currentTimeMillis
-  const late =
-    started - due > ScheduleStore.LATE
-      ? `${ScheduleWhen.sayDate(new Date(due), new Date(started))}에 할 일이었는데, 그때 자비수가 꺼져 있어서 늦게 했어요.`
-      : undefined
-  stopped.delete(schedule.id)
-  const over = (outcome: ScheduleStore.Outcome, note?: string) =>
+  const place = schedule.directory.toLowerCase()
+  const over = (outcome: ScheduleStore.Outcome, ...notes: readonly (string | undefined)[]) =>
     Effect.gen(function* () {
-      const notes = [note, late].filter((line) => line !== undefined).join("\n")
-      store.record(run, { outcome, ended: yield* Clock.currentTimeMillis, note: notes || null! })
+      const skipped = missed.get(schedule.id)
+      const said = [
+        ...notes,
+        late(due, started, "할 일이었는데, 그때 자비수가 꺼져 있어서 늦게 했어요."),
+        skipped ? `하는 동안 온 차례 ${skipped}번은 건너뛰었어요.` : undefined,
+      ].filter((line) => line !== undefined)
+      store.record(run, { outcome, ended: yield* Clock.currentTimeMillis, note: said.join("\n") || null! })
       if (outcome !== "stopped")
         store.result(
           schedule.id,
           outcome === "failed",
           FAILURES,
-          `${FAILURES}번 잇달아 실패해서 멈췄어요. ${note ?? ""}`.trim(),
+          `${FAILURES}번 잇달아 실패해서 멈췄어요. ${notes[0] ?? ""}`.trim(),
         )
     })
 
@@ -204,16 +242,25 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
     run,
     directory: schedule.directory,
     sites: new Set(ScheduleAlone.sitesIn(schedule.text)),
+    found: new Set(),
     read: new Set(),
     pictures: ScheduleAlone.pictures(schedule.text),
     services: new Set(schedule.services),
     folder: path.join(folder(deps.global), String(run)),
     kept: new Set(),
-    whole: false,
-    large: false,
   }
   ScheduleAlone.begin(session.id, alone)
-  const members = new Set<string>([session.id])
+  // What a helper does is a part of it, and its conversation goes on when the helper is done.
+  const settled = Effect.gen(function* () {
+    for (;;) {
+      yield* deps.sessions.wait(session.id)
+      const at = yield* deps.sessions.active
+      const helper = ScheduleAlone.members(alone).find((id) => at.has(SessionSchema.ID.make(id)))
+      if (helper === undefined) return undefined
+      yield* deps.sessions.wait(SessionSchema.ID.make(helper)).pipe(Effect.ignore)
+      yield* Effect.sleep(pace.look)
+    }
+  })
 
   const watched = Effect.gen(function* () {
     yield* deps.sessions.prompt({ sessionID: session.id, text: schedule.text })
@@ -224,20 +271,18 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
         yield* Effect.sleep(pace.look)
         const at = yield* Clock.currentTimeMillis
 
-        if (stopped.delete(schedule.id)) return "사람이 멈췄어요."
+        if (store.grant(schedule.id, "stop")) return "사람이 멈췄어요."
         const pending = yield* Permission.Service.use((permission) => permission.list()).pipe(
           deps.instances.provide(session),
           Effect.orElseSucceed(() => []),
         )
-        const asked = pending.filter(
-          (request) => members.has(request.sessionID) || ScheduleAlone.of(request.sessionID) === alone,
-        )
+        const asked = pending.filter((request) => ScheduleAlone.of(request.sessionID) === alone)
 
         if (!asked.length) {
           if (waited.since !== undefined) {
             waited.total += at - waited.since
             waited.since = undefined
-            working.add(run)
+            working.set(run, place)
             store.record(run, { outcome: "running", note: null! })
           }
           if (at - started - waited.total > pace.work) return "2시간이 넘어 멈췄어요."
@@ -262,13 +307,13 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
         }
       }
     })
-    const cut = yield* Effect.raceFirst(deps.sessions.wait(session.id).pipe(Effect.as(undefined)), watch)
+    const cut = yield* Effect.raceFirst(settled, watch)
 
     if (cut) yield* deps.sessions.interrupt(session.id)
     return { cut, refused: waited.refused }
   })
   const result = yield* watched.pipe(
-    Effect.ensuring(Effect.sync(() => ScheduleAlone.end(session.id))),
+    Effect.ensuring(Effect.sync(() => ScheduleAlone.end(alone))),
     Effect.catchCause((cause) => Effect.succeed({ cut: undefined, refused: [] as string[], cause })),
   )
   const info = yield* deps.sessions.get(session.id).pipe(Effect.orElseSucceed(() => undefined))
@@ -280,15 +325,17 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   store.record(run, { cost: [...(info ? [info] : []), ...helpers].reduce((sum, item) => sum + item.cost, 0) })
   const kept = yield* Effect.promise(() => settle(alone.folder, alone.directory).catch(() => alone.kept.size > 0))
   if (kept) store.record(run, { kept: alone.folder })
-  if (!info) return yield* over("stopped", "그 대화가 지워져서 멈췄어요.")
-  if (result.cut) return yield* over("stopped", result.cut)
-  if ("cause" in result || info.outcome === "failed") return yield* over("failed", yield* reason(deps, session.id))
-  if (info.outcome === "interrupted") return yield* over("stopped", "하던 일이 중간에 멈췄어요.")
-  const notes = [
-    ...(result.refused.length ? [`허락을 못 받아 뺀 일: ${result.refused.join(", ")}`] : []),
-    ...(alone.large ? ["작업실이 커서(200MB 넘음) 고치기 전 파일을 남기지 못했어요."] : []),
-  ]
-  return yield* over(result.refused.length ? "partly" : "done", notes.join("\n") || undefined)
+  const unkept = alone.large && `${alone.large}, 명령으로 바꾼 파일은 고치기 전 모습을 남기지 못했어요.`
+  if (!info) return yield* over("stopped", "그 대화가 지워져서 멈췄어요.", unkept)
+  if (result.cut) return yield* over("stopped", result.cut, unkept)
+  if ("cause" in result || info.outcome === "failed")
+    return yield* over("failed", yield* reason(deps, session.id), unkept)
+  if (info.outcome === "interrupted") return yield* over("stopped", "하던 일이 중간에 멈췄어요.", unkept)
+  return yield* over(
+    result.refused.length ? "partly" : "done",
+    result.refused.length ? `허락을 못 받아 뺀 일: ${result.refused.join(", ")}` : undefined,
+    unkept,
+  )
 })
 
 const NAMES: Readonly<Record<string, string>> = {
@@ -309,46 +356,85 @@ const reason = (deps: Dependencies, session: SessionSchema.ID) =>
   deps.sessions.messages({ sessionID: session, limit: 5, order: "desc" }).pipe(
     Effect.map((messages) => {
       const error = messages.flatMap((message) => ("error" in message && message.error ? [message.error] : []))[0]
-      return error ? `오류: ${error.message.slice(0, 300)}` : "일을 끝내지 못했어요."
+      return error ? explained(error) : "일을 끝내지 못했어요."
     }),
     Effect.orElseSucceed(() => "일을 끝내지 못했어요."),
   )
 
+// What the providers say when they turn a request away, by what the person can do about it.
+const TROUBLES: readonly [RegExp, string][] = [
+  [
+    /model (?:unavailable|not found)|no endpoints found|not a valid model|does not exist/i,
+    "정해 둔 AI 모델을 지금 쓸 수 없어요. 다른 모델로 예약을 새로 만들어 주세요.",
+  ],
+  [
+    /insufficient|credits?\b|quota|limit exceeded|\b402\b/i,
+    "AI를 쓰는 돈(크레딧)이나 한도를 다 썼어요. 충전하거나 한도를 늘려 주세요.",
+  ],
+  [
+    /unauthor|invalid.{0,12}key|user not found|\b401\b/i,
+    "AI 연결 키가 맞지 않아요. 설정 → 공급자에서 다시 연결해 주세요.",
+  ],
+  [/rate.?limit|too many requests|\b429\b/i, "AI 회사가 요청이 많다고 잠시 막았어요."],
+  [/fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|network|socket/i, "인터넷이 끊겼거나 AI 회사에 닿지 못했어요."],
+]
+
+const explained = (error: { readonly message: string }) => {
+  const known = TROUBLES.find(([pattern]) => pattern.test(error.message))
+  return known ? `${known[1]} (${error.message.slice(0, 120)})` : `오류: ${error.message.slice(0, 300)}`
+}
+
+// What a run changed is kept in a folder of its own: the files as they were in `was`, never written over, and once they
+// are put back, what the run had made of them in `made`. Anything that would take the place of either goes to `older`.
+const WAS = "was"
+const MADE = "made"
+const OLDER = "older"
+/** Lists the files that are back as they were. */
+const BACK = "back.json"
+
 /** Keeps a file of the 작업실 as it is, once in a run. */
 export async function keep(alone: ScheduleAlone.Alone, file: string) {
   const relative = ScheduleAlone.within(alone, file)
-  if (!relative || alone.kept.has(relative)) return
-  alone.kept.add(relative)
-  const target = path.join(alone.folder, relative)
+  // Windows takes names that differ in the size of their letters for one file.
+  if (!relative || alone.kept.has(relative.toLowerCase())) return
+  alone.kept.add(relative.toLowerCase())
+  const target = path.join(alone.folder, WAS, relative)
 
   await mkdir(path.dirname(target), { recursive: true })
-    .then(() => copyFile(path.join(alone.directory, relative), target))
+    .then(() => copyFile(path.join(alone.directory, relative), target, constants.COPYFILE_EXCL))
     // A file that is made anew has nothing to keep.
     .catch(() => undefined)
 }
 
 /** Keeps the whole 작업실 before the first command, since what a script changes cannot be told beforehand. */
-export async function keepAll(alone: ScheduleAlone.Alone) {
-  if (alone.whole) return
-  alone.whole = true
+export function keepAll(alone: ScheduleAlone.Alone) {
+  // A second command that comes meanwhile waits for the same.
+  alone.whole ??= whole(alone).then((large) => (alone.large = large))
+  return alone.whole
+}
+
+async function whole(alone: ScheduleAlone.Alone) {
   const files: string[] = []
   let bytes = 0
-  const walk = async (directory: string): Promise<boolean> => {
+  const walk = async (directory: string): Promise<string | undefined> => {
     for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
       const file = path.join(directory, entry.name)
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name) && !(await walk(file))) return false
+        const large = SKIPPED.has(entry.name) ? undefined : await walk(file)
+        if (large) return large
         continue
       }
       if (!entry.isFile()) continue
       bytes += (await stat(file).catch(() => undefined))?.size ?? 0
-      if (files.push(file) > KEEP.files || bytes > KEEP.bytes) return false
+      if (files.push(file) > KEEP.files) return `작업실에 파일이 ${KEEP.files.toLocaleString("ko-KR")}개가 넘어서`
+      if (bytes > KEEP.bytes) return `작업실이 ${KEEP.bytes / 1024 / 1024}MB를 넘어서`
     }
-    return true
+    return undefined
   }
-
-  if (!(await walk(alone.directory))) return void (alone.large = true)
+  const large = await walk(alone.directory)
+  if (large) return large
   for (const file of files) await keep(alone, file)
+  return undefined
 }
 
 /** Lets go of what was kept in a folder but did not change in the 작업실; whether anything is left. */
@@ -356,12 +442,19 @@ export async function settle(kept: string, directory: string) {
   let left = false
 
   for (const file of await changed(kept)) {
-    if (await same(path.join(kept, file), path.join(directory, file))) await rm(path.join(kept, file), { force: true })
+    const was = path.join(kept, WAS, file)
+    if (await same(was, path.join(directory, file))) await rm(was, { force: true })
     else left = true
   }
   if (!left) await rm(kept, { recursive: true, force: true })
   return left
 }
+
+const there = (file: string) =>
+  stat(file).then(
+    () => true,
+    () => false,
+  )
 
 const same = async (one: string, other: string) => {
   const [left, right] = await Promise.all([one, other].map((file) => stat(file).catch(() => undefined)))
@@ -371,7 +464,8 @@ const same = async (one: string, other: string) => {
 }
 
 /** The files a run changed that are kept as they were, by their path in the 작업실. */
-export async function changed(folder: string): Promise<readonly string[]> {
+export async function changed(kept: string): Promise<readonly string[]> {
+  const root = path.join(kept, WAS)
   const walk = async (directory: string): Promise<string[]> =>
     (
       await Promise.all(
@@ -382,25 +476,74 @@ export async function changed(folder: string): Promise<readonly string[]> {
       )
     ).flat()
 
-  return (await walk(folder)).map((file) => path.relative(folder, file)).toSorted()
+  return (await walk(root)).map((file) => path.relative(root, file)).toSorted()
+}
+
+const returned = (kept: string): Promise<Set<string>> =>
+  readFile(path.join(kept, BACK), "utf8").then(
+    (text) => new Set(JSON.parse(text) as string[]),
+    () => new Set(),
+  )
+
+/** Whether all a run changed is back as it was. */
+export async function back(kept: string) {
+  const [files, done] = await Promise.all([changed(kept), returned(kept)])
+  return files.length > 0 && files.every((file) => done.has(file))
 }
 
 /**
- * Puts the files a run changed back as they were. What they are now is kept in their place, so that doing it again
- * brings back what the run made. Returns the files put back.
+ * Puts the files a run changed back as they were, or, once all are, what the run made of them. One that another program
+ * holds open is left as it is and named in `left`: doing it again does only those.
  */
 export async function restore(kept: string, directory: string) {
   const files = await changed(kept)
+  const done = await returned(kept)
+  const again = files.length > 0 && files.every((file) => done.has(file))
+  const result = { files: [] as string[], left: [] as string[], again }
 
   for (const file of files) {
-    const [then, now, aside] = [path.join(kept, file), path.join(directory, file), path.join(kept, `${file}.바꾸는중`)]
-    await rename(then, aside)
-    await copyFile(now, then).catch(() => undefined)
-    await mkdir(path.dirname(now), { recursive: true })
-    await copyFile(aside, now)
-    await rm(aside, { force: true })
+    if (!again && done.has(file)) continue
+    if (
+      !(await exchange(kept, directory, file, again).then(
+        () => true,
+        () => false,
+      ))
+    ) {
+      result.left.push(file)
+      continue
+    }
+    if (again) done.delete(file)
+    else done.add(file)
+    await writeFile(path.join(kept, BACK), JSON.stringify([...done]))
+    result.files.push(file)
   }
-  return files
+  return result
+}
+
+async function exchange(kept: string, directory: string, file: string, again: boolean) {
+  const now = path.join(directory, file)
+  const [from, into] = again ? [MADE, WAS] : [WAS, MADE]
+  // The run had deleted it. It is not deleted again.
+  if (again && !(await there(path.join(kept, MADE, file)))) return
+
+  if ((await there(now)) && !(await same(now, path.join(kept, into, file)))) {
+    const slot = path.join(kept, into, file)
+    if (await there(slot)) {
+      const aside = path.join(kept, OLDER, `${Date.now()}-${into}`, file)
+      await mkdir(path.dirname(aside), { recursive: true })
+      await rename(slot, aside)
+    }
+    await mkdir(path.dirname(slot), { recursive: true })
+    await copyFile(now, slot)
+  }
+  // Beside it first, then in its place at once: a file held open stays as it is and never half written.
+  const beside = `${now}.자비수-되돌리기`
+  await mkdir(path.dirname(now), { recursive: true })
+  await copyFile(path.join(kept, from, file), beside)
+  await rename(beside, now).catch(async (error: unknown) => {
+    await rm(beside, { force: true })
+    throw error
+  })
 }
 
 /** Clears what was kept longer ago than files are kept for. */

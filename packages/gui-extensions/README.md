@@ -678,7 +678,6 @@ export const builtins = Extension.compose(
   microsoftOffice,
   documentText,
   transcription,
-  jiphyeonjeon,
   { ...support, main: () => import("./support/main") },
   bundledSkills,
   schedule,
@@ -717,9 +716,8 @@ export const builtins = Extension.compose(
   { ...microsoftOffice, renderer: eager(microsoftOfficeRenderer) },
   { ...documentText, renderer: eager(documentTextRenderer) },
   { ...transcription, renderer: eager(transcriptionRenderer) },
-  // The 따라하기 card shows above the 집현전 on the home screen, for someone using 자비수 the first time.
+  // The 따라하기 card shows on the home screen, for someone using 자비수 the first time.
   { ...support, renderer: eager(supportRenderer) },
-  { ...jiphyeonjeon, renderer: eager(jiphyeonjeonRenderer) },
   { ...schedule, renderer: eager(scheduleRenderer) },
   { ...work, renderer: eager(workRenderer) },
   { ...law, renderer: eager(lawRenderer) },

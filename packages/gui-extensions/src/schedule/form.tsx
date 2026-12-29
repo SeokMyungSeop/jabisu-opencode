@@ -49,6 +49,8 @@ export function ScheduleForm(props: {
   t: Say
   busy: boolean
   now: () => Date
+  /** The AI a new one works with. */
+  model?: string
   pick: () => Promise<string | undefined>
   onSave: (value: Saved) => void
   onCancel: () => void
@@ -196,6 +198,17 @@ export function ScheduleForm(props: {
               </For>
             </div>
           </Show>
+          <Show when={choice().mode === "every"}>
+            <div class="flex flex-wrap gap-1" role="group" aria-label={props.t("when.on")}>
+              <For each={DAYS}>
+                {(day) => (
+                  <Pick on={choice().on.includes(day)} onClick={() => set({ on: toggle(choice().on, day) })}>
+                    {day}
+                  </Pick>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={choice().mode === "monthly"}>
             <div class="flex flex-wrap gap-1" role="group" aria-label={props.t("when.monthly")}>
               <For each={DATES}>
@@ -245,6 +258,11 @@ export function ScheduleForm(props: {
               </Button>
             </div>
           </Labelled>
+          <Show when={!draft.id}>
+            <p class="text-12-regular text-text-weak">
+              {props.model ? props.t("form.model", { model: props.model }) : props.t("form.model.none")}
+            </p>
+          </Show>
         </Show>
       </div>
       <div class="flex shrink-0 justify-end gap-2 pt-3">

@@ -68,7 +68,8 @@ const setup: Setup<typeof definition> = (ctx) => {
   }))
 
   // The guide opens inside the app, since a work PC may not reach the web.
-  const guide = () => void ctx.dialogs.open(() => <Guide />)
+  const guide = () =>
+    void ctx.dialogs.open((dialog) => <Guide close={() => dialog.close()} report={() => void report()} />)
 
   ctx.add(Command, () => ({
     id: "guide",

@@ -145,12 +145,12 @@ const two = (value: number) => String(value).padStart(2, "0")
 export const local = (at: Date) =>
   `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`
 
-/** 오전 9시, 오후 5시 30분, 밤 12시, 낮 12시. */
+/** 오전 9시, 오후 5시 30분, 낮 12시, and 새벽 0시, since 「토요일 밤 12시」 would be taken for the end of that day. */
 export function sayTime(time: string) {
   const [hour, minute] = [Number(time.slice(0, 2)), Number(time.slice(3))]
   const rest = minute ? ` ${minute}분` : ""
 
-  if (hour === 0) return `밤 12시${rest}`
+  if (hour === 0) return `새벽 0시${rest}`
   if (hour === 12) return `낮 12시${rest}`
   return `${hour < 12 ? "오전" : "오후"} ${hour % 12}시${rest}`
 }

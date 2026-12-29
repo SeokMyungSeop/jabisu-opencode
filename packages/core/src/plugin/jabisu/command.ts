@@ -6,7 +6,8 @@ import { FileAccess } from "../../file-access.js"
 // text patterns did this first: it missed `rm<tab>a.txt` and `cd 바탕화면; 'x' > a.txt`, asked about `git commit -m "copy
 // 문구 수정"`, and grew to over a thousand rules. What a program does by itself, such as `python a.py`, is not known here.
 
-type Command = { words: string[]; writes: string[] }
+/** `quoted` are the places of the words written with a quoted text in them, and `called` ones PowerShell runs with `&`. */
+export type Command = { words: string[]; writes: string[]; quoted: Set<number>; called: boolean }
 
 export type Options = {
   readonly powershell: boolean
@@ -18,6 +19,8 @@ export type Options = {
   readonly cmd?: boolean
   /** Files in the 작업실 are kept as they were, so writing over one there is no loss; deleting and moving still are. */
   readonly kept?: boolean
+  /** The texts of the scripts it runs, for one who has read them; without them, what a script does is not known here. */
+  readonly scripts?: readonly string[]
 }
 
 // Commands that delete, move or rename wherever they point, that write as `Set-Content` does, or that run a hidden text.
@@ -32,6 +35,8 @@ const ASKED = new Set([
 ])
 // Those of them that only write: to the first file named, or to the last one when they copy.
 const OVERWRITES = new Set(["set-content", "add-content", "out-file", "ac", "copy-item"])
+// The switches of those that stand alone.
+const ALONE = /^-(?:force|append|noclobber|nonewline|passthru|recurse|container|asbytestream|verbose|debug)$/i
 const SERVICES = new Set(["query", "queryex", "start", "stop", "config", "create", "delete", "qc", "failure"])
 
 // Words that stand before a command, as in `do rm …`, `sudo rm …`, `timeout 10 rm …` or `npx rimraf …`.
@@ -149,7 +154,7 @@ const POSIX_TOKEN =
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][\w.-]*)\1([^\n]*)\n([\s\S]*?)(?:\n[ \t]*\2(?=\s|$)|$)/g
 
 /** A command's name without its folder, `.exe` or the `@` of a batch file, and without a switch written onto it. */
-function nameOf(word: string) {
+export function nameOf(word: string) {
   const switched = /^@?(del|erase|rd|rmdir|move|ren|copy|xcopy)\//i.exec(word)
   if (switched) return switched[1].toLowerCase()
   return (word.split(VALUE)[0].split(/[\\/]/).at(-1) ?? "")
@@ -223,7 +228,8 @@ function receiverAt(text: string, dot: number) {
   return text.slice(index, dot)
 }
 
-function scan(source: string, options: Options) {
+/** A command's text cut into the commands in it, with what stands in brackets as commands of their own. */
+export function scan(source: string, options: Pick<Options, "powershell">) {
   const { powershell } = options
   const documents: string[] = []
   const text = powershell
@@ -236,27 +242,40 @@ function scan(source: string, options: Options) {
   const nested: string[] = []
   // Quoted texts that are more than a word, taken out of `code` so what they say is not read as calls.
   const quoted: string[] = []
-  const outer: { command: Command; word: string | undefined; into: typeof into; start: number; bracket: string }[] = []
-  let command: Command = { words: [], writes: [] }
+  const outer: {
+    command: Command
+    word: string | undefined
+    asText: boolean
+    into: typeof into
+    start: number
+    bracket: string
+  }[] = []
+  const fresh = (called = false): Command => ({ words: [], writes: [], quoted: new Set(), called })
+  let command = fresh()
   let word: string | undefined
+  let asText = false
   let into: "words" | "writes" | "nothing" = "words"
   let code = ""
+  // The same without what any quoted text says.
+  let bare = ""
   let open = false
 
   const endWord = () => {
     if (word === undefined) return
+    if (into === "words" && asText) command.quoted.add(command.words.length)
     if (into !== "nothing") command[into].push(word)
     word = undefined
+    asText = false
     into = "words"
   }
-  const end = () => {
+  const end = (called = false) => {
     endWord()
     into = "words"
     if (command.words.length > 0 || command.writes.length > 0) commands.push(command)
-    command = { words: [], writes: [] }
+    command = fresh(called)
   }
   const subshell = (mark: string) => {
-    if (!powershell) commands.push({ words: [mark], writes: [] })
+    if (!powershell) commands.push({ ...fresh(), words: [mark] })
   }
 
   for (const { groups, index } of text.matchAll(powershell ? POWERSHELL_TOKEN : POSIX_TOKEN)) {
@@ -275,33 +294,39 @@ function scan(source: string, options: Options) {
         if (!powershell) nested.push(...content.split("`").filter((_, index) => index % 2 === 1))
       }
       word = (word ?? "") + content
+      asText = true
       code += /[\s(),]/.test(content) ? `"\0${quoted.push(content) - 1}\0"` : content
+      bare += '""'
       continue
     }
     if (groups.skip !== undefined) {
       endWord()
       code += " "
+      bare += " "
       continue
     }
     if (groups.write !== undefined || groups.read !== undefined) {
       endWord()
       into = groups.stream ? "words" : groups.read ? "nothing" : "writes"
       code += " "
+      bare += " "
       continue
     }
     if (groups.end !== undefined) {
       code += groups.end
+      bare += groups.end
       // What is in brackets is read as commands of its own, and stands as one word in the command around it.
       if (groups.end === "(" || groups.end === "{") {
         if (groups.end === "{") endWord()
-        outer.push({ command, word, into, start: index + 1, bracket: groups.end })
-        command = { words: [], writes: [] }
+        outer.push({ command, word, asText, into, start: index + 1, bracket: groups.end })
+        asText = false
+        command = fresh()
         word = undefined
         into = "words"
         if (groups.end === "(") subshell(ENTER)
         continue
       }
-      end()
+      end(powershell && groups.end === "&")
       const around = outer.at(-1)
       if (around && groups.end === (around.bracket === "(" ? ")" : "}")) {
         outer.pop()
@@ -310,6 +335,7 @@ function scan(source: string, options: Options) {
         if (around.bracket === "(") {
           subshell(LEAVE)
           word = `${around.word ?? ""}${VALUE}(${text.slice(around.start, index)})`
+          asText = around.asText
           // `{ param($p) Remove-Item $p }`: what follows is a command of its own.
           if (powershell && /^param$/i.test(around.word ?? "")) end()
         } else command.words.push("{}")
@@ -320,6 +346,7 @@ function scan(source: string, options: Options) {
     const plain = groups.open ?? groups.plain
     word = (word ?? "") + (powershell && plain.length === 2 && plain[0] === "`" ? plain[1] : plain)
     code += plain
+    bare += plain
   }
   end()
   for (const around of outer.reverse()) {
@@ -333,6 +360,7 @@ function scan(source: string, options: Options) {
     documents,
     open,
     code,
+    bare,
     restore: (value: string) => value.replace(/\0(\d+)\0/g, (_, index) => quoted[Number(index)]),
   }
 }
@@ -560,7 +588,11 @@ export function changes(source: string, options: Options, left = { readings: 200
     const has = (pattern: RegExp) => args.some((arg) => pattern.test(arg))
     if (options.kept && OVERWRITES.has(name)) {
       const after = (names: RegExp) => args.flatMap((arg, index) => (names.test(args[index - 1] ?? "") ? [arg] : []))
-      const plain = args.filter((arg, index) => !arg.startsWith("-") && !/^-[a-z]+$/i.test(args[index - 1] ?? ""))
+      // What follows a switch is its value, but for those that take none.
+      const plain = args.filter((arg, index) => {
+        const before = args[index - 1] ?? ""
+        return !arg.startsWith("-") && (!/^-[a-z]+$/i.test(before) || ALONE.test(before))
+      })
       const from = after(/^-(?:literal|file)?path$/i)
       const to = name === "copy-item" ? (after(/^-dest\w*$/i)[0] ?? plain[from.length ? 0 : 1]) : (from[0] ?? plain[0])
       // It says where to in a way not known here, so the person is asked, as without what is kept.
@@ -709,7 +741,12 @@ export function changes(source: string, options: Options, left = { readings: 200
         ...(name === "start-bitstransfer" && targets.length === 0 ? files.slice(1, 2) : []),
         ...((name === "curl" && has(/^-\w*O/)) || name === "wget" ? ["."] : []),
       ])
-    if (LANGUAGE.test(name) && [args.join("\n"), ...documents].some((text) => script(text, /^p(?:erl|hp)/.test(name))))
+    if (
+      LANGUAGE.test(name) &&
+      [args.join("\n"), ...documents, ...(options.scripts ?? [])].some((text) =>
+        script(text, /^p(?:erl|hp)/.test(name)),
+      )
+    )
       return true
     return !READERS.has(name) && any(targets)
   }

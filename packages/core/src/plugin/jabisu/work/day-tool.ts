@@ -34,6 +34,8 @@ export const Output = Schema.Struct({
       at: Schema.String,
       // Begun by a schedule rather than by the person.
       scheduled: Schema.Boolean,
+      /** The request a conversation from before those days began with, and its day. */
+      began: Schema.optional(Schema.String),
       asked: Schema.optional(Schema.String),
       answered: Schema.optional(Schema.String),
     }),
@@ -102,6 +104,7 @@ export function toModelContent(result: typeof Output.Type) {
       result.conversations.map((item) =>
         [
           `${item.at} 「${item.title}」 (작업실: ${item.room}${item.scheduled ? ", 예약이 한 일" : ""})`,
+          ...(item.began ? [`  그 전부터 이어 온 대화. 처음 부탁은 ${item.began} (그때 이미 답했다)`] : []),
           ...(item.asked ? [`  부탁: ${item.asked}`] : []),
           ...(item.answered ? [`  마지막 답: ${item.answered}`] : []),
         ].join("\n"),
@@ -131,18 +134,31 @@ export function tool(deps: {
   readonly global: Pick<Global.Interface, "data" | "config">
   readonly session: PluginContext["session"]
 }) {
-  /** What was asked first and said last in a conversation. */
-  const gist = (sessionID: SessionSchema.ID) =>
+  /**
+   * What was asked first and said last in a conversation between two moments. One gone back to after days has an older
+   * request too, which was answered then: it is told apart, or it would pass for what the day was about.
+   */
+  const gist = (sessionID: SessionSchema.ID, start: number, end: number) =>
     deps.session.context({ sessionID }).pipe(
       Effect.map((messages) => {
-        const asked = messages.find((message) => message.type === "user")
-        const said = messages
+        const during = messages.filter((message) => {
+          const at = DateTime.toEpochMillis(message.time.created)
+          return at >= start && at < end
+        })
+        const requests = (all: typeof messages) =>
+          all.flatMap((message) => (message.type === "user" && message.text.trim() ? [message] : []))
+        const [asked] = requests(during)
+        const [first] = requests(messages)
+        const said = during
           .filter((message) => message.type === "assistant")
           .flatMap((message) => message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])))
           .findLast((text) => text.trim())
         return {
-          ...(asked?.type === "user" && asked.text.trim() ? { asked: line(asked.text, 160) } : {}),
+          ...(asked ? { asked: line(asked.text, 160) } : {}),
           ...(said ? { answered: line(said, 240) } : {}),
+          ...(first && first !== asked && DateTime.toEpochMillis(first.time.created) < start
+            ? { began: `${day(new Date(DateTime.toEpochMillis(first.time.created)))} ${line(first.text, 100)}` }
+            : {}),
         }
       }),
       Effect.orElseSucceed(() => ({})),
@@ -179,7 +195,7 @@ export function tool(deps: {
         const conversations = yield* Effect.forEach(
           held.slice(0, LIMIT.conversations),
           ({ session, at }) =>
-            gist(session.id).pipe(
+            gist(session.id, start.getTime(), end).pipe(
               Effect.map((said) => ({
                 title: session.title || "제목 없는 대화",
                 room: path.basename(session.location.directory),

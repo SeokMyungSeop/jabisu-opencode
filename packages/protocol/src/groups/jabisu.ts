@@ -172,14 +172,19 @@ export const JabisuScheduleRun = Schema.Struct({
   due: Schema.Number,
   started: Schema.Number,
   ended: Schema.optional(Schema.Number),
-  // `waiting` for the person's approval; `partly` done without what was not approved; `reminded` was only shown.
-  outcome: Schema.Literals(["running", "waiting", "done", "partly", "failed", "stopped", "reminded"]),
+  // `queued` until others have made room; `waiting` for the person's approval; `partly` done without what was not
+  // approved; `continued` by the person in its conversation; `reminded` was only shown.
+  outcome: Schema.Literals([
+    ...["queued", "running", "waiting", "done", "partly", "failed", "stopped", "continued", "reminded"],
+  ] as const),
   session: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
   // US dollars.
   cost: Schema.Number,
   // The files it changed whose earlier versions are kept, by their path in the 작업실.
   changed: Schema.Array(Schema.String),
+  // Whether all of them are back as they were.
+  back: Schema.Boolean,
 }).annotate({ identifier: "JabisuScheduleRun" })
 export type JabisuScheduleRun = typeof JabisuScheduleRun.Type
 
@@ -209,6 +214,8 @@ export const JabisuScheduleList = Schema.Struct({
   schedules: Schema.Array(JabisuSchedule),
   // US dollars all of them cost this month.
   spent: Schema.Number,
+  // The model a new one works with; none when no conversation has used one that may.
+  model: Schema.optional(Schema.String),
 }).annotate({ identifier: "JabisuScheduleList" })
 export type JabisuScheduleList = typeof JabisuScheduleList.Type
 
@@ -723,7 +730,13 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
     HttpApiEndpoint.post("jabisu.schedule.restore", "/api/jabisu/schedule/restore", {
       query: LocationQuery,
       payload: Schema.Struct({ run: Schema.Number }),
-      success: Schema.Struct({ files: Schema.Array(Schema.String) }),
+      // The files put back, those that could not be since another program holds them open, and whether it brought back
+      // what the run made rather than what was there before it.
+      success: Schema.Struct({
+        files: Schema.Array(Schema.String),
+        left: Schema.Array(Schema.String),
+        again: Schema.Boolean,
+      }),
       error: InvalidRequestError,
     })
       .annotateMerge(locationQueryOpenApi)
@@ -732,7 +745,7 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
           identifier: "jabisu.schedule.restore",
           summary: "Put back the files a run changed",
           description:
-            "Put the files a run changed back as they were before it. Doing it again brings back what the run made of them.",
+            "Put the files a run changed back as they were before it. Once all are, doing it again brings back what the run made of them.",
         }),
       ),
   )

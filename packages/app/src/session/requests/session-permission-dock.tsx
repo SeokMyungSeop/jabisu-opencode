@@ -23,7 +23,16 @@ export function SessionPermissionDock(props: {
   }
 
   // 「한 번만 허용」 would say that a schedule runs once.
-  const schedule = () => permissionKind(props.request) === "schedule_add"
+  const schedule = () => {
+    const kind = permissionKind(props.request)
+    if (kind === "schedule_add") return "permission.schedule"
+    if (kind === "schedule_change") return "permission.schedule.change"
+    if (kind === "schedule_remove") return "permission.schedule.remove"
+  }
+  const say = (part: "title" | "deny" | "keep", other: Parameters<typeof language.t>[0]) => {
+    const kind = schedule()
+    return language.t(kind ? (`${kind}.${part}` as Parameters<typeof language.t>[0]) : other)
+  }
 
   return (
     <DockPrompt
@@ -33,9 +42,7 @@ export function SessionPermissionDock(props: {
           <span data-slot="permission-icon">
             <Icon name="warning" size="normal" />
           </span>
-          <div data-slot="permission-header-title">
-            {language.t(schedule() ? "permission.schedule.title" : "notification.permission.title")}
-          </div>
+          <div data-slot="permission-header-title">{say("title", "notification.permission.title")}</div>
         </div>
       }
       footer={
@@ -43,7 +50,7 @@ export function SessionPermissionDock(props: {
           <div />
           <div data-slot="permission-footer-actions">
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
-              {language.t(schedule() ? "permission.schedule.deny" : "ui.permission.deny")}
+              {say("deny", "ui.permission.deny")}
             </Button>
             {/* A request with nothing to save would ask again next time, whatever was promised here. */}
             <Show when={props.request.save?.length}>
@@ -57,7 +64,7 @@ export function SessionPermissionDock(props: {
               </Button>
             </Show>
             <Button variant="submit" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
-              {language.t(schedule() ? "permission.schedule.keep" : "ui.permission.allowOnce")}
+              {say("keep", "ui.permission.allowOnce")}
             </Button>
           </div>
         </>

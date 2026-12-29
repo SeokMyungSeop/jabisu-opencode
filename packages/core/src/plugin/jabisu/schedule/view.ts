@@ -38,7 +38,13 @@ const within = <A, E>(deps: Dependencies, body: (store: ScheduleStore.Store) => 
 
 const month = (now: Date) => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
 
-const listed = (store: ScheduleStore.Store, now: Date) =>
+const listed = (deps: Dependencies, store: ScheduleStore.Store, now: Date) =>
+  Effect.gen(function* () {
+    const next = yield* model(deps)
+    return { ...(yield* every(store, now)), ...(next ? { model: next.id } : {}) }
+  })
+
+const every = (store: ScheduleStore.Store, now: Date) =>
   Effect.promise(async () => ({
     spent: store.spent(month(now)),
     schedules: await Promise.all(
@@ -54,13 +60,14 @@ const listed = (store: ScheduleStore.Store, now: Date) =>
             .map(async ({ schedule: _, seen: __, directory: ___, kept, ...run }) => ({
               ...run,
               changed: kept ? await ScheduleRunner.changed(kept) : [],
+              back: kept ? await ScheduleRunner.back(kept) : false,
             })),
         ),
       })),
     ),
   }))
 
-export const list = (deps: Dependencies) => within(deps, (store) => listed(store, new Date()))
+export const list = (deps: Dependencies) => within(deps, (store) => listed(deps, store, new Date()))
 
 /** The model last used in a conversation, for a schedule made outside one; the free console may not work on schedules. */
 const model = (deps: Dependencies) =>
@@ -101,7 +108,7 @@ export const save = (
           now.getTime(),
         )
       }
-      return yield* listed(store, now)
+      return yield* listed(deps, store, now)
     }),
   )
 
@@ -111,13 +118,15 @@ export const act = (deps: Dependencies, id: string, action: "pause" | "resume" |
       const now = new Date()
       const schedule = store.get(id)
       if (!schedule) return yield* fail("그런 예약이 없어요.")
-      if (action === "stop" || action === "remove") ScheduleRunner.stop(id)
+      const working = store.runs({ schedule: id, limit: 1 }).some((run) => ScheduleStore.active(run.outcome))
+      if (action === "now" && working) return yield* fail("이미 하고 있어요.")
+      if (working && (action === "stop" || action === "remove")) store.wish(id, "stop")
       if (action === "remove") store.remove(id)
-      if (action === "now") ScheduleRunner.now(id)
+      if (action === "now") store.wish(id, "now")
       if (action === "pause") store.change(id, { status: "paused" }, now.getTime())
       if (action === "resume" && store.change(id, { status: "active" }, now.getTime())?.status === "done")
         return yield* fail("정한 시간이 이미 지났어요. 「고치기」에서 새 시간을 정해 주세요.")
-      return yield* listed(store, now)
+      return yield* listed(deps, store, now)
     }),
   )
 
@@ -128,11 +137,10 @@ export const restore = (deps: Dependencies, id: number) =>
       const run = store.run(id)
       if (!run?.kept) return yield* fail("남겨 둔 파일이 없어요.")
       const { kept, directory } = run
-      const files = yield* Effect.tryPromise({
+      return yield* Effect.tryPromise({
         try: () => ScheduleRunner.restore(kept, directory),
-        catch: () => fail("파일을 되돌리지 못했어요. 그 파일이 다른 프로그램에서 열려 있으면 닫고 다시 해 주세요."),
+        catch: () => fail("파일을 되돌리지 못했어요."),
       })
-      return { files }
     }),
   )
 
@@ -141,13 +149,12 @@ export const resume = (deps: Dependencies, id: number) =>
   within(deps, (store) =>
     Effect.gen(function* () {
       const run = store.run(id)
-      if (!run?.session || run.outcome === "running" || run.outcome === "waiting")
-        return yield* fail("이어서 할 대화가 없어요.")
+      if (!run?.session || ScheduleStore.active(run.outcome)) return yield* fail("이어서 할 대화가 없어요.")
       const sessionID = SessionSchema.ID.make(run.session)
       yield* deps.sessions
         .prompt({ sessionID, text: "이제 제가 앞에 있어요. 못 한 일이나 하다가 멈춘 일을 마저 해 주세요." })
         .pipe(Effect.mapError(() => fail("그 대화가 없어졌어요.")))
-      store.record(id, { outcome: "done", note: [run.note, "사람이 이어서 하게 했어요."].filter(Boolean).join("\n") })
+      store.record(id, { outcome: "continued", seen: true })
       return { session: run.session }
     }),
   )

@@ -14,6 +14,7 @@ test("reads a schedule's time into the form and back as it was", () => {
     { type: "days", days: ["수", "일"], times: ["00:10"] },
     { type: "month", dates: [1, 15, 0], times: ["09:00"] },
     { type: "every", minutes: 25, from: "09:00", to: "18:00" },
+    { type: "every", minutes: 30, from: "09:00", to: "18:00", days: ["월", "화", "수", "목", "금"] },
   ]
 
   expect(all.map((when) => whenOf(choiceOf(when, now)))).toEqual(all)
@@ -24,6 +25,7 @@ test("reads a schedule's time into the form and back as it was", () => {
     "weekly",
     "monthly",
     "every",
+    "every",
   ])
 })
 
@@ -33,6 +35,7 @@ test("waits for what a time still needs, and drops what is given twice", () => {
   expect(whenOf({ ...base, mode: "weekly", days: [] })).toBeUndefined()
   expect(whenOf({ ...base, mode: "monthly", dates: [] })).toBeUndefined()
   expect(whenOf({ ...base, mode: "once", at: "" })).toBeUndefined()
+  expect(whenOf({ ...base, mode: "every", on: [] })).toBeUndefined()
   expect(whenOf({ ...base, mode: "daily", times: ["17:00", "09:00", "17:00"] })).toMatchObject({
     times: ["09:00", "17:00"],
   })

@@ -2,8 +2,8 @@ export * as ScheduleTool from "./tool.js"
 
 import { ToolFailure } from "@opencode/ai"
 import { Effect, Schema } from "effect"
+import path from "path"
 import type { Tool } from "../../../tool.js"
-import { ScheduleRunner } from "./runner.js"
 import { ScheduleStore } from "./store.js"
 import { ScheduleWhen } from "./when.js"
 
@@ -20,7 +20,7 @@ export interface Dependencies {
   /** A provider whose models may not work on a schedule, with the reason; the free console is shared by everyone. */
   readonly refused: (providerID: string) => string | undefined
   /** Shows the person the card; fails when they do not want it. */
-  readonly ask: (card: Card, context: Context) => Effect.Effect<void, ToolFailure>
+  readonly ask: (action: Action, card: Card, context: Context) => Effect.Effect<void, ToolFailure>
 }
 
 /** What the card says, a line for each. */
@@ -32,11 +32,17 @@ export interface Card {
   readonly text: string
   readonly perDay: number
   readonly model?: string
+  /** The 작업실 it works in, by its folder's name. */
+  readonly room?: string
   readonly services: readonly string[]
 }
 
-/** What keeping a schedule is asked under; only a person may answer, whatever else is approved automatically. */
-export const ACTION = "schedule_add"
+/**
+ * What keeping a schedule, and changing what one does or removing it, are asked under; only a person may answer, whatever
+ * else is approved automatically.
+ */
+export const ACTIONS = ["schedule_add", "schedule_change", "schedule_remove"] as const
+export type Action = (typeof ACTIONS)[number]
 
 const NO_STORE = new ToolFailure({ message: "예약을 저장할 곳을 열지 못했어요. (No schedules here.)" })
 
@@ -85,12 +91,14 @@ export const ChangeInput = Schema.Struct({
 export const ChangeOutput = Schema.Struct({ id: Schema.String, status: Schema.String })
 
 export const OUTCOMES = {
+  queued: "차례를 기다리는 중",
   running: "하는 중",
   waiting: "허락을 기다리는 중",
   done: "마침",
   partly: "일부만 마침",
   failed: "실패",
   stopped: "멈춤",
+  continued: "대화에서 이어 함",
   reminded: "알림",
 } satisfies Record<ScheduleStore.Outcome, string>
 
@@ -99,6 +107,22 @@ export function problem(input: Pick<typeof AddInput.Type, "name" | "text" | "whe
   if (!input.name.trim()) return "이름을 정해 주세요."
   if (!input.text.trim()) return "무엇을 할지 적어 주세요."
   return kept ? undefined : ScheduleWhen.problem(input.when, now)
+}
+
+/** What a person is shown of a schedule before it is kept, changed or removed. */
+const cardOf = (schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failures" | "created">, now: Date): Card => {
+  const next = ScheduleWhen.next(schedule.when, now)
+  return {
+    name: schedule.name,
+    kind: schedule.kind,
+    when: ScheduleWhen.say(schedule.when, now),
+    first: next ? ScheduleWhen.sayDate(next, now) : "이미 지남",
+    text: schedule.text,
+    perDay: ScheduleWhen.perDay(schedule.when),
+    ...(schedule.model ? { model: schedule.model.id } : {}),
+    ...(schedule.kind === "work" ? { room: path.basename(schedule.directory) } : {}),
+    services: schedule.services,
+  }
 }
 
 export function tools(deps: Dependencies) {
@@ -131,35 +155,21 @@ export function tools(deps: Dependencies) {
         const next = ScheduleWhen.next(input.when, now)
         if (!next) return yield* new ToolFailure({ message: "그 시간은 다시 오지 않아요." })
         const [when, first] = [ScheduleWhen.say(input.when, now), ScheduleWhen.sayDate(next, now)]
+        const made = {
+          kind: input.kind,
+          name: input.name.trim(),
+          when: input.when,
+          text: input.text.trim(),
+          directory: deps.directory,
+          ...(model ? { model } : {}),
+          services: input.services ?? [],
+        }
 
-        yield* deps.ask(
-          {
-            name: input.name.trim(),
-            kind: input.kind,
-            when,
-            first,
-            text: input.text.trim(),
-            perDay: ScheduleWhen.perDay(input.when),
-            ...(model ? { model: model.id } : {}),
-            services: input.services ?? [],
-          },
-          context,
-        )
+        yield* deps.ask("schedule_add", cardOf(made, now), context)
 
         return yield* within((store) =>
           Effect.sync(() => {
-            const schedule = store.add(
-              {
-                kind: input.kind,
-                name: input.name.trim(),
-                when: input.when,
-                text: input.text.trim(),
-                directory: deps.directory,
-                ...(model ? { model } : {}),
-                services: input.services ?? [],
-              },
-              now.getTime(),
-            )
+            const schedule = store.add(made, now.getTime())
 
             return {
               output: { id: schedule.id, when, next: ScheduleWhen.local(next) },
@@ -223,27 +233,34 @@ export function tools(deps: Dependencies) {
     name: "schedule_change",
     options: { codemode: false },
     description:
-      "Pause, resume, run once now, stop the run at work, edit or remove one of the user's schedules, when they ask for it. Removing one leaves the conversations and files it made.",
+      "Pause, resume, run once now, stop the run at work, edit or remove one of the user's schedules, when they ask for it. The user sees a card before a new text or time is kept and before one is removed; do not ask in words as well. Removing one leaves the conversations and files it made.",
     input: ChangeInput,
     output: ChangeOutput,
-    execute: (input: typeof ChangeInput.Type) =>
+    execute: (input: typeof ChangeInput.Type, context?: Context) =>
       within((store) =>
         Effect.gen(function* () {
           const schedule = store.get(input.id)
           if (!schedule) return yield* new ToolFailure({ message: `그런 예약이 없어요: ${input.id}` })
+          if (!context) return yield* new ToolFailure({ message: "This session cannot change schedules." })
+          const working = store
+            .runs({ schedule: schedule.id, limit: 1 })
+            .some((run) => ScheduleStore.active(run.outcome))
           const now = new Date()
           const done = (status: string, content: string) => ({ output: { id: schedule.id, status }, content })
 
           switch (input.action) {
             case "remove":
-              ScheduleRunner.stop(schedule.id)
+              yield* deps.ask("schedule_remove", cardOf(schedule, now), context)
+              if (working) store.wish(schedule.id, "stop")
               store.remove(schedule.id)
               return done("removed", `「${schedule.name}」 예약을 지웠다. 만든 대화와 파일은 그대로 있다.`)
             case "stop":
-              ScheduleRunner.stop(schedule.id)
+              if (!working) return done(schedule.status, `「${schedule.name}」은(는) 지금 하고 있지 않다.`)
+              store.wish(schedule.id, "stop")
               return done(schedule.status, `「${schedule.name}」의 지금 하던 일을 멈춘다. 예약은 그대로다.`)
             case "now":
-              ScheduleRunner.now(schedule.id)
+              if (working) return done(schedule.status, `「${schedule.name}」은(는) 이미 하고 있다.`)
+              store.wish(schedule.id, "now")
               return done(schedule.status, `「${schedule.name}」을(를) 새 대화에서 지금 한 번 시작한다.`)
             case "edit": {
               const next = {
@@ -253,6 +270,9 @@ export function tools(deps: Dependencies) {
               }
               const wrong = problem(next, now, input.when === undefined)
               if (wrong) return yield* new ToolFailure({ message: wrong })
+              // Another name changes nothing of what is done.
+              if (input.text !== undefined || input.when !== undefined)
+                yield* deps.ask("schedule_change", cardOf({ ...schedule, ...next }, now), context)
               const changed = store.change(
                 schedule.id,
                 {

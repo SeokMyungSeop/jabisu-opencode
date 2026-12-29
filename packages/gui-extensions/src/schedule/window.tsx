@@ -184,6 +184,7 @@ export function ScheduleWindow(props: WindowProps) {
                     t={props.t}
                     busy={props.busy}
                     now={props.now}
+                    model={props.data?.model}
                     pick={props.pick}
                     onCancel={() => setDraft(undefined)}
                     onSave={(saved) => void props.save(saved).then((id) => id && show(id))}
@@ -207,11 +208,7 @@ function State(props: { item: JabisuSchedule; t: Say }) {
       when={run()}
       fallback={props.item.status === "active" ? props.item.says : props.t(`status.${props.item.status}`)}
     >
-      {(run) => (
-        <span class="font-[600] text-text-base">
-          {props.t(run().outcome === "waiting" ? "status.waiting" : "status.running")}
-        </span>
-      )}
+      {(run) => <span class="font-[600] text-text-base">{props.t(`status.${run().outcome}`)}</span>}
     </Show>
   )
 }
@@ -262,7 +259,10 @@ function Detail(props: {
         </Button>
       </div>
       <Show when={props.removing}>
-        <Note title={t("remove.title", { name: props.item.name })} text={t("remove.hint")}>
+        <Note
+          title={t("remove.title", { name: props.item.name })}
+          text={t(props.item.runs.some((run) => run.changed.length) ? "remove.kept" : "remove.hint")}
+        >
           <Button type="button" size="small" variant="ghost" onClick={() => props.setRemoving(false)}>
             {t("action.cancel")}
           </Button>
@@ -380,7 +380,7 @@ function RunRow(props: {
               disabled={props.window.busy}
               onClick={() => props.window.restore(props.run)}
             >
-              {t("action.restore", { count: props.run.changed.length })}
+              {t(props.run.back ? "action.redo" : "action.restore", { count: props.run.changed.length })}
             </Button>
           </Show>
         </div>

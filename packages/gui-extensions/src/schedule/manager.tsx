@@ -85,13 +85,23 @@ export default function Manager(props: { dialog: DialogHandle }) {
       }}
       restore={(item) =>
         void run(async (server) => {
-          const { files } = await server.client.jabisu.schedule.restore({ location: locationOf(server), run: item.id })
-
-          showToast({
-            variant: "success",
-            title: ctx.t("restored.title"),
-            description: ctx.t("restored.hint", { files: files.join(", ") }),
+          const { files, left, again } = await server.client.jabisu.schedule.restore({
+            location: locationOf(server),
+            run: item.id,
           })
+
+          if (files.length)
+            showToast({
+              variant: "success",
+              title: ctx.t(again ? "redone.title" : "restored.title"),
+              description: ctx.t(again ? "redone.hint" : "restored.hint", { files: files.join(", ") }),
+            })
+          if (left.length)
+            showToast({
+              variant: "error",
+              title: ctx.t("restored.left.title"),
+              description: ctx.t("restored.left.hint", { files: left.join(", ") }),
+            })
 
           return undefined
         })

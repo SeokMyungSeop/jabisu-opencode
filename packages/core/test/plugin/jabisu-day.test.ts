@@ -37,6 +37,7 @@ function setup() {
     session("오늘", "2027-01-04T09:00", "2027-01-04T10:30"),
     session("예약", "2027-01-04T08:50", "2027-01-04T08:51", { metadata: { schedule: "sch_1" } }),
     session("이어서", "2026-12-30T09:00", "2027-01-04T11:00"),
+    session("묵은", "2026-12-28T09:00", "2027-01-04T10:40"),
     session("어제", "2027-01-03T09:00", "2027-01-03T09:10"),
     session("나", "2027-01-04T17:50", "2027-01-04T17:50"),
   ]
@@ -48,11 +49,23 @@ function setup() {
       context: ({ sessionID }: { sessionID: string }) =>
         sessionID === "이어서"
           ? Effect.fail(new Error("gone"))
-          : Effect.succeed([
-              { type: "user", text: `결과보고 초안을\n써 줘 ${"가".repeat(300)}` },
-              { type: "assistant", content: [{ type: "text", text: "먼저 볼게요." }] },
-              { type: "assistant", content: [{ type: "tool" }, { type: "text", text: "초안을 만들었어요." }] },
-            ]),
+          : Effect.succeed(
+              [
+                ...(sessionID === "묵은"
+                  ? [
+                      { at: "2026-12-28T09:00", type: "user", text: "출장비 정산표를 만들어 줘" },
+                      { at: "2026-12-28T09:05", type: "assistant", content: [{ type: "text", text: "만들었어요." }] },
+                    ]
+                  : []),
+                { at: "2027-01-04T09:00", type: "user", text: `결과보고 초안을\n써 줘 ${"가".repeat(300)}` },
+                { at: "2027-01-04T09:01", type: "assistant", content: [{ type: "text", text: "먼저 볼게요." }] },
+                {
+                  at: "2027-01-04T10:30",
+                  type: "assistant",
+                  content: [{ type: "tool" }, { type: "text", text: "초안을 만들었어요." }],
+                },
+              ].map(({ at: when, ...message }) => ({ ...message, time: { created: DateTime.makeUnsafe(at(when)) } })),
+            ),
     } as never,
   })
   const run = (input: typeof WorkDay.Input.Type) => Effect.runPromise(tool.execute(input, { sessionID: "나" as never }))
@@ -72,10 +85,19 @@ test("gathers a day's conversations, files and received documents, and says what
     ["오늘 대화", false],
     ["예약 대화", true],
     ["이어서 대화", false],
+    ["묵은 대화", false],
   ])
   expect(output.conversations[0]).toMatchObject({ room: "작업실", at: "1월 4일 10:30", answered: "초안을 만들었어요." })
   expect(output.conversations[0]!.asked).toMatch(/^결과보고 초안을 써 줘 가+…$/)
+  expect(output.conversations[0]!.began).toBeUndefined()
   expect(output.conversations[2]!.asked).toBeUndefined()
+  // One gone back to after a week: what was asked today, and what was asked and done then, are told apart.
+  expect(output.conversations[3]).toMatchObject({
+    asked: expect.stringMatching(/^결과보고 초안을/),
+    began: expect.stringContaining("출장비 정산표"),
+    answered: "초안을 만들었어요.",
+  })
+  expect(content).toContain("그때 이미 답했다")
   expect(output.made.map((item) => path.basename(item.path))).toEqual(["표.xlsx", "결과보고.hwpx"])
   expect(output.indexed).toBe(false)
   expect(content).toContain("업무 비서")

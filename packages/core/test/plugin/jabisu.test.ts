@@ -16,6 +16,7 @@ import { FreeConsole } from "@opencode/core/plugin/jabisu/free-console"
 import { JabisuMcp } from "@opencode/core/plugin/jabisu/mcp-switches"
 import { McpTurnOn } from "@opencode/core/plugin/jabisu/mcp-turn-on"
 import { Sketchy } from "@opencode/core/plugin/jabisu/sketchy"
+import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
 import { SkillCatalog } from "@opencode/core/plugin/jabisu/skill-catalog"
 import { JabisuSafety } from "@opencode/core/plugin/jabisu/safety"
 import { JabisuSkills } from "@opencode/core/plugin/jabisu/skills"
@@ -250,6 +251,8 @@ const run = (
             }),
         },
         session: {
+          // SAFETY: only a conversation's parent is looked up, which none of these has.
+          get: () => Effect.succeed({} as never),
           // SAFETY: the fake only records the registration; the test calls the callback with the event it was made for.
           hook: ((name: string, callback: (event: never) => Effect.Effect<void>, options?: { providerID?: string }) =>
             Effect.sync(() => {
@@ -1079,6 +1082,49 @@ describe("JabisuPlugin work assistant", () => {
       const parts = ["git status", both]
       expect(yield* shell("build", both, mine("allow", "git *"), {}, parts)).toBe("ask a person")
       expect(yield* shell("build", both, mine("allow"), {}, parts)).toBe("allow")
+    }),
+  )
+
+  it.live("holds what a schedule began to more, and lets the engine's own scratch folder be", () =>
+    Effect.gen(function* () {
+      const room = (yield* tmpdirScoped()).path
+      const { agents, evaluate } = yield* run("jabisu", {}, room)
+      const rules = agents.find((agent) => agent.id === "build")!.permissions
+      const decide = (sessionID: string, action: string, resource: string) =>
+        Effect.gen(function* () {
+          const { effect, attended } = Permission.evaluate(action, resource, rules)
+          const event: PermissionEvaluation = {
+            ...{ sessionID: Session.ID.make(sessionID), action, resources: [resource], rules, effect },
+            metadata: action === "shell" ? { command: resource, shell: "powershell" } : {},
+            attended: attended === true,
+          }
+          for (const callback of evaluate) yield* callback(event)
+          return `${event.effect}${event.attended ? " a person" : ""}`
+        })
+      const alone: ScheduleAlone.Alone = {
+        ...{ run: 1, directory: room, sites: new Set(), found: new Set(), read: new Set(), pictures: false },
+        ...{ services: new Set(), folder: path.join(room, "..", `${path.basename(room)}-kept`), kept: new Set() },
+      }
+      ScheduleAlone.begin("ses_scheduled", alone)
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          ScheduleAlone.end(alone)
+          await fs.rm(alone.folder, { recursive: true, force: true })
+        }),
+      )
+      expect(yield* decide("ses_scheduled", "shell", "node send.js")).toBe("ask a person")
+      expect(yield* decide("ses_scheduled", "shell", "Get-ChildItem")).toBe("allow")
+
+      // Scratch files go to the engine's folder; one beside it, or outside by way of it, is still asked about.
+      const scratch = Global.make({}).tmp
+      expect(yield* decide("ses_ordinary", "edit", path.join(scratch, "a.py"))).toBe("allow")
+      expect(yield* decide("ses_ordinary", "edit", `${scratch}-other/a.py`)).toBe("ask a person")
+      expect(yield* decide("ses_ordinary", "edit", `${scratch}/../a.py`)).toBe("ask a person")
+      expect(yield* decide("ses_ordinary", "edit", path.join(room, "..", "a.py"))).toBe("ask a person")
+
+      // Only a person agrees to a schedule, to what an old one is made to do, and to its end.
+      for (const action of ["schedule_add", "schedule_change", "schedule_remove"])
+        expect(yield* decide("ses_ordinary", action, "아침 브리핑")).toBe("ask a person")
     }),
   )
 

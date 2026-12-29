@@ -16,7 +16,7 @@ export function permissionKind(request: Pick<PermissionRequest, "action" | "atte
 /** A line a person reads before answering, under what it is when that needs saying. */
 export type PermissionDetail = {
   readonly text: string
-  readonly label?: "folder" | "changed" | "name" | "when" | "work" | "remind" | "model"
+  readonly label?: "folder" | "changed" | "name" | "when" | "work" | "remind" | "model" | "room" | "services"
 }
 
 /** What a schedule asks a person to agree to: its name, when it runs, and what is done then by which AI. */
@@ -26,13 +26,20 @@ function scheduleDetails(schedule: unknown): PermissionDetail[] | undefined {
     const found = (schedule as Record<string, unknown>)[key]
     return typeof found === "string" && found ? found : undefined
   }
-  const [name, when, first, text, model] = ["name", "when", "first", "text", "model"].map(value)
+  const [name, when, first, text, model, room] = ["name", "when", "first", "text", "model", "room"].map(value)
   if (!name || !when || !text) return
+  const { perDay, services } = schedule as Record<string, unknown>
+  // Each run costs, so one that runs often says how often.
+  const often = typeof perDay === "number" && perDay > 3 && value("kind") !== "remind" ? `하루 ${perDay}번` : undefined
+  const besides = [often, first && `${first}부터`].filter(Boolean).join(", ")
+  const named = Array.isArray(services) ? services.filter((item) => typeof item === "string") : []
   return [
     { label: "name", text: name },
-    { label: "when", text: first ? `${when} (${first}부터)` : when },
+    { label: "when", text: besides ? `${when} (${besides})` : when },
     { label: value("kind") === "remind" ? "remind" : "work", text },
+    ...(room ? [{ label: "room" as const, text: room }] : []),
     ...(model ? [{ label: "model" as const, text: model }] : []),
+    ...(named.length ? [{ label: "services" as const, text: named.join(", ") }] : []),
   ]
 }
 

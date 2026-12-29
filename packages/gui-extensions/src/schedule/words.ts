@@ -23,6 +23,8 @@ export interface Choice {
   readonly minutes: number
   readonly from: string
   readonly to: string
+  /** The days it runs on every so many minutes. */
+  readonly on: readonly Day[]
 }
 
 const two = (value: number) => String(value).padStart(2, "0")
@@ -42,6 +44,7 @@ export function fresh(now: Date): Choice {
     minutes: 60,
     from: "09:00",
     to: "18:00",
+    on: WEEKDAYS,
   }
 }
 
@@ -71,7 +74,7 @@ export function choiceOf(when: JabisuScheduleWhen, now: Date): Choice {
         minutes: when.minutes,
         from: when.from ?? "00:00",
         to: when.to ?? "23:59",
-        days: when.days?.length ? when.days : DAYS,
+        on: when.days?.length ? when.days : DAYS,
       }
   }
 }
@@ -99,8 +102,14 @@ export function whenOf(choice: Choice): JabisuScheduleWhen | undefined {
         ? { type: "month", dates: [...new Set(choice.dates)].toSorted((a, b) => (a || 32) - (b || 32)), times }
         : undefined
     case "every":
-      return choice.from && choice.to
-        ? { type: "every", minutes: choice.minutes, from: choice.from, to: choice.to }
+      return choice.from && choice.to && choice.on.length
+        ? {
+            type: "every",
+            minutes: choice.minutes,
+            from: choice.from,
+            to: choice.to,
+            ...(choice.on.length < DAYS.length ? { days: DAYS.filter((day) => choice.on.includes(day)) } : {}),
+          }
         : undefined
   }
 }
@@ -139,9 +148,9 @@ export const won = (dollars: number) => {
   return value > 0 && value < 1 ? "1" : Math.round(value).toLocaleString("ko-KR")
 }
 
-/** The run a schedule has at work or waiting, if any. */
+/** The run a schedule has at work, or waiting for its turn or an answer, if any. */
 export const active = (schedule: Pick<JabisuSchedule, "runs">) =>
-  schedule.runs.find((run) => run.outcome === "running" || run.outcome === "waiting")
+  schedule.runs.find((run) => ["queued", "running", "waiting"].includes(run.outcome))
 
 /** Whether a run left something its conversation can go on with. */
 export const unfinished = (run: JabisuScheduleRun) =>

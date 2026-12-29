@@ -131,7 +131,16 @@ export const Plugin = define({
 
     // A schedule's conversation works alone, so it is asked about a few things more, and its files are kept as they were
     // before the question below is whether a command writes over them.
-    yield* ScheduleGuard.install(ctx, { fs, directory: ctx.location.directory })
+    yield* ScheduleGuard.install(ctx, {
+      fs,
+      directory: ctx.location.directory,
+      own: {
+        folders: [root, path.join(global.data, "jabisu", "python")],
+        modules: new Set(
+          contents.flatMap((file) => (file.path.endsWith(".py") ? [path.posix.basename(file.path, ".py")] : [])),
+        ),
+      },
+    })
 
     // Which commands change files is read from the whole command, since its parts do not say which folder it went to.
     yield* ctx.permission.hook("evaluate", (event) =>
@@ -519,10 +528,10 @@ export const Plugin = define({
         providerID === FreeConsole.ID
           ? "무료 콘솔은 여럿이 함께 쓰는 곳이라 저절로 되풀이하는 일은 맡길 수 없어요. 「알려 주기」는 할 수 있고, 일을 맡기려면 다른 AI를 연결해 주세요. (The free console may not run schedules; offer kind remind, or another provider.)"
           : undefined,
-      ask: (card, context) =>
+      ask: (action, card, context) =>
         permission
           .assert({
-            action: ScheduleTool.ACTION,
+            action,
             resources: [card.name],
             save: [],
             metadata: { schedule: { ...card } },
@@ -532,7 +541,14 @@ export const Plugin = define({
           })
           .pipe(
             Effect.mapError(
-              (error) => new ToolFailure({ message: "사용자가 예약하지 않기로 했다. (Not scheduled.)", error }),
+              (error) =>
+                new ToolFailure({
+                  message:
+                    action === "schedule_add"
+                      ? "사용자가 예약하지 않기로 했다. (Not scheduled.)"
+                      : "사용자가 예약을 그대로 두기로 했다. (The schedule stays as it was.)",
+                  error,
+                }),
             ),
           ),
     })

@@ -371,11 +371,12 @@ export type JabisuScheduleRun = {
   due: number
   started: number
   ended?: number | undefined
-  outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  outcome: "queued" | "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "continued" | "reminded"
   session?: string | undefined
   note?: string | undefined
   cost: number
   changed: Array<string>
+  back: boolean
 }
 
 export type JabisuScheduleNews = {
@@ -383,7 +384,7 @@ export type JabisuScheduleNews = {
   name: string
   kind: "work" | "remind"
   text: string
-  outcome: "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+  outcome: "queued" | "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "continued" | "reminded"
   session?: string | undefined
   note?: string | undefined
 }
@@ -2156,7 +2157,7 @@ export type FormReplied = {
   data: { id: FormID; sessionID: string; answer: FormAnswer1 }
 }
 
-export type JabisuScheduleList = { schedules: Array<JabisuSchedule>; spent: number }
+export type JabisuScheduleList = { schedules: Array<JabisuSchedule>; spent: number; model?: string | undefined }
 
 export type SessionInboxMove = {
   id: SessionMessageID
@@ -6543,7 +6544,7 @@ export type JabisuScheduleRestoreInput = {
   readonly run: { readonly run: number }["run"]
 }
 
-export type JabisuScheduleRestoreOutput = { files: Array<string> }
+export type JabisuScheduleRestoreOutput = { files: Array<string>; left: Array<string>; again: boolean }
 
 export type JabisuScheduleContinueInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

@@ -40,6 +40,8 @@ const PATTERNS = {
   model: /no endpoints found|model not found|not a valid model|model .* does not exist/i,
   network: /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|network error/i,
   openrouterKey: /user not found/i,
+  // OpenRouter turns a key that has used up its own limit away as forbidden, which reads as a wrong key.
+  keyLimit: /key limit exceeded/i,
   opencodeFree: /required to use the free tier/i,
 }
 
@@ -58,6 +60,8 @@ export function advise(failure: SessionFailure, now = Date.now()): Advice | unde
   if (PATTERNS.opencodeFree.test(message)) return { id: "opencode-free", settings: "providers" }
 
   if (PATTERNS.privacy.test(message)) return { id: "privacy" }
+
+  if (PATTERNS.keyLimit.test(message)) return { id: "credits" }
 
   if (PATTERNS.context.test(message)) return { id: "context" }
 

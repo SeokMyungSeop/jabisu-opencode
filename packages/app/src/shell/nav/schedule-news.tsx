@@ -31,7 +31,12 @@ export const scheduleWaiting = waiting
 
 /** What a notice says of a run or a reminder. */
 export function noticeOf(news: Pick<JabisuScheduleNews, "kind" | "name" | "text" | "outcome" | "note">) {
-  if (news.kind === "remind") return { title: "jabisu.schedule.remind", body: news.text } as const
+  // One shown after its time says so, or 「3시 회의」 of yesterday would pass for today's.
+  if (news.kind === "remind")
+    return {
+      title: "jabisu.schedule.remind",
+      body: news.note ? `${news.text}\n(${news.note})` : news.text,
+    } as const
 
   if (news.outcome === "waiting") return { title: "jabisu.schedule.waiting", body: news.note } as const
 

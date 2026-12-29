@@ -14,7 +14,6 @@ import wsl from "./wsl"
 import microsoftOffice from "./microsoft-office"
 import documentText from "./document-text"
 import transcription from "./transcription"
-import jiphyeonjeon from "./jiphyeonjeon"
 import schedule from "./schedule"
 import support from "./support"
 import bundledSkills from "./bundled-skills"
@@ -44,7 +43,6 @@ export const builtins = Extension.compose(
   microsoftOffice,
   documentText,
   transcription,
-  jiphyeonjeon,
   { ...support, main: () => import("./support/main") },
   bundledSkills,
   schedule,

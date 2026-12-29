@@ -216,6 +216,33 @@ describe("SessionExecution lifecycle", () => {
     }),
   )
 
+  it.effect("leaves what a schedule began, and its helpers, for the person to go on with", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const [scheduled, helper, ordinary] = ["scheduled", "helper", "ordinary"].map((name) =>
+        Session.ID.make(`ses_resume_${name}`),
+      ) as [Session.ID, Session.ID, Session.ID]
+      yield* seedSessions(database, [scheduled], { time_suspended: Date.now(), metadata: { schedule: "sch_1" } })
+      yield* seedSessions(database, [helper], { time_suspended: Date.now(), parent_id: scheduled })
+      yield* seedSessions(database, [ordinary], { time_suspended: Date.now() })
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const drained: Session.ID[] = []
+      const begun = yield* Deferred.make<void>()
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        Effect.sync(() => void drained.push(sessionID)).pipe(
+          Effect.andThen(Deferred.succeed(begun, undefined)),
+          Effect.asVoid,
+        ),
+      )
+      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
+      yield* Deferred.await(begun)
+      expect(drained).toEqual([ordinary])
+      const left = yield* claims(database)
+      expect([left[scheduled], left[helper]]).toEqual([false, false])
+    }),
+  )
+
   it.effect("starts every claimed execution without waiting for earlier drains to finish", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
@@ -1284,7 +1311,9 @@ function seedInbox(
 function seedSessions(
   database: Database.Service["Service"],
   sessionIDs: ReadonlyArray<Session.ID>,
-  values: Partial<Pick<typeof SessionTable.$inferInsert, "time_suspended" | "resume_attempts" | "parent_id">> = {},
+  values: Partial<
+    Pick<typeof SessionTable.$inferInsert, "time_suspended" | "resume_attempts" | "parent_id" | "metadata">
+  > = {},
 ) {
   return Effect.gen(function* () {
     yield* database.db

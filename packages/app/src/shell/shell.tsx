@@ -12,6 +12,7 @@ import { useSettings } from "@/settings/model"
 import { ExtensionServerCover } from "@/runtime/extension/server-shell"
 import { ExtensionSlot } from "@/runtime/extension/render"
 import { JABISU } from "@opencode/ui/logo"
+import { FormerJiphyeonjeon } from "@/shell/nav/former-jiphyeonjeon"
 import { ScheduleNews } from "@/shell/nav/schedule-news"
 import { createWorkroomNavState, WorkroomNav } from "@/shell/nav/workroom-nav"
 
@@ -53,6 +54,7 @@ export default function Layout(props: ParentProps) {
         {/* Schedules run on the PC the desktop app is on. */}
         <Show when={JABISU && platform.platform === "desktop"}>
           <ScheduleNews />
+          <FormerJiphyeonjeon />
         </Show>
         <Titlebar
           verticalTabs={verticalTabs() ? { mount: state.tabsMount } : undefined}

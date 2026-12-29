@@ -16,6 +16,8 @@ import { Persistence } from "@/runtime/persistence/schema"
 import type { HomeController } from "../model"
 import { useGlobal } from "@/runtime/server/runtime"
 import { useRevealProject } from "./reveal"
+import { useCommand } from "@/shell/commands/command"
+import { JABISU } from "@opencode/ui/logo"
 
 export const HomeServersSchema = Schema.Struct({
   collapsed: Persistence.record(Persistence.fallback(Schema.Boolean, () => false)),
@@ -23,6 +25,7 @@ export const HomeServersSchema = Schema.Struct({
 
 export function createHomeProjectsController(home: HomeController) {
   const platform = usePlatform()
+  const command = useCommand()
   const pickDirectory = useDirectoryPicker()
   const dialog = useDialog()
   const language = useLanguage()
@@ -183,7 +186,9 @@ export function createHomeProjectsController(home: HomeController) {
     },
     utility: {
       settings: openSettings,
-      help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
+      // OpenCode's page knows nothing of 자비수, which has a guide of its own.
+      help: () =>
+        JABISU ? command.trigger("support.guide") : platform.openExternal("https://opencode.ai/desktop-feedback"),
     },
   }
 }

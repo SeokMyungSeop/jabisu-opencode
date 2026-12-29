@@ -37,10 +37,26 @@ export interface Schedule {
 }
 
 /**
- * `running`, `waiting` for the person's approval, `done`, `partly` done without what was not approved, `failed`,
- * `stopped` by 자비수 closing or by the person, `reminded`.
+ * `queued` until others have made room, `running`, `waiting` for the person's approval, `done`, `partly` done without
+ * what was not approved, `failed`, `stopped` by 자비수 closing or by the person, `continued` by the person in its
+ * conversation, `reminded`.
  */
-export type Outcome = "running" | "waiting" | "done" | "partly" | "failed" | "stopped" | "reminded"
+export type Outcome =
+  | "queued"
+  | "running"
+  | "waiting"
+  | "done"
+  | "partly"
+  | "failed"
+  | "stopped"
+  | "continued"
+  | "reminded"
+
+/** Whether a run is still at it, or about to be. */
+export const active = (outcome: Outcome) => outcome === "queued" || outcome === "running" || outcome === "waiting"
+
+/** What the person wants done at once: `now`, once besides its times, or `stop`, the run at work. */
+export type Wish = "now" | "stop"
 
 export interface Run {
   readonly id: number
@@ -104,6 +120,12 @@ export interface Store {
   /** The runs of a schedule, or of all, newest first. */
   readonly runs: (options: { readonly schedule?: string; readonly limit: number }) => readonly Run[]
   readonly run: (id: number) => Run | undefined
+  /** Leaves word for the engine that does it, which may be another one than this. */
+  readonly wish: (id: string, wish: Wish) => void
+  /** The schedules someone wants done now. */
+  readonly wanted: () => readonly string[]
+  /** Takes a wish up; false when there is none, or another engine has taken it. */
+  readonly grant: (id: string, wish: Wish) => boolean
   /** Ends the runs of processes that are gone, and returns them; `alive` tells whether one still runs. */
   readonly abandoned: (now: number, alive: (pid: number) => boolean) => readonly Run[]
   /** US dollars spent since a moment. */
@@ -158,6 +180,7 @@ function prepare(db: WorkDatabase) {
     ended integer, outcome text not null, session text, note text, cost real not null default 0, kept text,
     seen integer not null default 0, pid integer not null, directory text not null
   )`)
+  db.run("create table if not exists wishes (schedule text not null, wish text not null, primary key (schedule, wish))")
   db.run("create index if not exists schedules_due on schedules(status, due)")
   db.run("create index if not exists runs_schedule on runs(schedule, id)")
 }
@@ -276,8 +299,8 @@ export function over(db: WorkDatabase): Store {
         ([key, value]) => [key, typeof value === "boolean" ? Number(value) : (value ?? null)] as const,
       )
       if (!entries.length) return
-      // What came of it is news again whenever it changes.
-      const news = changes.outcome === undefined ? "" : ", seen = 0"
+      // What came of it is news again whenever it changes, unless it is said not to be.
+      const news = changes.outcome === undefined || changes.seen !== undefined ? "" : ", seen = 0"
       db.run(
         `update runs set ${entries.map(([key]) => `${key} = ?`).join(", ")}${news} where id = ?`,
         ...entries.map(([, value]) => value),
@@ -313,14 +336,30 @@ export function over(db: WorkDatabase): Store {
       const row = db.get<Row>("select * from runs where id = ?", id)
       return row && toRun(row)
     },
+    wish: (id, wish) => db.run("insert or ignore into wishes (schedule, wish) values (?, ?)", id, wish),
+    wanted: () =>
+      db
+        .all<{ schedule: string }>("select schedule from wishes where wish = 'now' order by rowid")
+        .map((row) => row.schedule),
+    grant: (id, wish) => {
+      let taken = false
+      db.transaction(() => {
+        db.run("delete from wishes where schedule = ? and wish = ?", id, wish)
+        taken = changed()
+      })
+      return taken
+    },
     abandoned: (now, alive) => {
       const rows = db
-        .all<Row & { pid: number }>("select * from runs where outcome in ('running', 'waiting')")
+        .all<Row & { pid: number }>("select * from runs where outcome in ('queued', 'running', 'waiting')")
         .filter((row) => !alive(row.pid))
       for (const row of rows)
         db.run(
-          "update runs set outcome = 'stopped', seen = 0, ended = ?, note = '자비수가 꺼져서 하던 데서 멈췄어요.' where id = ?",
+          "update runs set outcome = 'stopped', seen = 0, ended = ?, note = ? where id = ?",
           now,
+          row.outcome === "queued"
+            ? "차례를 기다리다가 자비수가 꺼져서 하지 못했어요."
+            : "자비수가 꺼져서 하던 데서 멈췄어요.",
           Number(row.id),
         )
       return rows.map(toRun)
@@ -337,8 +376,9 @@ export function over(db: WorkDatabase): Store {
     news: () => {
       let runs: readonly Run[] = []
       db.transaction(() => {
-        runs = db.all<Row>("select * from runs where seen = 0 and outcome <> 'running' order by id").map(toRun)
-        db.run("update runs set seen = 1 where seen = 0 and outcome <> 'running'")
+        const news = "seen = 0 and outcome not in ('queued', 'running', 'continued')"
+        runs = db.all<Row>(`select * from runs where ${news} order by id`).map(toRun)
+        db.run(`update runs set seen = 1 where ${news}`)
       })
       return runs
     },
