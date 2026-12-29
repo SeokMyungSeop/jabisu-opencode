@@ -186,7 +186,8 @@ function compound(bytes: Uint8Array) {
     const wanted = Math.min(size, source.length)
     const output = new Uint8Array(wanted)
     let length = 0
-    for (let id = first, left = next.length; id < next.length && length < wanted && left > 0; id = next[id], left--) {
+    // One that goes round in a circle ends as well, with as much as was wanted.
+    for (let id = first; id < next.length && length < wanted; id = next[id]) {
       const piece = source.subarray(start(id), Math.min(start(id) + unit, start(id) + wanted - length))
       if (piece.length === 0) break
       output.set(piece, length)
@@ -269,7 +270,6 @@ async function sheet(bytes: Uint8Array) {
   const { CFB, read, utils } = await import("xlsx")
   const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes, MAX_SHEET_BYTES) : undefined
   const old = startsWith(bytes, COMPOUND_MAGIC) ? compound(bytes) : undefined
-  if (old?.streams.has("/EncryptedPackage")) throw locked()
   // An old workbook is a stream in its container, which SheetJS takes as it is. One saved for Excel 95 and 97 both has
   // a stream for each, of which the later one, in Unicode, is right wherever it is read.
   const named = (name: string) => [...(old?.streams ?? [])].find(([path]) => path.slice(1).toLowerCase() === name)?.[1]
@@ -360,7 +360,7 @@ async function sheet(bytes: Uint8Array) {
       if (line) rows.push(line)
     }
     const text = rows.join("\n").trimEnd() || (damaged || far ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
-    return [title, text, ...(comments.length ? ["### 메모", ...comments] : [])].join("\n")
+    return [title, text, ...(comments.length ? ["### 칸에 달린 메모", ...comments] : [])].join("\n")
   })
   return [...sheets, ...(damaged || far ? [DAMAGED] : [])].join("\n\n")
 }
@@ -397,11 +397,15 @@ function sheetText(book: Uint8Array) {
   }
   const label = [...CODE_PAGES].find(([number]) => number === page)?.[1]
   if (!label) return (text: string) => text
-  const decoder = new TextDecoder(label, { fatal: true })
   return (text: string) => {
     if (!/[\x80-\xff]/.test(text) || /[^\x00-\xff]/.test(text)) return text
     try {
-      return decoder.decode(Uint8Array.from(text, (letter) => letter.charCodeAt(0)))
+      // The last letter of one cut short may be half there, and is left out.
+      const decoder = new TextDecoder(label, { fatal: true })
+      return decoder.decode(
+        Uint8Array.from(text, (letter) => letter.charCodeAt(0)),
+        { stream: true },
+      )
     } catch {
       return text
     }
@@ -1971,7 +1975,14 @@ function table(rows: string[][], limit = MAX_COLUMNS) {
       )
       return `| ${cells.join(" | ")}${" | ".repeat(width - Math.max(1, cells.length))} |`
     })
-  return [head, `| ${Array<string>(width).fill("---").join(" | ")} |`, ...rest].join("\n")
+  return [
+    head,
+    `| ${Array<string>(width).fill("---").join(" | ")} |`,
+    ...rest,
+    ...(rows.some((row) => row.length > limit)
+      ? [`(위 표에는 한 줄에 칸이 ${limit}개를 넘는 곳이 있어서, 그 줄은 ${width}칸씩 나누어 적었어요.)`]
+      : []),
+  ].join("\n")
 }
 
 // Blocks joined one per line, with runs of blank lines collapsed to one.

@@ -644,6 +644,42 @@ describe("ReadTool", () => {
     }),
   )
 
+  // A model that took a workbook's comments for left out went through the file with programs of its own for minutes.
+  it.effect("says what a document's text holds, what goes on from the line before, and where the rest is", () =>
+    Effect.gen(function* () {
+      readResult = new ReadToolFileSystem.TextPage({
+        type: "text-page",
+        content: "## Sheet: 예산",
+        mime: "application/vnd.ms-excel",
+        offset: 1,
+        truncated: true,
+        next: 2,
+        document: "spreadsheet",
+      })
+      const registry = yield* Tool.Service
+      const read = (yield* toolDefinitions(registry)).find((tool) => tool.name === "read")
+
+      expect(read?.description).toContain(".xls")
+      expect(read?.description).toContain("the comments on its cells")
+      expect(read?.description).toContain(`begins with ${ReadToolFileSystem.CONTINUED}goes on from the one before it`)
+      expect(
+        yield* executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-xls", name: "read", input: { path: "budget.xls" } },
+        }),
+      ).toMatchObject({
+        content: [
+          {
+            text: expect.stringContaining(
+              "[Output truncated. Continue reading with offset: 2. What is not above, such as comments and notes, is there.]",
+            ),
+          },
+        ],
+      })
+    }),
+  )
+
   it.effect("returns expected filesystem failures to the model", () =>
     Effect.gen(function* () {
       readFailure = new ReadToolFileSystem.BinaryFileError({ resource: "archive.dat" })

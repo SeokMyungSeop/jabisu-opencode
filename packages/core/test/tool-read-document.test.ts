@@ -259,7 +259,8 @@ describe("ReadTool documents", () => {
       })
 
     expect(await DocumentText.text("docx", word("2"))).toBe("| 가 |  |\n| --- | --- |")
-    expect(await DocumentText.text("docx", word("400000000"))).toBe("| 가 |\n| --- |")
+    // Word has no more than 63.
+    for (const span of ["400", "400000000"]) expect(await DocumentText.text("docx", word(span))).toBe("| 가 |\n| --- |")
     expect(await DocumentText.text("hwpx", hangul("7", "1"))).toBe("|  | 가 |\n| --- | --- |")
     expect(await DocumentText.text("hwpx", hangul("4000000000", "4000000000"))).toBe("| 가 |\n| --- |")
   })
@@ -281,12 +282,28 @@ describe("ReadTool documents", () => {
         "| 국비 | 120 |  |",
         ...Array.from({ length: 500 }, (_, index) => `| ${index * 3} | ${index * 3 + 1} | ${index * 3 + 2} |`),
         "| 끝 |  |  |",
+        "(위 표에는 한 줄에 칸이 100개를 넘는 곳이 있어서, 그 줄은 3칸씩 나누어 적었어요.)",
       ].join("\n"),
     )
+    const slide = (cells: readonly string[]) =>
+      `<a:tr>${cells.map((text) => `<a:tc><a:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></a:txBody></a:tc>`).join("")}</a:tr>`
+    const deck = zip({
+      "ppt/presentation.xml": xml(
+        `<p:presentation ${P}><p:sldIdLst><p:sldId r:id="rId1"/></p:sldIdLst></p:presentation>`,
+      ),
+      "ppt/_rels/presentation.xml.rels": rels({ rId1: "slides/slide1.xml" }),
+      "ppt/slides/slide1.xml": xml(
+        `<p:sld ${P}><p:cSld><p:spTree><a:tbl>${slide(["구분", "인원"])}${slide(amounts.slice(0, 102))}</a:tbl></p:spTree></p:cSld></p:sld>`,
+      ),
+    })
+    expect(await DocumentText.text("pptx", deck)).toContain("\n| 100 | 101 |\n(위 표에는")
     // Filled up to the longest of them, sixteen thousand rows were two hundred million letters.
     const [head, , ...rest] = (await read(row(...amounts))).split("\n")
     expect(head.split(" | ")).toHaveLength(100)
-    expect(rest).toHaveLength(14)
+    expect(rest).toHaveLength(15)
+    // As many as a table may have are left as they are, and nothing is said of them.
+    const wide = await read(row(...amounts.slice(0, 100)) + row("끝"))
+    expect(wide.split("\n")).toHaveLength(3)
   })
 
   test("reads all of a document that lost the ends of its parts, however deep that puts the rest", async () => {
@@ -313,6 +330,11 @@ describe("ReadTool documents", () => {
         ),
       ),
     ).toEqual(count.slice(0, 2000))
+    // The parser looks for what each tag ends in all that is open, which took minutes with so many of both.
+    const started = performance.now()
+    const stray = `${"<w:tc><w:p>".repeat(40_000)}${run(7)}${"</w:q>".repeat(400_000)}`
+    expect(numbers(await read(`<w:tbl><w:tr>${stray}`))).toEqual([7])
+    expect(performance.now() - started).toBeLessThan(10_000)
     // A sound one may have tables in tables, which stay where they are.
     const nested = [1, 2, 3].reduceRight(
       (inner, index) => `<w:tbl><w:tr><w:tc><w:p>${run(index)}</w:p>${inner}</w:tc></w:tr></w:tbl>`,
@@ -642,6 +664,10 @@ describe("ReadTool documents", () => {
       "## Sheet: 예산\n가",
     )
     expect(await DocumentText.text("sheet", zip(one, {}, undefined, true))).toBe("## Sheet: 예산\n가")
+    // A picture that does not unpack takes nothing from what the workbook says.
+    const picture = { ...one, "xl/media/image1.png": "그림".repeat(500) }
+    const torn = zip(picture, {}, (name, packed) => (name.endsWith(".png") ? packed.fill(0xff, 2) : packed))
+    expect(await DocumentText.text("sheet", torn)).toBe("## Sheet: 예산\n가")
   })
 
   test("writes a sheet's cells where they stand, in quotes when a comma or a line is in them", async () => {
@@ -781,8 +807,18 @@ describe("ReadTool documents", () => {
     const note = Buffer.concat([u16(0x1c, 12, 0, 1, 6), Buffer.from("c3d1b9abb0fa", "hex")])
     const noted = Buffer.concat([early.subarray(0, end), note, early.subarray(end)])
     expect(await DocumentText.text("sheet", compound({ "/Book": noted }))).toBe(
-      "## Sheet: 집행\n총무과,1200\n### 메모\n- B1: 총무과",
+      "## Sheet: 집행\n총무과,1200\n### 칸에 달린 메모\n- B1: 총무과",
     )
+
+    // Cut short in the middle of its last letter it is read without that, and what is in no code page stays as it is.
+    for (const [bytes, said] of [
+      ["c3d1b9abb0", "총무"],
+      ["c3ffffffff", "Ãÿÿÿÿ"],
+    ]) {
+      const cut = Buffer.concat([u16(0x1c, 11, 0, 1, 5), Buffer.from(bytes, "hex")])
+      const file = Buffer.concat([early.subarray(0, end), cut, early.subarray(end)])
+      expect(await DocumentText.text("sheet", compound({ "/Book": file }))).toEndWith(`\n- B1: ${said}`)
+    }
 
     // "予算" and "経理" as code page 932 has them.
     const japanese = make("NAME", "KIND", 900)("biff5", "/Book")
@@ -816,10 +852,10 @@ describe("ReadTool documents", () => {
     }
 
     expect(await DocumentText.text("sheet", compound({ "/Workbook": stream }))).toBe(
-      "## Sheet: 예산\n항목,1200\n### 메모\n- A1: CHECK AGAIN",
+      "## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n- A1: CHECK AGAIN",
     )
     for (const text of ["금액은 부가세 포함", "가", "담당 바뀜 3월부터 ".repeat(40).trim()])
-      expect(await said(text)).toBe(`## Sheet: 예산\n항목,1200\n### 메모\n- A1: ${text}`)
+      expect(await said(text)).toBe(`## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n- A1: ${text}`)
   })
 
   test("says which sheets are hidden, and writes a short date the same wherever it is read", async () => {
@@ -850,6 +886,9 @@ describe("ReadTool documents", () => {
     ])
 
     expect(DocumentText.text("sheet", compound({ "/Workbook": locked }))).rejects.toMatchObject({ kind: "locked" })
+    expect(DocumentText.text("sheet", compound({ "/EncryptedPackage": stream }))).rejects.toMatchObject({
+      kind: "locked",
+    })
     expect(DocumentText.text("sheet", compound({ "/Workbook": Buffer.alloc(5000, "가나") }))).rejects.toMatchObject({
       kind: "damaged",
     })
@@ -1156,7 +1195,13 @@ describe("ReadTool documents", () => {
       utils.book_append_sheet(workbook, sheet, "예산")
 
       expect(yield* readDocument("budget.xlsx", write(workbook, { type: "buffer", bookType: "xlsx" }))).toMatchObject({
-        content: ["## Sheet: 예산", "항목,금액", "인건비,1500000", "### 메모", "- B2: 확정 전 다시 볼 것"].join("\n"),
+        content: [
+          "## Sheet: 예산",
+          "항목,금액",
+          "인건비,1500000",
+          "### 칸에 달린 메모",
+          "- B2: 확정 전 다시 볼 것",
+        ].join("\n"),
       })
     }),
   )
@@ -1215,10 +1260,10 @@ describe("ReadTool documents", () => {
     }),
   )
 
-  // Copied anew for each line it went on in, the rest of one so long took forty seconds and twenty gigabytes.
+  // Copied anew for each line it went on in, the rest of one so long took minutes and tens of gigabytes.
   it.live("goes on with a line of millions of letters without copying it each time", () =>
     Effect.gen(function* () {
-      const whole = "정한 날까지 낸다. ".repeat(600_000)
+      const whole = "Send it by the day. ".repeat(150_000)
       const file = zip({
         "word/document.xml": xml(
           `<w:document ${W}><w:body><w:p><w:r><w:t>${whole}</w:t></w:r></w:p></w:body></w:document>`,
@@ -1227,8 +1272,8 @@ describe("ReadTool documents", () => {
       const before = process.memoryUsage().rss
       const result = yield* readDocument("긴 줄.docx", file)
 
-      expect(result).toMatchObject({ truncated: true, content: expect.stringContaining("낸다. \n↪ 정한") })
-      expect(process.memoryUsage().rss - before).toBeLessThan(2 * 1024 ** 3)
+      expect(result).toMatchObject({ truncated: true, content: expect.stringContaining("day. \n↪ Send") })
+      expect(process.memoryUsage().rss - before).toBeLessThan(1024 ** 3)
     }),
   )
 
@@ -1317,7 +1362,9 @@ describe("ReadTool text in older encodings", () => {
   )
 
   test("takes UTF-8 cut in the middle of a letter for UTF-8", () => {
-    expect(DocumentText.oldText(Buffer.from("총무과 예산").subarray(0, -1))).toBeUndefined()
+    // What is left of the last letter of each is a letter of code page 949 as well.
+    for (const text of ["총무과 예산", "budget 가"])
+      expect(DocumentText.oldText(Buffer.from(text).subarray(0, -1))).toBeUndefined()
     expect(DocumentText.oldText(Buffer.from("caf\xe9 au lait", "latin1"))?.label).toBeUndefined()
   })
 })
