@@ -7,3 +7,9 @@
   font-style: normal;
   font-display: swap;
 }
+
+/* A reminder stays until it is closed, and lay over the card that says what a schedule will do. While a card asks,
+   notices stand above it. */
+body:has([data-component="dock-prompt"]) .toast-v2-region[data-y-position="bottom"] {
+  bottom: max(24px, calc(100dvh - 240px)) !important;
+}
