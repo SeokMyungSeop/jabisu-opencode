@@ -759,7 +759,7 @@ export const dict = {
   "titlebar.channel.beta": "베타",
   "settings.tab.experimental": "실험적",
   "settings.experimental.description": "실험적인 기능을 사용해 보세요",
-  "settings.tab.about": "에 대한",
+  "settings.tab.about": "정보",
   "settings.about.version": "버전 {{version}}",
   "settings.about.devVersion": "개발",
   "settings.about.license": "MIT 라이센스에 따라 출시됨",

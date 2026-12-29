@@ -357,6 +357,7 @@ describe("JabisuPlugin.Plugin", () => {
           "grilling",
           "handoff",
           "hwpx",
+          "jabisu-guide",
           "myungkyung",
           "pptx",
           "research-helper",
@@ -439,6 +440,24 @@ describe("JabisuPlugin.Plugin", () => {
 
       // After adding or removing a skill file, regenerate the list with `bun run script/jabisu-bundle.ts`.
       expect(JabisuBundle.files.map((file) => file.path).toSorted()).toEqual(present.toSorted())
+    }),
+  )
+
+  it.live("keeps the manual whole: on from the start, with every page it sends the model to", () =>
+    Effect.promise(async () => {
+      const folder = path.join(import.meta.dirname, "../../src/plugin/jabisu/skills/jabisu-guide")
+      const pages = (await fs.readdir(folder)).filter((name) => name !== "SKILL.md")
+      const main = await fs.readFile(path.join(folder, "SKILL.md"), "utf8")
+      const links = (text: string) => [...text.matchAll(/\]\(([\w-]+\.md)\)/g)].map((match) => match[1])
+
+      expect(SkillCatalog.ENTRIES["jabisu-guide"]?.on).toBe(true)
+      expect([...new Set(links(main))].toSorted()).toEqual(pages.toSorted())
+      for (const page of pages) {
+        const text = await fs.readFile(path.join(folder, page), "utf8")
+        expect(pages).toEqual(expect.arrayContaining(links(text)))
+        // The chapters of the printed manual have numbers, which mean nothing here.
+        expect(text).not.toMatch(/\(\d+장\)/)
+      }
     }),
   )
 
