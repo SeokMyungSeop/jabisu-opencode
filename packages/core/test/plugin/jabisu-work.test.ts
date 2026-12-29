@@ -78,6 +78,43 @@ describe("WorkIndex", () => {
     }),
   )
 
+  it.live("finds what text files from older Korean programs say, also in an index made before it could", () =>
+    Effect.gen(function* () {
+      const { folder, db } = yield* setup
+      const search = () => names(WorkIndex.search(db, { words: ["예산초과"], where: "content", limit: 10 }))
+
+      // 「예산초과」 in code page 949, as Excel saves a CSV, and as Notepad's 유니코드.
+      yield* Effect.promise(async () => {
+        await fs.writeFile(
+          path.join(folder, "집행 현황.csv"),
+          new Uint8Array([0xbf, 0xb9, 0xbb, 0xea, 0xc3, 0xca, 0xb0, 0xfa]),
+        )
+        await fs.writeFile(path.join(folder, "메모.txt"), Buffer.from("\ufeff예산초과", "utf16le"))
+      })
+      yield* write(path.join(folder, "보고.md"), "예산초과")
+      yield* WorkIndex.scan(db, folder)
+      yield* indexAll(db)
+      expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
+
+      // An index of version 2 holds broken text for them; opening it reads the text files again and no others.
+      yield* write(path.join(folder, "그림.hwpx"), "not really one")
+      yield* WorkIndex.scan(db, folder)
+      yield* indexAll(db)
+      db.run("update texts set body = '����' where rowid in (select id from files where ext = 'csv')")
+      db.run("update meta set value = '2' where key = 'version'")
+      expect(search()).toEqual(["메모.txt", "보고.md"])
+      WorkIndex.migrate(db)
+      const waiting = () =>
+        db.all<{ name: string }>("select name from files where text_state = 'pending'").map((row) => row.name)
+      expect(waiting().toSorted()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
+      yield* indexAll(db)
+      expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
+      // Once is enough.
+      WorkIndex.migrate(db)
+      expect(waiting()).toEqual([])
+    }),
+  )
+
   it.live("lists the newest files, filtered by type and date, without words", () =>
     Effect.gen(function* () {
       const { folder, db } = yield* setup

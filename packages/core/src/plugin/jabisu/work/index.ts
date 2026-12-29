@@ -17,7 +17,7 @@ import type { WorkSettings } from "./settings.js"
 // documents' text fills an FTS5 trigram index in the background so Korean words match without a dictionary.
 // The indexer is the only writer; search opens the file read-only.
 
-export const VERSION = 2
+export const VERSION = 3
 
 /** Extensions whose text is indexed. */
 export const DOCUMENTS = new Set(["hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ods", "ppt", "pptx", "pdf", "txt", "md", "csv"])
@@ -49,6 +49,15 @@ export function migrate(db: WorkDatabase) {
   const version = db.get<{ value: string }>("select value from meta where key = 'version'")?.value
 
   if (version === String(VERSION)) return
+  // Version 2 read every text file as UTF-8, so what older Korean ones say was never found; only theirs is read again.
+  if (version === "2") {
+    db.transaction(() => {
+      db.run("update files set text_state = 'pending', text_reason = null where ext in ('txt', 'md', 'csv')")
+      db.run("insert or replace into meta (key, value) values ('version', ?)", String(VERSION))
+    })
+
+    return
+  }
   db.transaction(() => {
     db.run("drop table if exists roots")
     db.run("drop table if exists files")
