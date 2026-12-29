@@ -723,9 +723,9 @@ describe("ReadTool documents", () => {
       expect(lines.slice(-5)).toEqual([
         "### 칸에 달린 메모",
         COMMENTS_NOTE,
-        `- B5 (시트 5행: 책상,"45,000",${"긴 설명 ".repeat(8)}…,최라온): CHECK THIS`,
-        "- D6 (시트 6행: 모니터,63000,두 줄,정마루): ASK HIM",
-        "- A8 (시트 8행: 값 없음): ADD ONE",
+        `- B5 「45,000」 칸 (시트 5행: 책상,"45,000",${"긴 설명 ".repeat(8)}…,최라온): CHECK THIS`,
+        "- D6 「정마루」 칸 (시트 6행: 모니터,63000,두 줄,정마루): ASK HIM",
+        "- A8 빈 칸 (시트 8행: 값 없음): ADD ONE",
       ])
     }
 
@@ -759,10 +759,10 @@ describe("ReadTool documents", () => {
     const fourth = utils.book_new()
     utils.book_append_sheet(fourth, moved, "옮긴 표")
     expect(await DocumentText.text("sheet", write(fourth, { type: "buffer", bookType: "xlsx" }))).toBe(
-      `## Sheet: 옮긴 표\n(시트의 B열 2행부터 적었어요.)\n품명,담당자\n책상,최라온\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- C3 (시트 3행: 책상,최라온): HIM`,
+      `## Sheet: 옮긴 표\n(시트의 B열 2행부터 적었어요.)\n품명,담당자\n책상,최라온\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- C3 「최라온」 칸 (시트 3행: 책상,최라온): HIM`,
     )
     expect(read).toEndWith(
-      `- A1 (시트 1행: ${Array.from({ length: 50 }, (_, index) => 100 + index).join(",")},…): TOO MANY`,
+      `- A1 「100」 칸 (시트 1행: ${Array.from({ length: 50 }, (_, index) => 100 + index).join(",")},…): TOO MANY`,
     )
   })
 
@@ -907,7 +907,7 @@ describe("ReadTool documents", () => {
         zip(book({ 예산: change(sheetOf(sound + rest).replace("</sheetData></worksheet>", "")), 끝: sheetOf(row(1)) })),
       )
     const kept =
-      "## Sheet: 예산\n(값이 없는 행은 뺐어요: 3~4행.)\n값 1,1\n값 2,2\n값 5,5\n(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)\n\n## Sheet: 끝\n값 1,1\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+      "## Sheet: 예산\n(값이 없는 행은 뺐어요: 3~4행.)\n값 1,1\n값 2,2\n값 5,5\n(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 파일을 직접 열어 봐도 나오지 않아요. 여기서 센 개수나 합계는 전체가 아니라 5행까지의 값이에요.)\n\n## Sheet: 끝\n값 1,1\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
 
     for (const rest of [
       "",
@@ -962,7 +962,10 @@ describe("ReadTool documents", () => {
     )
     // One whose rows end is read as before, though its part is cut short after them.
     expect(await read("</sheetData><mergeCells>")).toBe(
-      kept.replace("(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)\n", ""),
+      kept.replace(
+        "(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 파일을 직접 열어 봐도 나오지 않아요. 여기서 센 개수나 합계는 전체가 아니라 5행까지의 값이에요.)\n",
+        "",
+      ),
     )
   })
 
@@ -995,7 +998,7 @@ describe("ReadTool documents", () => {
     const note = Buffer.concat([u16(0x1c, 12, 0, 1, 6), Buffer.from("c3d1b9abb0fa", "hex")])
     const noted = Buffer.concat([early.subarray(0, end), note, early.subarray(end)])
     expect(await DocumentText.text("sheet", compound({ "/Book": noted }))).toBe(
-      `## Sheet: 집행\n총무과,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- B1 (시트 1행: 총무과,1200): 총무과`,
+      `## Sheet: 집행\n총무과,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- B1 「1200」 칸 (시트 1행: 총무과,1200): 총무과`,
     )
 
     // Cut short in the middle of its last letter it is read without that, and what is in no code page stays as it is.
@@ -1006,7 +1009,7 @@ describe("ReadTool documents", () => {
       const cut = Buffer.concat([u16(0x1c, 11, 0, 1, 5), Buffer.from(bytes, "hex")])
       const file = Buffer.concat([early.subarray(0, end), cut, early.subarray(end)])
       expect(await DocumentText.text("sheet", compound({ "/Book": file }))).toEndWith(
-        `\n- B1 (시트 1행: 총무과,1200): ${said}`,
+        `\n- B1 「1200」 칸 (시트 1행: 총무과,1200): ${said}`,
       )
     }
 
@@ -1042,11 +1045,11 @@ describe("ReadTool documents", () => {
     }
 
     expect(await DocumentText.text("sheet", compound({ "/Workbook": stream }))).toBe(
-      `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 (시트 1행: 항목,1200): CHECK AGAIN`,
+      `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 「항목」 칸 (시트 1행: 항목,1200): CHECK AGAIN`,
     )
     for (const text of ["금액은 부가세 포함", "가", "담당 바뀜 3월부터 ".repeat(40).trim()])
       expect(await said(text)).toBe(
-        `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 (시트 1행: 항목,1200): ${text}`,
+        `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 「항목」 칸 (시트 1행: 항목,1200): ${text}`,
       )
   })
 
@@ -1393,7 +1396,7 @@ describe("ReadTool documents", () => {
           "인건비,1500000",
           "### 칸에 달린 메모",
           COMMENTS_NOTE,
-          "- B2 (시트 2행: 인건비,1500000): 확정 전 다시 볼 것",
+          "- B2 「1500000」 칸 (시트 2행: 인건비,1500000): 확정 전 다시 볼 것",
         ].join("\n"),
       })
     }),
@@ -1410,7 +1413,7 @@ describe("ReadTool documents", () => {
       utils.book_append_sheet(workbook, sheet, "예산")
 
       expect(yield* readDocument("budget.xlsx", write(workbook, { type: "buffer", bookType: "xlsx" }))).toMatchObject({
-        content: expect.stringContaining("- B2 (시트 2행: 인건비,1500000): 단가를 확인해 주세요"),
+        content: expect.stringContaining("- B2 「1500000」 칸 (시트 2행: 인건비,1500000): 단가를 확인해 주세요"),
       })
     }),
   )
@@ -1708,7 +1711,7 @@ describe("ReadDocument text to search", () => {
   })
 })
 
-const COMMENTS_NOTE = "(괄호 안이 메모가 달린 줄이에요. 시트의 행 번호라서 이 글의 줄 번호와는 달라요.)"
+const COMMENTS_NOTE = "(「」 안이 메모가 달린 칸의 값이고, 괄호 안이 그 줄이에요. 번호는 시트의 행 번호예요.)"
 
 const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
 const P = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`

@@ -74,6 +74,8 @@ const Item = Schema.Struct({
   status: Schema.String,
   next: Schema.optional(Schema.String),
   last: Schema.optional(Schema.String),
+  // The connected services it uses without asking, which the 「예약」 window does not show.
+  unasked: Schema.optional(Schema.Array(Schema.String)),
 })
 
 export const ListOutput = Schema.Struct({ schedules: Schema.Array(Item) })
@@ -205,6 +207,7 @@ export function tools(deps: Dependencies) {
               kind: schedule.kind,
               when: ScheduleWhen.say(schedule.when, now),
               status: schedule.status,
+              ...(schedule.services.length ? { unasked: schedule.services } : {}),
               ...(schedule.due === undefined ? {} : { next: ScheduleWhen.sayDate(new Date(schedule.due), now) }),
               ...(last
                 ? {

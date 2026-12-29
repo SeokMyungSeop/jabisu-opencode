@@ -18,7 +18,7 @@ const DEEPSEEK = { providerID: "openrouter", id: "deepseek/deepseek-v4.1-flash" 
 const FREE = { providerID: "jabisu-free", id: "jabisu-free" }
 
 /** The window for a person whose conversations used these models, where a first one would start with `initial`. */
-async function view(used: readonly (typeof DEEPSEEK)[], initial?: typeof DEEPSEEK) {
+async function view(used: readonly (typeof DEEPSEEK & { readonly schedule?: string })[], initial?: typeof DEEPSEEK) {
   const root = mkdtempSync(path.join(os.tmpdir(), "jabisu-view-"))
   folders.push(root)
   const deps: ScheduleView.Dependencies = {
@@ -26,7 +26,10 @@ async function view(used: readonly (typeof DEEPSEEK)[], initial?: typeof DEEPSEE
     global: { data: path.join(root, "data"), config: path.join(root, "config") },
     // SAFETY: the window looks up the last conversations; it uses nothing else here.
     sessions: {
-      list: () => Effect.succeed({ data: used.map((model) => ({ model })) }),
+      list: () =>
+        Effect.succeed({
+          data: used.map(({ schedule, ...model }) => ({ model, ...(schedule ? { metadata: { schedule } } : {}) })),
+        }),
     } as unknown as ScheduleView.Dependencies["sessions"],
     initial: Effect.succeed(initial),
   }
@@ -53,7 +56,8 @@ test("works with the model a first conversation would start with, before there i
 
 test("keeps to the model last used, and never works with the free console", async () => {
   const used = { providerID: "anthropic", id: "claude-haiku-5.5" }
-  const it = await view([FREE, used], DEEPSEEK)
+  // A schedule went on with another since, which the person did not choose.
+  const it = await view([FREE, { ...DEEPSEEK, schedule: "sch_1" }, used], DEEPSEEK)
   expect(await it.shown()).toBe("claude-haiku-5.5")
   expect((await it.save())._tag).toBe("Success")
   expect(it.kept()).toEqual(used)

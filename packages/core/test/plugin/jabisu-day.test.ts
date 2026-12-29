@@ -239,6 +239,16 @@ test("tells received documents from the person's own, over days", async () => {
   expect(output.conversations.map((item) => item.title)).toContain("어제 대화")
 })
 
+test("says that a day without anything has nothing elsewhere either, and what to do then", async () => {
+  const empty = await setup().run({ from: "2027-01-05", to: "2027-01-05" })
+  expect(empty.content).toContain("이 기간에는 기록이 없다")
+  expect(empty.content).toContain("대화 저장 파일을 뒤지지 않는다")
+  expect((await setup().run({ from: "2027-01-04", to: "2027-01-04" })).content).not.toContain("기록이 없다")
+  expect((await setup({ unread: true }).run({ from: "2027-01-05", to: "2027-01-05" })).content).not.toContain(
+    "기록이 없다",
+  )
+})
+
 test("refuses a period that ends before it begins", async () => {
   const it = setup()
   expect(it.run({ from: "2027-01-04", to: "2027-01-03" })).rejects.toThrow()

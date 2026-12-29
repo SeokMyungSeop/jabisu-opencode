@@ -109,7 +109,7 @@ export default {
   "template.briefing": "Morning briefing",
   "template.briefing.hint": "Weekday mornings, new documents and deadlines",
   "template.briefing.text":
-    "Give me this morning's briefing. Find documents received since yesterday and what I worked on yesterday. List each new document in one line with its deadline and the days left, and suggest three things to do first today with why. Write only what you find and make nothing up. Answer here without making a file.",
+    "Give me this morning's briefing. Find documents received and what I worked on since the last working day (Friday, on a Monday). List each new document in one line with its deadline and the days left, and suggest three things to do first today with why. Write only what you find and make nothing up. Answer here without making a file.",
   "template.weekly": "Weekly report",
   "template.weekly.hint": "Friday afternoons, this week and the next",
   "template.weekly.text":

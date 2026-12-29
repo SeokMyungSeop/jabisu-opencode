@@ -1646,7 +1646,9 @@ describe("the guard", () => {
     const names = "n = lambda *parts: ''.join(map(chr, parts))\nimport os\n"
     const slash = "n(92)"
 
-    expect(await run("import openpyxl, asyncio\nw = openpyxl.Workbook()\nw.save('표.xlsx')\nprint('됨')")).toBe("됨")
+    // A package that many a PC's Python does not have.
+    if (Bun.spawnSync(["python", "-c", "import openpyxl"]).exitCode === 0)
+      expect(await run("import openpyxl, asyncio\nw = openpyxl.Workbook()\nw.save('표.xlsx')\nprint('됨')")).toBe("됨")
     expect(await run(`import socketserver as s\nprint(1)`).catch(() => "물음")).toBe("물음")
     for (const text of [
       `import asyncio\nasync def f():\n  await asyncio.open_connection('127.0.0.1', ${server.port})\nasyncio.run(f())`,

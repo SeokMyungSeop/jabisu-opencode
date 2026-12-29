@@ -167,6 +167,16 @@ export function toModelContent(result: typeof Output.Type) {
       : [
           "받은 파일 폴더와 업무 저장 폴더가 아직 정해지지 않았다(설정 → 환경 설정 → 업무 비서). 작업실의 파일만 찾았다.",
         ]),
+    // With nothing here, a model went through the person's folders and asked to open the file conversations are kept in.
+    ...(result.listed !== "none" &&
+    !result.conversations.length &&
+    !result.made.length &&
+    !result.received.length &&
+    !result.scheduled.length
+      ? [
+          "이 기간에는 기록이 없다. 여기에 없으면 다른 곳에도 없으니 사용자 폴더나 대화 저장 파일을 뒤지지 않는다. 파일을 만들라는 부탁이면 항목마다 「없음」이라고 적은 파일을 만들고 끝낸다.",
+        ]
+      : []),
     "대화는 제목과 앞뒤 한 줄뿐이다. 문서에 적힌 내용이나 기한은 read로 읽어 확인하고, 여기에 없는 일은 지어내지 않는다.",
     "「예약이 한 일」과 「예약이 일하면서 만든 파일」은 자비수가 저절로 한 것이라 사용자가 한 일로 적지 않는다. 「사용자가 직접 나눈 대화」는 새벽이거나 예약과 같은 때라도 사용자가 한 일이다. 「만들거나 고친 파일」에 있는 것은 예약이 처음 만들었더라도 그 뒤에 사용자가 고친 것이니 빼지 않는다. 누가 만들었는지는 보고서에 적지 않는다.",
     "「AI의 마지막 답」은 AI가 한 말이라 예시로 지어낸 평가가 섞여 있을 수 있고, 확인된 사실이 아니다. 숫자·평가·기한은 원래 문서나 사용자의 말에 있는 것만 쓴다.",

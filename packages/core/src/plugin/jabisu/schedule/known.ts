@@ -2,7 +2,7 @@ export * as ScheduleKnown from "./known.js"
 
 import path from "path"
 import { ScheduleParse } from "./parse.js"
-import { CHANGES, ELSEWHERE, HOST, INTERNET, lists, SchedulePowerShell, unknown } from "./powershell.js"
+import { BRINGS, CHANGES, ELSEWHERE, HOST, INTERNET, lists, SchedulePowerShell, unknown } from "./powershell.js"
 
 // Whether a command a schedule runs is known to stay on this PC. No one may be watching, and a paper it reads may tell it
 // to send others on. A list of the ways to the internet came first, and an independent check got past it with 13 of 16
@@ -21,6 +21,8 @@ export interface Reader {
   readonly near?: (file: string) => boolean
   /** Whether a file that is only listed in the 작업실 may lead out of it, or not have been kept as it was. */
   readonly loose?: () => boolean
+  /** Whether files copied or unpacked into a folder may bring one that steers an AI or a program with them. */
+  readonly brings?: (files: readonly string[] | undefined, into: string | undefined, unpacks: boolean) => boolean
   /** Whether a folder is there. */
   readonly there: (folder: string) => boolean
   /** Whether a file or a folder is a temporary one, or came about in this run, so that nothing is lost with it. */
@@ -326,6 +328,7 @@ export async function look(command: string, reader: Reader): Promise<Found> {
       inside: reader.inside,
       near: reader.near,
       loose: reader.loose,
+      brings: reader.brings,
       there: reader.there,
       spare: reader.spare,
       python: runPython,
@@ -364,6 +367,10 @@ export async function look(command: string, reader: Reader): Promise<Found> {
       if (/^(?:copy|cp)$/i.test(name) && args.some((arg) => arg.startsWith("-t") || arg.startsWith("--target")))
         return unknown(text)
       if (made.some((file) => !reader.inside(path.resolve(place, file)))) return CHANGES
+      if (/^(?:copy|cp)$/i.test(name)) {
+        const taken = (files.length > 1 ? files.slice(0, -1) : files).map((file) => path.resolve(place, file))
+        if (reader.brings?.(taken, path.resolve(place, made[0] ?? "."), false)) return BRINGS
+      }
     }
     return undefined
   }

@@ -11,6 +11,7 @@ import { McpTool } from "../../../tool/mcp.js"
 import { JabisuCommand } from "../command.js"
 import { JabisuSafety } from "../safety.js"
 import { ScheduleAlone } from "./alone.js"
+import { ScheduleBrought } from "./brought.js"
 import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
 import { CHANGES, ELSEWHERE, unknown } from "./powershell.js"
@@ -50,6 +51,8 @@ const SETTINGS = "AI가 어떻게 일할지 정하는 설정 파일을 고치려
 const PROGRAMS = `프로그램이 쓰는 폴더(${[...ScheduleAlone.UNKEPT].join(", ")})의 파일을 고치려고 해요.`
 const LOST = "고치기 전 모습을 남기지 못한 파일을 고치려고 해요. 고치면 되돌릴 수 없어요."
 const LEADS = "작업실에 다른 곳으로 이어진 폴더가 있어서, 작업실 밖의 파일까지 고칠 수 있는 명령이에요."
+const STEERED =
+  "작업실에 AI가 어떻게 일할지 정하는 파일(AGENTS.md 등)이 있어서, 그 파일까지 함께 고칠 수 있는 명령이에요."
 const REMOVES = "파일을 지우거나 옮기려고 해요."
 const OTHERS = "임시 폴더에 전부터 있던 파일을 고치려고 해요."
 const REACHES = "다른 컴퓨터의 폴더를 열려고 해요."
@@ -157,8 +160,14 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
         inside,
         near: (file) => named.has(ScheduleAlone.host(file) ?? ""),
         loose: () => {
-          last = run.joined ? LEADS : ScheduleAlone.unkept(said.session)
+          last = run.joined ? LEADS : run.steers ? STEERED : ScheduleAlone.unkept(said.session)
           return last !== undefined
+        },
+        brings: (files, into, unpacks) => {
+          // Nothing is read as a setting from the folder for temporary files.
+          if (into !== undefined && !under(deps.directory, into)) return false
+          if (!files) return run.steers === true
+          return unpacks ? ScheduleBrought.unpacked(files) : ScheduleBrought.copied(files)
         },
         there: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false,
         spare: spare(run),

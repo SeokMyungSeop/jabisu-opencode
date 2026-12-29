@@ -79,7 +79,12 @@ const model = (deps: Dependencies) =>
   Effect.gen(function* () {
     const last = yield* deps.sessions.list({ parentID: null, limit: 30, order: "desc" }).pipe(
       Effect.map(
-        (page) => page.data.find((session) => session.model && session.model.providerID !== FreeConsole.ID)?.model,
+        (page) =>
+          page.data.find(
+            // What a schedule's own conversation went on with is not what the person chose.
+            (session) =>
+              session.model && session.model.providerID !== FreeConsole.ID && session.metadata?.schedule === undefined,
+          )?.model,
       ),
       Effect.orElseSucceed(() => undefined),
     )

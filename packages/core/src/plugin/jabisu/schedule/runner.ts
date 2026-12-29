@@ -14,6 +14,7 @@ import { Provider } from "../../../provider.js"
 import { AbsolutePath } from "../../../schema.js"
 import type { Session } from "../../../session.js"
 import { SessionSchema } from "../../../session/schema.js"
+import { JabisuSafety } from "../safety.js"
 import { ScheduleAlone } from "./alone.js"
 import { ScheduleStore } from "./store.js"
 import { ScheduleWhen } from "./when.js"
@@ -525,6 +526,7 @@ async function whole(alone: ScheduleAlone.Alone) {
       const file = path.join(directory, entry.name)
       const kind = entry.isDirectory() ? "folder" : entry.isFile() ? "file" : await leads(alone, file)
       if (kind === "out") alone.joined = true
+      if (JabisuSafety.steers(path.relative(alone.directory, file))) alone.steers = true
       if (kind === "folder" && ScheduleAlone.UNKEPT.has(entry.name.toLowerCase())) loose.push(file)
       else if (kind === "folder") {
         const large = await walk(file)
@@ -639,8 +641,14 @@ async function strayed(alone: ScheduleAlone.Alone) {
       const { birthtimeMs, ctimeMs } = item.info
       const then = files?.get(item.file)
       // Of too many to look at beforehand, the file itself says when it came about and when it changed.
-      if (files ? then !== undefined && then !== mark(item.info) : birthtimeMs < began && ctimeMs >= began)
-        found.push(item.file)
+      // A new one takes the place of nothing, but Git runs what comes to be among its hooks.
+      const hook = /[\\/]\.git[\\/]hooks[\\/]/i.test(item.file)
+      const touched = files
+        ? then === undefined
+          ? hook
+          : then !== mark(item.info)
+        : (hook || birthtimeMs < began) && ctimeMs >= began
+      if (touched) found.push(item.file)
     }
   const changed = [...found, ...gone].filter((file) => !own(file) && !kept(file))
   if (!changed.length) return undefined

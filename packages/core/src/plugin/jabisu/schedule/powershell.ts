@@ -30,6 +30,11 @@ export interface Tools {
   readonly near?: (file: string) => boolean
   /** Whether a file that is only listed in the 작업실 may lead out of it, or not have been kept as it was. */
   readonly loose?: () => boolean
+  /**
+   * Whether files copied or unpacked into a folder may bring one that steers an AI or a program with them; of files no
+   * one can name, nothing is given.
+   */
+  readonly brings?: (files: readonly string[] | undefined, into: string | undefined, unpacks: boolean) => boolean
   /** Whether a folder is there, so that going to it does not fail. */
   readonly there: (folder: string) => boolean
   /** Looks at a Python program the command starts. */
@@ -43,8 +48,12 @@ export interface Tools {
 }
 
 export const INTERNET = "인터넷으로 내보내거나 받아 올 수 있는 명령이에요."
+/** Some of it only looks; which does goes by more than its first word. */
+export const GIT = "Git 명령이에요. 저장 기록을 바꾸거나 인터넷으로 내보낼 수 있어요."
 export const ELSEWHERE = "다른 컴퓨터의 폴더를 여는 명령이에요."
 export const CHANGES = "파일을 지우거나 옮기거나, 작업실 밖의 파일을 고치는 명령이에요."
+export const BRINGS =
+  "AI나 프로그램이 할 일을 정하는 파일(AGENTS.md, opencode.json, .git 등)까지 함께 들여올 수 있는 명령이에요."
 export const unknown = (what: string) =>
   `무엇을 하는지 미리 알 수 없는 명령이에요: ${what.replace(/\s+/g, " ").slice(0, 80)}`
 
@@ -258,6 +267,19 @@ const ONE = /^\[(?:system\.)?(?:string|int|int32|int64|long|double|decimal|bool|
 const full = (folder: string, said: string) =>
   path.resolve(folder, said.trim().replace(/^~(?=[\\/]|$)/, process.env.USERPROFILE ?? process.env.HOME ?? "~"))
 const kind = (node: Node | undefined) => node?.type.replace(/Ast$/, "") ?? ""
+const FILLING = new Set([...AROUND, ...words("ConvertExpression AttributedExpression ArrayLiteral ArrayExpression")])
+/** Whether a piece is given a value where it stands, also with a type, brackets or others around it. */
+function filled(node: Node): boolean {
+  const holder = node.parent
+  if (!holder) return false
+  const type = kind(holder)
+  if (type === "AssignmentStatement" || type === "ForEachStatement") return holder.children[0] === node
+  if (type === "Parameter") return true
+  if (type === "UnaryExpression") return /PlusPlus|MinusMinus/.test(holder.how)
+  // What is handed over by reference may be given one there.
+  if (type === "ConvertExpression" && /^\[ref\]/i.test(holder.text)) return true
+  return FILLING.has(type) && filled(holder)
+}
 const isText = (node: Node | undefined) => kind(node) === "StringConstantExpression"
 const nameOf = (word: string) =>
   word
@@ -981,6 +1003,10 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (!takes) return /^(?:delete|move|replace)$/.test(name) ? CHANGES : said
     if (takes.at.some((at) => args[at] !== undefined && !stays(args[at]))) return args.some(astray) ? ELSEWHERE : said
     if (takes.writes === undefined) return undefined
+    if (name === "extracttodirectory") {
+      const [file, into] = [says(args[0]), says(args[1])].map((said) => said && resolved(said, tools.directory))
+      if (tools.brings?.(file ? [file] : undefined, into, true)) return BRINGS
+    }
     return args[takes.writes] && writable(args[takes.writes], tools.directory) ? undefined : CHANGES
   }
   /** Whether a piece is what a part of an archive or a file was opened as, and no path. */
@@ -1024,8 +1050,15 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       const holder = node.parent!
       const set = kind(holder) === "AssignmentStatement" && holder.children[0] === node
       if (HIDDEN.has(variable(node))) return unknown(node.text)
-      if (node.how === "Drive" && (!name.startsWith("env:") || (set && !SETS.has(name.slice(4)))))
+      if (node.how === "Drive" && (!name.startsWith("env:") || (set ? !SETS.has(name.slice(4)) : filled(node))))
         return unknown(node.text)
+    }
+    // Something else than what is written may be given a value by way of these.
+    if (/^(?:Invoke)?MemberExpression$/.test(type)) {
+      const member = node.children[1]
+      if (isText(member) && /^(?:psobject|innerxml)$/i.test(member.value)) return unknown(node.text)
+      if (type === "MemberExpression" && filled(node) && kind(node.parent!) !== "AssignmentStatement")
+        return unknown(node.parent!.text)
     }
     if (type === "AssignmentStatement" && kind(node.children[0]) === "MemberExpression") {
       const [target, member] = node.children[0].children
@@ -1191,6 +1224,17 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         if (why || fed) return why ?? said
         const to =
           args.find((item) => /^d/i.test(item.named ?? "") && roleOf(item.named!) === "path") ?? unnamed[from ? 0 : 1]
+        if (!name.startsWith("compress")) {
+          const taken = (from ? [from] : unnamed.slice(0, 1)).flatMap(({ node: item }) =>
+            kind(item) === "ArrayLiteral" ? item.children : [item],
+          )
+          for (const base of here()) {
+            const files = taken.map((item) => says(item) && resolved(says(item)!, base))
+            const into = to ? says(to.node) && resolved(says(to.node)!, base) : base
+            const named = files.length && files.every((file) => file) ? (files as string[]) : undefined
+            if (tools.brings?.(named, into || undefined, name === "expand-archive")) return BRINGS
+          }
+        }
         // Without a place it goes to the folder the command stands in.
         return here().every((base) => (to ? writable(to.node, base) : base !== undefined && tools.inside(base)))
           ? undefined
@@ -1225,6 +1269,12 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         return said
       if (!known(type.value)) return typed(type.value)
       const [made] = typesIn(type.value)
+      // What it is made with may be the address of something to open.
+      if (
+        plain.some((item) => kind(item) === "CommandParameter" && /^p/i.test(item.value)) &&
+        !/(?:^|\.)ps(?:custom)?object$/i.test(type.value)
+      )
+        return said
       if (!OPENED.test(made)) return undefined
       return opened(made, firstOf(plain.find((item) => item !== type && kind(item) !== "CommandParameter")))
     }
@@ -1319,7 +1369,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         ? !item.children.length && /^(?:v|version|h|help|\?)$/i.test(item.value)
         : /^--?(?:v|version|h|help|\?)$/i.test(says(item) ?? "")
     if (plain.length && plain.every(about)) return undefined
-    return REACHES.test(name) ? INTERNET : unknown(first)
+    return name === "git" ? GIT : REACHES.test(name) ? INTERNET : unknown(first)
   }
   /** The first thing in brackets or in a list. */
   const firstOf = (node: Node | undefined): Node | undefined =>

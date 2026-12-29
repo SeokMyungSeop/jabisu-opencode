@@ -303,7 +303,7 @@ const MAX_BRIEF_ROW = 200
 // How many places a note about a sheet names before it only counts them.
 const MAX_NAMED = 10
 // Models that counted lines to the row of a comment took it for one on the wrong row, or said so of a right one.
-const COMMENTS_NOTE = "(괄호 안이 메모가 달린 줄이에요. 시트의 행 번호라서 이 글의 줄 번호와는 달라요.)"
+const COMMENTS_NOTE = "(「」 안이 메모가 달린 칸의 값이고, 괄호 안이 그 줄이에요. 번호는 시트의 행 번호예요.)"
 
 /** What a sheet's part tells that SheetJS leaves out. */
 type SheetPart = {
@@ -414,7 +414,7 @@ async function sheet(bytes: Uint8Array) {
       if (row.length > MAX_SHEET_COLUMNS) far = true
       let line = ""
       let last = start
-      const noted: { readonly at: string; readonly text: string }[] = []
+      const noted: { readonly at: string; readonly column: number; readonly text: string }[] = []
       for (let c = 0; c < Math.min(row.length, MAX_SHEET_COLUMNS); c++) {
         const cell = row[c]
         if (!cell) continue
@@ -425,7 +425,7 @@ async function sheet(bytes: Uint8Array) {
             const text = say(utf8((comment.t ?? "").split("\0", 1)[0]))
               .trim()
               .replace(/\s*\n\s*/g, " ")
-            if (text) noted.push({ at: utils.encode_cell({ r, c }), text })
+            if (text) noted.push({ at: utils.encode_cell({ r, c }), column: c, text })
           }
         const text = c < start ? "" : said(cell)
         if (!text) continue
@@ -438,7 +438,13 @@ async function sheet(bytes: Uint8Array) {
           quoted(cut(said(row[start + index]).replace(/\s+/g, " "), MAX_BRIEF_CELL)),
         )
         const brief = cut(cells.join(",").replace(/,+$/, ""), MAX_BRIEF_ROW) || (damaged ? "" : "값 없음")
-        comments.push(...noted.map(({ at, text }) => `- ${at} (시트 ${r + 1}행${brief && `: ${brief}`}): ${text}`))
+        // Told only where a table began, a model counted its columns from A and named the one beside.
+        comments.push(
+          ...noted.map(({ at, column, text }) => {
+            const value = cut(said(row[column]).replace(/\s+/g, " "), MAX_BRIEF_CELL)
+            return `- ${at} ${value ? `「${value}」` : "빈"} 칸 (시트 ${r + 1}행${brief && `: ${brief}`}): ${text}`
+          }),
+        )
       }
       if (!line) continue
       if (latest && r > latest) blank.push([latest + 1, r])
@@ -462,7 +468,11 @@ async function sheet(bytes: Uint8Array) {
       title,
       ...(place ? [`(${place})`] : []),
       text,
-      ...(part?.last ? [`(이 시트는 ${part.last}행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)`] : []),
+      ...(part?.last
+        ? [
+            `(이 시트는 ${part.last}행까지만 읽었어요. 그 뒤는 망가져서 파일을 직접 열어 봐도 나오지 않아요. 여기서 센 개수나 합계는 전체가 아니라 ${part.last}행까지의 값이에요.)`,
+          ]
+        : []),
       ...(part?.unsolved.length
         ? [
             `(셈 결과가 저장되지 않은 수식 칸이 있어요: ${listed(part.unsolved, `모두 ${part.unsolved.length}칸`)}. 파일을 열어 한 번 저장하면 값이 보여요.)`,

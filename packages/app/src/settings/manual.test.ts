@@ -113,7 +113,29 @@ test("the manual says how to move, to take back what was sent and to write a sec
   expect(line("입력창에서 줄 바꾸기")).toContain("Shift + Enter")
   const back = line("보낸 글을 취소하거나")
   for (const words of ["「메시지 되돌리기」", "`/undo`", "`/redo`", "파일은 돌아오지 않"]) expect(back).toContain(words)
-  expect(read("packages/app/src/session/commands/use-session-commands.tsx")).toMatch(/slash: "undo"[\s\S]*slash: "redo"/)
+  expect(read("packages/app/src/session/commands/use-session-commands.tsx")).toMatch(
+    /slash: "undo"[\s\S]*slash: "redo"/,
+  )
+  // Names that stand too far from what is done with them for the test below to look at.
+  const meanwhile = line("답이 나오는 중에 또 보내기")
+  for (const key of ["title", "queue"])
+    expect(meanwhile).toContain(`「${shown[`settings.general.row.followUpBehavior.${key}`]}」`)
+  expect(line("지난 대화 찾기")).toContain(`「${shown["home.sessions.search.placeholder"]}」`)
+  const trouble = read(`${folder}/trouble.md`)
+  const sounds = trouble.split("\n").find((text) => text.includes("알림이나 소리를 끄고 싶다"))!
+  expect(sounds).toContain(`「${shown["settings.general.notifications.agent.title"]}」`)
+  expect(sounds).toContain(`「${shown["sound.option.none"]}」`)
+  // What a firewall has to let through is what 자비수 reaches.
+  const walls = line("인터넷이 안 되거나 방화벽이 막을 때")
+  for (const host of ["openrouter.ai", "www.law.go.kr", "github.com", "pypi.org", "llm.sejong-nexus.ai.kr"])
+    expect(walls).toContain(`\`${host}\``)
+  expect(read("packages/core/src/plugin/jabisu/law/api.ts")).toContain("https://www.law.go.kr")
+  expect(line("녹음을 받아쓴 글은 어디 있나")).toContain(".cache\\opencode\\transcripts")
+  expect(line("버그나 불편을")).toContain("그림은 저절로 가지 않는다")
+  // Each way to say it that a model answered to without the manual stands in what makes it open one.
+  const opens = lines.find((text) => text.startsWith("description:"))!
+  for (const words of ["답 나오는 중인데 또 보내도 돼?", "녹음 받아쓴 글 어디 있어?", "알림 소리 바꾸고 싶어"])
+    expect(opens).toContain(words)
   // A key refused on saving is not kept, so asking again does not help.
   expect(line("법령 찾기의 인증키")).toContain("키를 다시 넣고 「저장」")
 })
