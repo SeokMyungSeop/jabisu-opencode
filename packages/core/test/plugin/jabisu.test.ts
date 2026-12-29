@@ -9,7 +9,7 @@ import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { PluginInternal } from "@opencode/core/plugin/internal"
 import { JabisuPlugin } from "@opencode/core/plugin/jabisu"
 import { JabisuBundle } from "@opencode/core/plugin/jabisu/bundle"
-import { CompareTool } from "@opencode/core/plugin/jabisu/compare/tool"
+import { LawTools } from "@opencode/core/plugin/jabisu/law/tools"
 import { FilmCraft } from "@opencode/core/plugin/jabisu/filmcraft"
 import { Exaone } from "@opencode/core/plugin/jabisu/exaone"
 import { FreeConsole } from "@opencode/core/plugin/jabisu/free-console"
@@ -820,7 +820,6 @@ describe("JabisuPlugin work assistant", () => {
       const { tools } = yield* run("jabisu", {})
 
       expect(tools).toContain("work_search")
-      expect(tools).toContain("doc_compare")
       expect(tools).toEqual(
         expect.arrayContaining(["law_search", "law_text", "law_compare", "law_amend", "law_verify"]),
       )
@@ -828,7 +827,7 @@ describe("JabisuPlugin work assistant", () => {
     }),
   )
 
-  it.live("asks before it reads two documents to compare, and never writes the table over a file that is there", () =>
+  it.live("asks before it saves an amendment's table, and never writes it over a file that is there", () =>
     Effect.gen(function* () {
       const directory = (yield* tmpdirScoped()).path
       const asked: string[] = []
@@ -838,16 +837,13 @@ describe("JabisuPlugin work assistant", () => {
           ...access,
           resolve: (input) => Effect.succeed(target(input.path)),
           authorizeExternal: () => Effect.void,
-          authorizeRead: (file) =>
-            Effect.suspend(() => {
-              asked.push(`read ${file}`)
-              return file === "비밀.txt" ? Effect.fail(new Permission.DeclinedError()) : Effect.succeed(target(file))
-            }),
         },
         mutation: {
           ...mutation,
           write: (input) =>
+            // Slow enough that files saved together would take the same name if they did not wait for each other.
             Effect.promise(() => fs.writeFile(input.target.absolute, input.content)).pipe(
+              Effect.delay("20 millis"),
               Effect.as({
                 operation: "write" as const,
                 ...input.target,
@@ -858,40 +854,44 @@ describe("JabisuPlugin work assistant", () => {
         },
         permission: {
           ...permission,
-          assert: (input) => Effect.sync(() => void asked.push(`${input.action} ${input.resources.join(", ")}`)),
+          assert: (input) =>
+            Effect.promise(async () => {
+              asked.push(`${input.action} ${input.resources.join(", ")}`)
+              // Another program takes the name while the user is asked about the first.
+              if (asked.length === 1) await fs.writeFile(path.join(directory, "대비표 (2).hwpx"), "그새 생긴 파일")
+            }),
         },
       })
       const file = (name: string) => Effect.promise(() => fs.readFile(path.join(directory, name), "utf8"))
-      yield* Effect.promise(async () => {
-        await fs.writeFile(path.join(directory, "전.txt"), "금액 100원")
-        await fs.writeFile(path.join(directory, "후.txt"), "금액 200원")
-        await fs.writeFile(path.join(directory, "비밀.txt"), "금액 300원")
-        await fs.writeFile(path.join(directory, "대비표.hwpx"), "사용자가 쓰던 파일")
-      })
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "대비표.hwpx"), "사용자가 쓰던 파일"))
       // SAFETY: the plugin added this tool under its name; the test gives it what the model would.
-      const tool = added.get(CompareTool.name) as ReturnType<typeof CompareTool.tool>
+      const tool = added.get("law_amend") as ReturnType<typeof LawTools.tools>["amend"]
       const context = {
-        sessionID: Session.ID.make("ses_compare"),
+        sessionID: Session.ID.make("ses_amend"),
         agent: Agent.defaultID,
-        messageID: SessionMessage.ID.make("msg_compare"),
-        id: Tool.CallID.make("call_compare"),
+        messageID: SessionMessage.ID.make("msg_amend"),
+        id: Tool.CallID.make("call_amend"),
       }
-      const compare = (after: string) => tool.execute({ before: "전.txt", after, file: "대비표.hwpx" }, context)
-      const first = yield* compare("후.txt")
+      const amend = (days: number) =>
+        tool.execute(
+          {
+            title: "운영 규정 일부개정안",
+            amendments: [{ text: `제3조(기한) 기한은 ${days}일로 한다.`, current: "제3조(기한) 기한은 14일로 한다." }],
+            file: "대비표.hwpx",
+          },
+          context,
+        )
+      const first = yield* amend(30)
 
-      expect(asked).toEqual(["read 전.txt", "read 후.txt", "edit 대비표 (2).hwpx"])
-      expect(first.content).toContain("대비표 (2).hwpx (같은 이름의 파일이 이미 있어")
+      expect(asked).toEqual(["edit 대비표 (2).hwpx"])
+      expect(first.output.file).toBe("대비표 (3).hwpx")
+      expect(first.content).toContain("같은 이름의 파일이 이미 있어")
       expect(yield* file("대비표.hwpx")).toBe("사용자가 쓰던 파일")
-      const saved = yield* file("대비표 (2).hwpx")
-      expect(saved).toContain("200원")
+      expect(yield* file("대비표 (2).hwpx")).toBe("그새 생긴 파일")
 
-      yield* compare("후.txt")
-      expect(asked.at(-1)).toBe("edit 대비표 (3).hwpx")
-      expect(yield* file("대비표 (2).hwpx")).toBe(saved)
-
-      const refused = yield* compare("비밀.txt").pipe(Effect.flip)
-      expect(refused.message).toContain("비밀.txt")
-      expect(refused.message).not.toContain("300")
+      yield* Effect.all([amend(40), amend(50)], { concurrency: "unbounded" })
+      const saved = yield* Effect.all([3, 4, 5].map((number) => file(`대비표 (${number}).hwpx`)))
+      expect(saved.map((content) => /[345]0일/.exec(content)?.[0]).sort()).toEqual(["30일", "40일", "50일"])
     }),
   )
 
@@ -1000,6 +1000,9 @@ describe("JabisuPlugin work assistant", () => {
         "「살펴볼 곳」",
         "지난번 것을 찾는다",
         "「(확인 필요)」",
+        // Without it they blanked out what a document said when told to change it but not to what.
+        "새 값을 듣지 못했으면",
+        "무엇으로 바꿀지 묻는다",
         // Without it the rules made the AI ask before it wrote anything.
         "쓰기 전에 묻느라 멈추지 않는다",
       ])

@@ -22,7 +22,6 @@ import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Integration } from "../integration.js"
 import { Permission } from "../permission.js"
 import { JabisuAnswer } from "./jabisu/answer.js"
-import { CompareTool } from "./jabisu/compare/tool.js"
 import { FilmCraft } from "./jabisu/filmcraft.js"
 import { JabisuDrafting } from "./jabisu/drafting.js"
 import { Exaone } from "./jabisu/exaone.js"
@@ -450,18 +449,6 @@ export const Plugin = define({
       }).pipe(Effect.mapError(failure))
     }
     yield* ctx.tool.transform((editor) => editor.add(SvgTool.tool({ open, save })))
-
-    // 「문서 두 개 견주기」: both documents are read with the approval of the read tool and compared on this PC.
-    const openDocument: CompareTool.Dependencies["open"] = (file, context) => {
-      const failure = (error: unknown) =>
-        new ToolFailure({ message: `문서를 읽지 못했어요: ${file} (Unable to read the document)`, error })
-      return Effect.gen(function* () {
-        const target = yield* access.authorizeRead(file, context)
-        const info = yield* fs.stat(target.absolute)
-        return { size: Number(info.size), bytes: fs.readFile(target.absolute).pipe(Effect.mapError(failure)) }
-      }).pipe(Effect.mapError(failure))
-    }
-    yield* ctx.tool.transform((editor) => editor.add(CompareTool.tool({ open: openDocument, save: saveNew })))
 
     // 「말로 시켜 그림 만들기」: painted by an image model on the person's own OpenRouter key, asked each time it costs them.
     yield* ctx.tool.transform((editor) =>

@@ -1,6 +1,5 @@
 export * as LawAmendment from "./amendment.js"
 
-import { diffArrays } from "diff"
 import type { LawApi } from "./api.js"
 
 // A 신·구조문대비표: the current text of the articles an amendment changes, beside the amendment, laid out as 법제처's
@@ -270,40 +269,20 @@ interface Op {
   readonly after: string[]
 }
 
-// Texts longer than any paragraph of a law take a way that needs no table of every pair of words.
-const MAX_CELLS = 250_000
+// Longer texts than any paragraph compare only by their common start and end.
+const MAX_CELLS = 1_000_000
 
 function operations(before: readonly string[], after: readonly string[]): Op[] {
-  const [left, right] = [before.map(normal), after.map(normal)]
+  const key = (token: string) => normal(token)
   const n = before.length
   const m = after.length
 
   if ((n + 1) * (m + 1) > MAX_CELLS) {
-    const found = diffArrays(left, right, { timeout: 100 })
-
-    if (found) {
-      const ops: Op[] = []
-      let i = 0
-      let j = 0
-
-      for (const part of found) {
-        const same = !part.added && !part.removed
-        const last = ops.at(-1)
-        // What is taken out and what is put in its place come one after the other, and are one change.
-        const op = last && last.same === same ? last : { same, before: [], after: [] }
-
-        if (op !== last) ops.push(op)
-        if (!part.added) op.before.push(...before.slice(i, (i += part.value.length)))
-        if (!part.removed) op.after.push(...after.slice(j, (j += part.value.length)))
-      }
-      return ops
-    }
-    // Too different for that as well, so only by their common start and end.
     let start = 0
     let end = 0
 
-    while (start < Math.min(n, m) && left[start] === right[start]) start++
-    while (end < Math.min(n, m) - start && left[n - 1 - end] === right[m - 1 - end]) end++
+    while (start < Math.min(n, m) && key(before[start]!) === key(after[start]!)) start++
+    while (end < Math.min(n, m) - start && key(before[n - 1 - end]!) === key(after[m - 1 - end]!)) end++
 
     return [
       { same: true, before: before.slice(0, start), after: after.slice(0, start) },
@@ -316,8 +295,8 @@ function operations(before: readonly string[], after: readonly string[]): Op[] {
   for (let i = n - 1; i >= 0; i--)
     for (let j = m - 1; j >= 0; j--)
       longest[i]![j] =
-        left[i] === right[j]
-          ? longest[i + 1]![j + 1]! + left[i]!.length
+        key(before[i]!) === key(after[j]!)
+          ? longest[i + 1]![j + 1]! + 1
           : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!)
   const ops: Op[] = []
   const push = (same: boolean, from?: string, to?: string) => {
@@ -332,7 +311,7 @@ function operations(before: readonly string[], after: readonly string[]): Op[] {
   let j = 0
 
   while (i < n || j < m) {
-    if (i < n && j < m && left[i] === right[j]) push(true, before[i++], after[j++])
+    if (i < n && j < m && key(before[i]!) === key(after[j]!)) push(true, before[i++], after[j++])
     else if (j < m && (i >= n || longest[i]![j + 1]! >= longest[i + 1]![j]!)) push(false, undefined, after[j++])
     else push(false, before[i++])
   }
@@ -465,13 +444,9 @@ const visible = (text: string) => text.replace(/\s/g, "").length
 // break up its underline.
 const REWRITTEN = 0.3
 
-/**
- * The changed words of one text against another, underlined on both sides; `widen` underlines the word before an
- * insertion or a deletion with it, as an amendment is written.
- */
-export function diff(before: string, after: string, widen = true): { before: Line; after: Line; whole: boolean } {
-  const found = operations(tokensOf(before), tokensOf(after))
-  const ops = widen ? shape(found) : found
+/** The changed words of one text against another, underlined on both sides. */
+export function diff(before: string, after: string): { before: Line; after: Line; whole: boolean } {
+  const ops = shape(operations(tokensOf(before), tokensOf(after)))
   const kept = ops.filter((op) => op.same).reduce((sum, op) => sum + visible(op.before.join("")), 0)
 
   if (kept < REWRITTEN * Math.max(visible(before), visible(after)))
@@ -485,15 +460,7 @@ export function diff(before: string, after: string, widen = true): { before: Lin
       add(right, op.after.join(""), false)
       continue
     }
-    const [from, to] = [op.before.join(""), op.after.join("")]
-
-    // Nothing on the other side to end the same as.
-    if (!from || !to) {
-      add(left, from, true)
-      add(right, to, true)
-      continue
-    }
-    const cut = particle(from, to)
+    const cut = particle(op.before.join(""), op.after.join(""))
 
     add(left, cut.before, true)
     add(right, cut.after, true)
