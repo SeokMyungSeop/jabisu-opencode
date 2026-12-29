@@ -2,42 +2,28 @@ export * as DocumentCompare from "./documents.js"
 
 import { diffArrays } from "diff"
 import { LawAmendment } from "../law/amendment.js"
+import { alike, keyOf, read, wordsOf, type Block, type Source } from "./blocks.js"
 
-// What changed between two versions of a document, worked out here instead of read out by a model, which skips changes
-// in long documents. Every paragraph and table row of both ends up in exactly one place: the same in both, changed,
-// added, removed or moved. Spacing, line breaks and the shapes of quotes and middle dots are not changes, but the
-// places where they are all that differ are counted, so nothing is left out without a word.
-
-export interface Source {
-  readonly text: string
-  /** Read out of a document, so its headings and tables are written in Markdown or HTML. */
-  readonly converted: boolean
-  /** Its lines break where the page does, as in a PDF, so lines say nothing about paragraphs. */
-  readonly loose: boolean
-}
-
-/** A paragraph, or a table row with its cells set apart by " | ". */
-export interface Block {
-  readonly text: string
-  /** The text with its spacing as written. */
-  readonly written: string
-  /** What is compared: the text without its spacing. */
-  readonly key: string
-  /** The headings it stands under. */
-  readonly place: string
-  /** The PDF page it is on. */
-  readonly page?: number
-}
+// What changed between the text of two versions of a document. Every paragraph and table row of both ends up in exactly
+// one place: the same in both, changed, added, removed or moved; or it is counted, when all that differs is spacing
+// that says nothing, its number in a list, or a page number. What may matter is listed even when the letters are the
+// same: 1 15 against 11 5, or a ○ that moved to the next column.
 
 export interface Change {
   readonly kind: "changed" | "added" | "removed" | "moved"
   readonly place: string
   readonly page?: number
+  /** Where it was, when that is somewhere else. */
+  readonly from?: { readonly place: string; readonly page?: number }
+  /** The first row of the table a row is in, which mostly names the columns. */
+  readonly head?: string
   /** The text on each side, its changed words underlined; empty on the side that has none. */
   readonly before: LawAmendment.Line
   readonly after: LawAmendment.Line
   /** A number, date or amount is among the changed words. */
   readonly numbers: boolean
+  /** The letters are the same: they stand in other cells, or their gaps differ in a way that may be a column. */
+  readonly gap: boolean
 }
 
 export interface Result {
@@ -47,148 +33,24 @@ export interface Result {
   readonly before: number
   readonly after: number
   readonly same: number
-  /** Places where only spacing, line breaks or the shape of a quote or middle dot differ. */
+  /** Places where only spacing that says nothing, line breaks or the shape of a quote or middle dot differ. */
   readonly spacing: number
   /** Items that are the same but for their number, moved up or down by one put in or taken out before them. */
   readonly renumbered: readonly Change[]
-  /** Numbers alone at the top or bottom of a PDF page, taken for page numbers and left out. */
+  /** Numbers that count up at the top or bottom of a PDF's pages, taken for page numbers and left out. */
   readonly folios: number
+  /** Table rows with nothing in them. */
+  readonly blank: { readonly before: number; readonly after: number }
+  /** Changes shown whole because no time was left to find the words in them. */
+  readonly unmarked: number
 }
 
-const keyOf = (text: string) =>
-  text
-    .normalize("NFC")
-    .replace(/[\s\u200b-\u200d\u00ad\ufeff]+/g, "")
-    .replace(/[·‧•・]/g, "ㆍ")
-    .replace(/[“”„]/g, '"')
-    .replace(/[‘’]/g, "'")
+// The engine answers every chat from one thread, so a comparison may not hold it for long. By these times, in
+// milliseconds from the start, it stops looking for the shortest set of changes, for which paragraph became which, and
+// for the words that changed; what is left then is listed whole.
+const TIME = { match: 1_000, pair: 1_400, words: 1_800 } as const
 
-const unescape = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, "$1")
-
-const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " }
-
-const cellText = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, name: string) => ENTITIES[name]!)
-    .replace(/\s+/g, " ")
-    .trim()
-    .replaceAll("|", "\\|")
-
-/** The text with its HTML tables, which a table with merged cells comes as, written as Markdown rows, inner ones first. */
-function rows(text: string) {
-  let out = text
-
-  for (;;) {
-    const next = out.replace(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi, (_, inside: string) =>
-      [
-        "",
-        ...[...inside.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(
-          ([, row]) =>
-            `| ${[...row!.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(([, cell]) => cellText(cell!)).join(" | ")} |`,
-        ),
-        "",
-      ].join("\n"),
-    )
-
-    if (next === out) return out
-    out = next
-  }
-}
-
-/** A converted document's line as a reader sees it; none for the rule under a table's heading. */
-function shown(line: string) {
-  const text = line.trim()
-
-  if (!/^\|.*\|$/.test(text)) return unescape(text.replace(/^#{1,6}\s+/, ""))
-  const cells = text
-    .slice(1, -1)
-    .split(/(?<!\\)\|/)
-    .map((cell) => unescape(cell.trim()))
-
-  if (cells.every((cell) => /^:?-{3,}:?$/.test(cell)) || cells.every((cell) => !cell)) return undefined
-
-  return cells.join(" | ")
-}
-
-// Headings from the widest down: 제1장 and Ⅰ., then 제1조, 1. and □, then 가. and ○.
-const HEADINGS = [
-  /^(?:제\s*\d+\s*[편장부]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]+\s*[.\s])/,
-  /^(?:제\s*\d+\s*[절조]|\d{1,2}\.\s|[□■])/,
-  /^(?:[가-하]\.\s|[○●◦])/,
-]
-
-const levelOf = (line: string, text: string, converted: boolean) => {
-  const marks = converted ? /^\s*(#{1,6})\s/.exec(line)?.[1]?.length : undefined
-  if (marks) return Math.min(marks, HEADINGS.length) - 1
-  const level = HEADINGS.findIndex((heading) => heading.test(text))
-
-  return level < 0 ? undefined : level
-}
-
-const short = (text: string, length: number) => {
-  const letters = [...text]
-  return letters.length <= length ? text : `${letters.slice(0, length).join("").trimEnd()}…`
-}
-
-const PAGE = /^## Page (\d+)$/
-const BLANK = "(no text on this page; it may be a scanned image)"
-const FOLIO = /^[-–—\s]*\d{1,4}(?:\s*\/\s*\d{1,4})?[-–—\s]*쪽?$/
-
-/** A PDF's text without the page numbers at the top and bottom of its pages, which move with every page put in. */
-function withoutFolios(text: string) {
-  let folios = 0
-  const pages = text.split(/^(?=## Page \d+$)/m).map((page) => {
-    const lines = page.split("\n")
-    const filled = lines.flatMap((line, index) => (line.trim() && !PAGE.test(line.trim()) ? [index] : []))
-
-    // A page with nothing but a number is about that number.
-    for (const index of new Set([filled[0], filled.at(-1)]))
-      if (index !== undefined && filled.length > 1 && FOLIO.test(lines[index]!.trim())) {
-        lines[index] = ""
-        folios++
-      }
-
-    return lines.join("\n")
-  })
-
-  return { text: pages.join(""), folios }
-}
-
-/** The document's paragraphs and table rows in order, with where each stands. */
-export function blocks(source: Source): Block[] {
-  const headings = HEADINGS.map(() => "")
-  const out: Block[] = []
-  let page: number | undefined
-
-  for (const line of (source.converted ? rows(source.text) : source.text).split(/\r\n|\r|\n/)) {
-    const mark = source.loose ? PAGE.exec(line.trim())?.[1] : undefined
-
-    if (mark) page = Number(mark)
-    if (mark || (source.loose && line.trim() === BLANK)) continue
-    const written = (source.converted ? shown(line) : line)?.trim()
-
-    if (!written) continue
-    const text = written.replace(/\s+/g, " ")
-    const key = keyOf(text)
-
-    if (!key) continue
-    const level = levelOf(line, text, source.converted)
-
-    out.push({
-      text,
-      written,
-      key,
-      place: headings.slice(0, level).filter(Boolean).join(" > "),
-      ...(page ? { page } : {}),
-    })
-    if (level === undefined) continue
-    headings.fill("", level)
-    headings[level] = short(text, 30)
-  }
-
-  return out
-}
+const now = () => performance.now()
 
 /** A run that is the same on both sides, or what one side has where the other has something else. */
 interface Part {
@@ -197,19 +59,24 @@ interface Part {
   readonly after: readonly [from: number, to: number]
 }
 
-// The engine answers every chat from one thread, so a comparison may not hold it for long.
-const TIMEOUT = 1_000
-
-/** Both sides from start to end as runs, the shortest set of changes unless the two have too little in common. */
-function parts(before: readonly string[], after: readonly string[]): Part[] {
-  const found = diffArrays([...before], [...after], { timeout: TIMEOUT, maxEditLength: 20_000 })
+/** Both sides from start to end as runs, by the fewest changes unless that takes longer than the time given. */
+function parts(before: readonly string[], after: readonly string[], time: number): Part[] {
+  // Numbers compare faster than texts.
+  const known = new Map<string, number>()
+  const numberOf = (key: string) => {
+    const number = known.get(key) ?? known.size
+    known.set(key, number)
+    return number
+  }
+  const [left, right] = [before.map(numberOf), after.map(numberOf)]
+  const found = time > 0 ? diffArrays(left, right, { timeout: time, maxEditLength: 20_000 }) : undefined
   const out: Part[] = []
   let i = 0
   let j = 0
   const push = (same: boolean, removed: number, added: number) => {
     const last = out.at(-1)
 
-    if (last && !same && !last.same)
+    if (last && last.same === same)
       out[out.length - 1] = { same, before: [last.before[0], i + removed], after: [last.after[0], j + added] }
     else out.push({ same, before: [i, i + removed], after: [j, j + added] })
     i += removed
@@ -218,54 +85,74 @@ function parts(before: readonly string[], after: readonly string[]): Part[] {
 
   if (found) {
     for (const part of found)
-      if (part.added) push(false, 0, part.value.length)
-      else if (part.removed) push(false, part.value.length, 0)
-      else push(true, part.value.length, part.value.length)
+      push(!part.added && !part.removed, part.added ? 0 : part.value.length, part.removed ? 0 : part.value.length)
 
     return out
   }
-  // Too different for that in the time allowed: each piece pairs with the next equal one, which still leaves out none.
-  const places = new Map<string, { readonly at: number[]; next: number }>()
+  // Too different for that: each piece pairs with the next equal one, which still leaves none out.
+  const places = new Map<number, { readonly at: number[]; next: number }>()
 
-  after.forEach((key, index) => {
+  right.forEach((key, index) => {
     const place = places.get(key)
 
     if (place) place.at.push(index)
     else places.set(key, { at: [index], next: 0 })
   })
-  before.forEach((key, index) => {
+  left.forEach((key, index) => {
     const place = places.get(key)
 
     if (!place) return
     while (place.next < place.at.length && place.at[place.next]! < j) place.next++
     const next = place.at[place.next]
 
-    // A piece far ahead is more likely a common word than this one.
+    // One far ahead is more likely a common line than this one.
     if (next === undefined || next - j > 200) return
     if (index > i || next > j) push(false, index - i, next - j)
     push(true, 1, 1)
   })
-  if (i < before.length || j < after.length) push(false, before.length - i, after.length - j)
+  if (i < left.length || j < right.length) push(false, left.length - i, right.length - j)
 
   return out
 }
 
-const pairsOf = (key: string) => {
-  const letters = [...key]
-  const count = new Map<string, number>()
+// A long paragraph is weighed by a sample of its letter pairs, the same ones in every paragraph.
+const SAMPLED = { over: 400, one: 8 } as const
 
-  for (let index = 0; index < letters.length - 1; index++) {
-    const pair = letters[index]! + letters[index + 1]!
+interface Pairs {
+  readonly count: ReadonlyMap<string, number>
+  readonly size: number
+}
+
+function pairsOf(key: string, sampled: boolean): Pairs {
+  const count = new Map<string, number>()
+  let size = 0
+
+  for (let index = 0; index < key.length - 1; index++) {
+    if (sampled && (key.charCodeAt(index) * 31 + key.charCodeAt(index + 1)) % SAMPLED.one) continue
+    const pair = key.slice(index, index + 2)
     count.set(pair, (count.get(pair) ?? 0) + 1)
+    size++
   }
 
-  return { count, size: Math.max(0, letters.length - 1) }
+  return { count, size }
+}
+
+// Two paragraphs this much alike are one paragraph that was changed; less, one was removed and another added. One that
+// keeps its number, such as 2. or 제7조, or its first word or cell, such as 담당, is more likely the same one rewritten.
+const ALIKE = 0.4
+const KEPT = 0.2
+
+const labelOf = (block: Block) => {
+  const label = block.cells
+    ? block.pieces.find((cell) => /\p{L}/u.test(cell))
+    : /^\S{2,}(?=\s)/.exec(block.pieces[0]!.trim())?.[0]
+  return label && /\p{L}/u.test(label) ? keyOf(label) : undefined
 }
 
 /** How much of two texts is alike, from 0 to 1, by the letter pairs they share. */
-function likeness(one: ReturnType<typeof pairsOf>, other: ReturnType<typeof pairsOf>) {
+function likeness(one: Pairs, other: Pairs) {
   // Texts of very different lengths cannot be alike enough, whatever they say.
-  if (2 * Math.min(one.size, other.size) < (ALIKE - NUMBERED) * (one.size + other.size)) return 0
+  if (2 * Math.min(one.size, other.size) < (ALIKE - KEPT) * (one.size + other.size)) return 0
   let shared = 0
 
   for (const [pair, count] of one.count) shared += Math.min(count, other.count.get(pair) ?? 0)
@@ -273,25 +160,6 @@ function likeness(one: ReturnType<typeof pairsOf>, other: ReturnType<typeof pair
   return shared && (2 * shared) / (one.size + other.size)
 }
 
-// Two paragraphs this much alike are one paragraph that was changed; less, one was removed and another added. An item
-// that keeps its number, such as 2. or 제7조, is more likely the same item rewritten.
-const ALIKE = 0.4
-const NUMBERED = 0.2
-
-const LABEL = /^(?:제\s*\d+\s*[조장절항](?:의\s*\d+)?|\(?\d{1,3}[.)]|\(?[가-하][.)]|[①-⑳])/
-
-const labelOf = (block: Block) => LABEL.exec(block.text)?.[0]
-
-/** What an item says after its number; none when what follows is a number too, as in the date 1. 5.(월). */
-const itemOf = (block: Block) => {
-  const label = labelOf(block)
-  const rest = label === undefined ? "" : block.text.slice(label.length)
-
-  return rest && !/^\s*\d/.test(rest) ? keyOf(rest) : undefined
-}
-
-// Fewer items than this with a new number are listed like any change; more would bury the change that moved them.
-const RENUMBERED = 3
 // How many pairs of paragraphs are weighed for one stretch of changes.
 const MAX_PAIRS = 160_000
 
@@ -299,34 +167,50 @@ const MAX_PAIRS = 160_000
  * Which paragraph became which, in order, so that the pairs are as alike as they can be. A long stretch, such as a
  * table with a column changed in every row, is paired piece by piece, each with the piece at the same height.
  */
-function paired(before: readonly Block[], after: readonly Block[]): (readonly [number, number])[] {
-  const longer = Math.max(before.length, after.length)
-  const pieces = Math.ceil(longer / Math.max(1, Math.floor(MAX_PAIRS / Math.max(1, longer))))
+function paired(before: readonly Block[], after: readonly Block[], until: number): (readonly [number, number])[] {
+  if (!before.length || !after.length || now() > until) return []
+  if (before.length * after.length > MAX_PAIRS) {
+    const pieces = Math.ceil((before.length * after.length) / MAX_PAIRS)
 
-  if (pieces > 1 && before.length * after.length > MAX_PAIRS)
-    return Array.from({ length: pieces }, (_, index) => {
-      const [i, j] = [before.length, after.length].map((length) => Math.floor((index * length) / pieces)) as [
-        number,
-        number,
-      ]
-      const [to, end] = [before.length, after.length].map((length) => Math.floor(((index + 1) * length) / pieces)) as [
-        number,
-        number,
-      ]
+    return Array.from({ length: pieces }, (_, piece) => {
+      const cut = (length: number) =>
+        [piece, piece + 1].map((at) => Math.floor((at * length) / pieces)) as [number, number]
+      const [left, right] = [cut(before.length), cut(after.length)]
 
-      return paired(before.slice(i, to), after.slice(j, end)).map(([from, at]) => [from + i, at + j] as const)
+      return paired(before.slice(...left), after.slice(...right), until).map(
+        ([one, other]) => [one + left[0], other + right[0]] as const,
+      )
     }).flat()
-  const left = before.map((block) => pairsOf(block.key))
-  const right = after.map((block) => pairsOf(block.key))
-  const [from, to] = [before.map(labelOf), after.map(labelOf)]
-  const alike = left.map((one, i) =>
-    right.map((other, j) => likeness(one, other) + (from[i] !== undefined && from[i] === to[j] ? NUMBERED : 0)),
-  )
+  }
+  const sampled = [...before, ...after].some((block) => block.key.length > SAMPLED.over)
+  const weigh = (block: Block) => ({
+    item: block.item,
+    label: labelOf(block),
+    long: block.key.length > SAMPLED.over,
+    pairs: pairsOf(block.key, false),
+    sample: sampled ? pairsOf(block.key, true) : undefined,
+  })
+  const [left, right] = [before.map(weigh), after.map(weigh)]
+  const scores: Float64Array[] = []
+
+  for (const one of left) {
+    if (now() > until) return []
+    scores.push(
+      Float64Array.from(right, (other) => {
+        const score = one.long || other.long ? likeness(one.sample!, other.sample!) : likeness(one.pairs, other.pairs)
+        const kept =
+          (one.item && one.item.kind === other.item?.kind && one.item.number === other.item.number) ||
+          (one.label !== undefined && one.label === other.label)
+
+        return score + (kept ? KEPT : 0)
+      }),
+    )
+  }
   const best = Array.from({ length: before.length + 1 }, () => new Float64Array(after.length + 1))
 
   for (let i = before.length - 1; i >= 0; i--)
     for (let j = after.length - 1; j >= 0; j--) {
-      const score = alike[i]![j]!
+      const score = scores[i]![j]!
       best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, score >= ALIKE ? best[i + 1]![j + 1]! + score : 0)
     }
   const out: (readonly [number, number])[] = []
@@ -334,7 +218,7 @@ function paired(before: readonly Block[], after: readonly Block[]): (readonly [n
   let j = 0
 
   while (i < before.length && j < after.length) {
-    const score = alike[i]![j]!
+    const score = scores[i]![j]!
 
     if (score >= ALIKE && best[i]![j]! === best[i + 1]![j + 1]! + score) out.push([i++, j++])
     else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++
@@ -344,207 +228,387 @@ function paired(before: readonly Block[], after: readonly Block[]): (readonly [n
   return out
 }
 
-const whole = (text: string): LawAmendment.Line => (text ? [{ text, underline: true }] : [])
+type Text = LawAmendment.Line
 
-const marked = (line: LawAmendment.Line) =>
-  line
-    .filter((segment) => segment.underline)
-    .map((segment) => segment.text)
-    .join(" ")
+const under = (text: string): Text => (text ? [{ text, underline: true }] : [])
 
-const figures = (line: LawAmendment.Line) => (marked(line).match(/\d[\d,.]*/g) ?? []).join(" ")
+const plain = (text: string): Text => (text ? [{ text, underline: false }] : [])
 
-const where = (block: Block | undefined) => ({
-  place: block?.place ?? "",
-  ...(block?.page ? { page: block.page } : {}),
+const EMPTY = "(빈칸)"
+
+/** A row's cells on both sides with the ones that changed underlined, an empty one said to be so. */
+function markedCells(before: readonly string[], after: readonly string[]): readonly [Text, Text] {
+  const [left, right]: [Text[], Text[]] = [[], []]
+  const both = (one: string, other: string) => {
+    const lines = alike(one, other)
+      ? { before: plain(one || " "), after: plain(other || " ") }
+      : one && other
+        ? LawAmendment.diff(one, other, false)
+        : { before: under(one || EMPTY), after: under(other || EMPTY) }
+
+    left.push(lines.before)
+    right.push(lines.after)
+  }
+
+  if (before.length === after.length) before.forEach((cell, index) => both(cell, after[index]!))
+  else
+    for (const part of parts(before.map(keyOf), after.map(keyOf), 50)) {
+      const [removed, added] = [before.slice(...part.before), after.slice(...part.after)]
+
+      if (part.same) removed.forEach((cell, index) => both(cell, added[index]!))
+      else {
+        left.push(...removed.map((cell) => under(cell || EMPTY)))
+        right.push(...added.map((cell) => under(cell || EMPTY)))
+      }
+    }
+  const line = (cells: readonly Text[]) => cells.flatMap((cell, index) => (index ? [...plain(" | "), ...cell] : cell))
+
+  return [line(left), line(right)]
+}
+
+const underlined = (line: Text) => line.filter((segment) => segment.underline).map((segment) => segment.text)
+
+/** A text with the gaps that may be columns made visible. */
+const wide = (text: string) => text.replace(/\s{3,}/g, (gap) => ` ${"·".repeat(Math.min(12, gap.length))} `)
+
+/** Two versions of one paragraph or row with what changed underlined. */
+function marked(before: Block, after: Block): readonly [Text, Text] {
+  if (before.cells && after.cells) return markedCells(before.cells, after.cells)
+  const lines = LawAmendment.diff(before.text, after.text, false)
+
+  if (underlined(lines.before).length || underlined(lines.after).length) return [lines.before, lines.after]
+  // Only how wide the gaps are.
+  return [under(wide(before.written)), under(wide(after.written))]
+}
+
+// Amounts are also written in words, as in 오백만원.
+const FIGURES =
+  /[-−+±△▲▽▼]?\s?\d[\d,.]*|[①-⑳]|(?:[일이삼사오육륙칠팔구]?[십백천만억조])+[일이삼사오육륙칠팔구]?(?=\s*(?:원|명|개|건|월|년|회|부|점|대|퍼센트|%))/g
+
+const figures = (line: Text) => (underlined(line).join(" ").match(FIGURES) ?? []).join(" ").replace(/\s+/g, " ")
+
+const at = (block: Block) => ({
+  place: block.place,
+  ...(block.page ? { page: block.page } : {}),
+  ...(block.head ? { head: block.head } : {}),
 })
 
-const joined = (items: readonly { readonly key: string }[]) => items.map((item) => item.key).join("")
+/** Where something is now, and where it was when that is another place. */
+const places = (before: Block, after: Block) => ({
+  ...at(after),
+  ...(before.place === after.place && before.page === after.page ? {} : { from: at(before) }),
+})
+
+const letters = (block: Block) => block.key.replaceAll("|", "")
+
+// Fewer items than this with a new number are listed like any change; more would bury the change that moved them.
+const RENUMBERED = 3
+// What moves has at least this many letters; a word or two such as 해당 없음 may well be another one.
+const MOVED = 8
+
+/** What is found, before moved and renumbered items are told apart. */
+interface Found {
+  readonly change: Change
+  /** The block, with its place among its side's, when only one side has it. */
+  readonly alone?: { readonly block: Block; readonly index: number }
+  /** The same item with another number, on each side. */
+  readonly renumbered?: readonly [Block, Block]
+}
+
+type Compared = Omit<Result, "folios" | "blank" | "unit">
 
 /** Two documents compared by paragraphs and table rows. */
-function byBlocks(before: readonly Block[], after: readonly Block[]): Result {
-  const changes: {
-    readonly at: number
-    readonly change: Change
-    readonly key?: string
-    readonly renumbered?: boolean
-  }[] = []
+function byBlocks(before: readonly Block[], after: readonly Block[], started: number): Compared {
+  const found: Found[] = []
+  const left = (limit: number) => started + limit - now()
   let same = 0
   let spacing = 0
+  let unmarked = 0
 
-  for (const part of parts(
+  const words = (one: Block, other: Block): Change => {
+    const late = left(TIME.words) < 0
+    const [from, to] = late ? [under(one.text), under(other.text)] : marked(one, other)
+
+    if (late) unmarked++
+    return {
+      kind: "changed",
+      ...places(one, other),
+      before: from,
+      after: to,
+      numbers: figures(from) !== figures(to),
+      gap: letters(one) === letters(other),
+    }
+  }
+  const change = (one: Block, other: Block) => found.push({ change: words(one, other) })
+  // Which words changed is found only if it is listed, since a row put into a long table renumbers thousands.
+  const renumber = (one: Block, other: Block) =>
+    found.push({
+      renumbered: [one, other],
+      change: {
+        kind: "changed",
+        ...places(one, other),
+        before: plain(one.text),
+        after: plain(other.text),
+        numbers: true,
+        gap: false,
+      },
+    })
+  const single = (kind: "added" | "removed", block: Block, index: number) =>
+    found.push({
+      alone: { block, index },
+      change: {
+        kind,
+        ...at(block),
+        before: kind === "removed" ? under(block.text) : [],
+        after: kind === "added" ? under(block.text) : [],
+        numbers: figures(under(block.pieces.join(" "))) !== "",
+        gap: false,
+      },
+    })
+  /** Two blocks with the same words, but for the number they may start with. */
+  const pair = (one: Block, other: Block) => {
+    const near =
+      one.pieces.length === other.pieces.length && one.pieces.every((text, i) => alike(text, other.pieces[i]!))
+
+    if (one.key !== other.key && near && one.item?.follows && other.item?.follows) return renumber(one, other)
+    if (one.key !== other.key || !near) return change(one, other)
+    same++
+    if (one.written !== other.written) spacing++
+  }
+  // An item is also looked for by what it says, so that one put in before it does not make it another.
+  const restOf = (block: Block) => (block.item ? `${block.item.kind} ${block.item.rest}` : block.key)
+
+  for (const run of parts(
     before.map((block) => block.key),
     after.map((block) => block.key),
+    left(TIME.match),
   )) {
-    const removed = before.slice(...part.before)
-    const added = after.slice(...part.after)
+    const [gone, come] = [before.slice(...run.before), after.slice(...run.after)]
 
-    if (part.same) {
-      same += removed.length
-      spacing += removed.filter((block, index) => block.written !== added[index]!.written).length
+    if (run.same) {
+      gone.forEach((block, index) => pair(block, come[index]!))
       continue
     }
-    // The same words broken into paragraphs elsewhere.
-    if (joined(removed) === joined(added)) {
-      spacing++
-      continue
-    }
-    const pairs = paired(removed, added)
-    let i = 0
-    let j = 0
-    // A removed paragraph is listed where the ones around it are now.
-    const single = (block: Block, kind: "added" | "removed", at: number) =>
-      changes.push({
-        at,
-        key: block.key,
-        change: {
-          kind,
-          ...where(block),
-          before: kind === "removed" ? whole(block.text) : [],
-          after: kind === "added" ? whole(block.text) : [],
-          numbers: /\d/.test(block.text.replace(LABEL, "")),
-        },
-      })
+    for (const part of parts(gone.map(restOf), come.map(restOf), left(TIME.match))) {
+      const [removed, added] = [gone.slice(...part.before), come.slice(...part.after)]
+      const [i, j] = [run.before[0] + part.before[0], run.after[0] + part.after[0]]
 
-    for (const [from, to] of [...pairs, [removed.length, added.length] as const]) {
-      while (i < from) single(removed[i++]!, "removed", part.after[0] + j)
-      while (j < to) single(added[j]!, "added", part.after[0] + j++)
-      if (from === removed.length) continue
-      const lines = LawAmendment.diff(removed[i]!.text, added[j]!.text)
-      const item = itemOf(removed[i]!)
+      if (part.same) {
+        removed.forEach((block, index) => pair(block, added[index]!))
+        continue
+      }
+      // The same words broken into paragraphs elsewhere.
+      if ([...removed, ...added].every((block) => !block.cells)) {
+        const said = (blocks: readonly Block[]) => blocks.map((block) => block.written).join(" ")
 
-      changes.push({
-        at: part.after[0] + j,
-        renumbered: item !== undefined && item === itemOf(added[j]!),
-        change: {
-          kind: "changed",
-          ...where(added[j]),
-          before: lines.before,
-          after: lines.after,
-          numbers: figures(lines.before) !== figures(lines.after),
-        },
-      })
-      i++
-      j++
+        if (removed.length && added.length && alike(said(removed), said(added))) {
+          spacing++
+          continue
+        }
+      }
+      let from = 0
+      let to = 0
+
+      for (const [one, other] of [
+        ...paired(removed, added, started + TIME.pair),
+        [removed.length, added.length],
+      ] as const) {
+        for (; from < one; from++) single("removed", removed[from]!, i + from)
+        for (; to < other; to++) single("added", added[to]!, j + to)
+        if (one < removed.length) change(removed[from++]!, added[to++]!)
+      }
     }
   }
-  // One paragraph taken out in one place and put in at another, word for word, was moved.
-  const moved = new Set<number>()
-  const alone = new Map<string, { readonly removed: number[]; readonly added: number[] }>()
+  // What was taken out in one place and put in at another, word for word, was moved.
+  const only = (kind: "added" | "removed") => {
+    const by = new Map<string, number | undefined>()
 
-  changes.forEach((item, index) => {
-    if (!item.key || item.key.length < 8 || (item.change.kind !== "removed" && item.change.kind !== "added")) return
-    const sides = alone.get(item.key) ?? { removed: [], added: [] }
-
-    sides[item.change.kind].push(index)
-    alone.set(item.key, sides)
-  })
-  for (const { removed, added } of alone.values()) {
-    if (removed.length !== 1 || added.length !== 1) continue
-    const [from, to] = [changes[removed[0]!]!, changes[added[0]!]!]
-
-    moved.add(removed[0]!)
-    changes[added[0]!] = { ...to, change: { ...to.change, kind: "moved", before: from.change.before, numbers: false } }
+    found.forEach((item, index) => {
+      if (item.change.kind !== kind) return
+      const key = restOf(item.alone!.block)
+      by.set(key, by.has(key) ? undefined : index)
+    })
+    return by
+  }
+  const added = only("added")
+  const moved = new Map<number, number>()
+  let run: { readonly from: number; readonly to: number; readonly length: number }[] = []
+  const close = () => {
+    if (run.reduce((sum, item) => sum + item.length, 0) >= MOVED) for (const item of run) moved.set(item.to, item.from)
+    run = []
   }
 
-  const renumbered = changes.filter((item) => item.renumbered).map((item) => item.change)
+  for (const [key, from] of only("removed")) {
+    const to = added.get(key)
+
+    if (from === undefined || to === undefined) continue
+    const last = run.at(-1)
+    const next = (one: number, other: number) => found[one]!.alone!.index + 1 === found[other]!.alone!.index
+
+    if (last && !(next(last.from, from) && next(last.to, to))) close()
+    run.push({ from, to, length: key.length })
+  }
+  close()
+  const gone = new Set(moved.values())
+  const renumbered = found.filter((item) => item.renumbered).map((item) => item.change)
   const many = renumbered.length >= RENUMBERED
 
   return {
-    changes: changes.flatMap((item, index) => (moved.has(index) || (many && item.renumbered) ? [] : [item.change])),
+    changes: found.flatMap((item, index) => {
+      if (gone.has(index)) return []
+      if (item.renumbered) return many ? [] : [words(...item.renumbered)]
+      const from = moved.get(index)
+      if (from === undefined) return [item.change]
+      const [one, other] = [found[from]!, item]
+
+      return [
+        {
+          ...other.change,
+          ...places(one.alone!.block, other.alone!.block),
+          kind: "moved",
+          before: one.change.before,
+          numbers: false,
+        } satisfies Change,
+      ]
+    }),
     renumbered: many ? renumbered : [],
-    folios: 0,
-    unit: "paragraph",
     before: before.length,
     after: after.length,
     same,
     spacing,
+    unmarked,
   }
 }
 
-// Unchanged words shown on either side of a change, and how few of them between two changes make them one.
+// Unchanged words shown on either side of a change.
 const AROUND = 6
-const NEAR = 2
+
+/** How many words each side starts with that say the same, though a line may cut them in other places. */
+function sameAhead(one: readonly string[], other: readonly string[]): readonly [number, number] {
+  let found: readonly [number, number] = [0, 0]
+  let [i, j] = [0, 0]
+  let [left, right] = ["", ""]
+
+  for (;;) {
+    if (left.length <= right.length) {
+      if (i === one.length) break
+      left += keyOf(one[i++]!)
+    } else {
+      if (j === other.length) break
+      right += keyOf(other[j++]!)
+    }
+    if (left === right) {
+      // Numbers cut in other places are other numbers.
+      if (!alike(one.slice(0, i).join(" "), other.slice(0, j).join(" "))) break
+      found = [i, j]
+    } else if (!left.startsWith(right) && !right.startsWith(left)) break
+  }
+
+  return found
+}
+
+const backwards = (words: readonly string[]) => words.toReversed().map((word) => [...word].reverse().join(""))
 
 /** Two documents compared by words, for a PDF whose lines and paragraphs cannot be told apart. */
-function byWords(before: readonly Block[], after: readonly Block[], folios: number): Result {
-  const words = (items: readonly Block[]) =>
-    items.flatMap((block) =>
-      block.text
-        .split(" ")
-        .filter((text) => text !== "|")
-        .flatMap((text) => {
-          const key = keyOf(text)
-          return key ? [{ text, key, block }] : []
-        }),
+function byWords(before: readonly Block[], after: readonly Block[], started: number): Compared {
+  const words = (blocks: readonly Block[]) =>
+    blocks.flatMap((block) =>
+      wordsOf(block)
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((text) => ({ text, key: keyOf(text), block })),
     )
-  const left = words(before)
-  const right = words(after)
+  const [left, right] = [words(before), words(after)]
   const runs = parts(
     left.map((word) => word.key),
     right.map((word) => word.key),
+    started + TIME.pair - now(),
   )
-  const same = runs.filter((run) => run.same).reduce((sum, run) => sum + run.before[1] - run.before[0], 0)
-  const different = runs.filter((run) => !run.same)
-  // A word cut in two at the end of a line on one side only.
-  const real = different.filter((run) => joined(left.slice(...run.before)) !== joined(right.slice(...run.after)))
-  const merged: Part[] = []
+  const said = (side: typeof left, from: number, to: number) =>
+    side
+      .slice(Math.max(0, from), to)
+      .map((word) => word.text)
+      .join(" ")
+  // Without the words at either end of a run that a line only cuts in other places.
+  const cut = runs
+    .filter((run) => !run.same)
+    .map((run) => {
+      const [one, other] = [left.slice(...run.before), right.slice(...run.after)].map((side) =>
+        side.map((word) => word.text),
+      )
+      const start = sameAhead(one!, other!)
+      const end = sameAhead(...([one!.slice(start[0]), other!.slice(start[1])].map(backwards) as [string[], string[]]))
 
-  for (const run of real) {
-    const last = merged.at(-1)
-
-    if (last && run.before[0] - last.before[1] <= NEAR && run.after[0] - last.after[1] <= NEAR)
-      merged[merged.length - 1] = {
+      return {
+        spacing: start[0] + end[0] > 0,
         same: false,
-        before: [last.before[0], run.before[1]],
-        after: [last.after[0], run.after[1]],
-      }
-    else merged.push(run)
-  }
-  const line = (items: typeof left, [from, to]: readonly [number, number]): LawAmendment.Line => {
-    const text = (start: number, end: number) =>
-      items
-        .slice(Math.max(0, start), end)
-        .map((word) => word.text)
-        .join(" ")
-    const [ahead, changed, behind] = [text(from - AROUND, from), text(from, to), text(to, to + AROUND)]
+        before: [run.before[0] + start[0], run.before[1] - end[0]],
+        after: [run.after[0] + start[1], run.after[1] - end[1]],
+      } satisfies Part & { readonly spacing: boolean }
+    })
+  const real = cut.filter((run) => run.before[0] < run.before[1] || run.after[0] < run.after[1])
+  // Numbers in a row, as in a line of a table, are a change each.
+  const each = real.flatMap((run) => {
+    const [from, to] = [left.slice(...run.before), right.slice(...run.after)]
+    if (from.length < 2 || from.length !== to.length) return [run]
+    if (![...from, ...to].every((word) => /^[-−+△▲]?\d[\d,.]*\D{0,3}$/.test(word.text))) return [run]
+    if (from.map((word) => word.key).join("") === to.map((word) => word.key).join("")) return [run]
+
+    return from.flatMap((word, index): Part[] => {
+      const [i, j] = [run.before[0] + index, run.after[0] + index]
+      return word.key === to[index]!.key ? [] : [{ same: false, before: [i, i + 1], after: [j, j + 1] }]
+    })
+  })
+  const line = (side: typeof left, [from, to]: readonly [number, number]): Text => {
+    const [ahead, changed, behind] = [
+      said(side, from - AROUND, from),
+      said(side, from, to),
+      said(side, to, to + AROUND),
+    ]
 
     return [
-      { text: ahead && `${ahead} `, underline: false },
-      { text: changed, underline: true },
-      { text: behind && (changed ? ` ${behind}` : behind), underline: false },
-    ].filter((segment) => segment.text)
+      ...plain(ahead && `${ahead} `),
+      // Where the other side has more words, the place for them.
+      { text: changed || "∨", underline: true },
+      ...plain(behind && ` ${behind}`),
+    ]
   }
 
   return {
-    changes: merged.map((run) => {
+    changes: each.map((run): Change => {
       const [removed, added] = [run.before[1] > run.before[0], run.after[1] > run.after[0]]
-      const lines = { before: line(left, run.before), after: line(right, run.after) }
+      const [one, other] = [left[run.before[0]]?.block, right[run.after[0]]?.block]
+      const [from, to] = [line(left, run.before), line(right, run.after)]
+      const [cut, put] = [said(left, ...run.before), said(right, ...run.after)]
 
       return {
         kind: removed && added ? "changed" : removed ? "removed" : "added",
-        ...where((added ? right[run.after[0]] : left[run.before[0]])?.block),
-        ...lines,
-        numbers: figures(lines.before) !== figures(lines.after),
-      } satisfies Change
+        ...(one && other ? places(one, other) : at((other ?? one)!)),
+        before: from,
+        after: to,
+        numbers: figures(under(cut)) !== figures(under(put)),
+        gap: keyOf(cut) === keyOf(put),
+      }
     }),
-    unit: "word",
     before: left.length,
     after: right.length,
-    same,
-    spacing: different.length - real.length,
+    same: runs.reduce((sum, run) => sum + (run.same ? run.before[1] - run.before[0] : 0), 0),
+    spacing: cut.filter((run) => run.spacing).length,
     renumbered: [],
-    folios,
+    unmarked: 0,
   }
 }
 
-/** Everything that changed from one document to the other, in the later one's order. */
+/** Everything that changed in the text from one document to the other, in the later one's order. */
 export function compare(before: Source, after: Source): Result {
-  if (!before.loose && !after.loose) return byBlocks(blocks(before), blocks(after))
-  const [left, right] = [before, after].map((source) => {
-    const { text, folios } = source.loose ? withoutFolios(source.text) : { text: source.text, folios: 0 }
-    return { blocks: blocks({ ...source, text }), folios }
-  }) as [{ blocks: Block[]; folios: number }, { blocks: Block[]; folios: number }]
+  const started = now()
+  const [left, right] = [read(before), read(after)]
+  const loose = before.loose || after.loose
 
-  return byWords(left.blocks, right.blocks, left.folios + right.folios)
+  return {
+    ...(loose ? byWords : byBlocks)(left.blocks, right.blocks, started),
+    unit: loose ? "word" : "paragraph",
+    folios: left.folios + right.folios,
+    blank: { before: left.blank, after: right.blank },
+  }
 }

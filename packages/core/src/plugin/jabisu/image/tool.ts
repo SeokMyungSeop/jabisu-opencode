@@ -5,6 +5,7 @@ import { Clock, Effect, Schema, Semaphore } from "effect"
 import { HttpClient } from "effect/http"
 import type { Tool } from "../../../tool.js"
 import { OpenRouter } from "../../../tool/openrouter.js"
+import { FileName } from "../file-name.js"
 
 // 「말로 시켜 그림 만들기」 (명상, 2026-12-14): an image model paints what words describe, for posters, covers and cards;
 // drawings whose words and numbers must be exact stay with 「행정 그림 그리기」. It runs on the person's own OpenRouter key.
@@ -69,19 +70,6 @@ export function request(input: Pick<typeof Input.Type, "prompt" | "words">) {
   ].join("\n")
 }
 
-/** The name a new picture gets when the asked one is taken: 「포스터.png」, 「포스터 (2).png」, … */
-const free = Effect.fnUntraced(function* (file: string, exists: Dependencies["exists"]) {
-  const base = file.replace(/\.png$/i, "")
-
-  for (let index = 1; index < 100; index++) {
-    const candidate = index === 1 ? `${base}.png` : `${base} (${index}).png`
-
-    if (!(yield* exists(candidate))) return candidate
-  }
-
-  return yield* new ToolFailure({ message: `Too many pictures are named ${base}; choose another name` })
-})
-
 export function tool(deps: Dependencies) {
   const tries = new Map<string, number[]>()
   // Pictures finished together look for a free name one after another.
@@ -130,7 +118,7 @@ export function tool(deps: Dependencies) {
           Effect.mapError((error) => new ToolFailure({ message: `그림을 만들지 못했어요: ${error.message}`, error })),
         )
         // The bytes are kept as they came: the provider's mark that an AI made it is inside them.
-        const saved = yield* free(input.file, deps.exists).pipe(
+        const saved = yield* FileName.free(input.file, deps.exists).pipe(
           Effect.flatMap((file) => deps.write(file, picture.bytes)),
           saving.withPermit,
         )

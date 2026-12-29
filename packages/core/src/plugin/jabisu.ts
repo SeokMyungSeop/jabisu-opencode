@@ -10,7 +10,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
 import { freeOpen } from "@opencode/util/jabisu-free"
-import { Effect, Option, Stream } from "effect"
+import { Effect, Option, Semaphore, Stream } from "effect"
 import { HttpClient } from "effect/http"
 import path from "path"
 import { Agent } from "../agent.js"
@@ -408,7 +408,25 @@ export const Plugin = define({
       }).pipe(unsaved(file))
     const save: LawTools.Save = (file, bytes, context) =>
       approveSaving(file, context).pipe(Effect.andThen(write(file, bytes)))
-    const law = LawTools.tools({ fs, global, http, save })
+    const exists = (file: string) =>
+      place(file).pipe(
+        Effect.flatMap((target) => fs.existsSafe(target.absolute)),
+        Effect.orElseSucceed(() => false),
+      )
+    // A table is a new file each time: one that has the name may be the user's own work. Another may take the name while
+    // the user is asked, so it is looked for again, and files saved together look one after another.
+    const saving = Semaphore.makeUnsafe(1)
+    const saveNew: LawTools.Save = (file, bytes, context) =>
+      FileName.free(file, exists).pipe(
+        Effect.flatMap((name) => approveSaving(name, context)),
+        Effect.andThen(
+          FileName.free(file, exists).pipe(
+            Effect.flatMap((name) => write(name, bytes)),
+            saving.withPermit,
+          ),
+        ),
+      )
+    const law = LawTools.tools({ fs, global, http, save: saveNew })
     yield* ctx.tool.transform((editor) => {
       editor.add(law.search)
       editor.add(law.text)
@@ -443,7 +461,7 @@ export const Plugin = define({
         return { size: Number(info.size), bytes: fs.readFile(target.absolute).pipe(Effect.mapError(failure)) }
       }).pipe(Effect.mapError(failure))
     }
-    yield* ctx.tool.transform((editor) => editor.add(CompareTool.tool({ open: openDocument, save })))
+    yield* ctx.tool.transform((editor) => editor.add(CompareTool.tool({ open: openDocument, save: saveNew })))
 
     // 「말로 시켜 그림 만들기」: painted by an image model on the person's own OpenRouter key, asked each time it costs them.
     yield* ctx.tool.transform((editor) =>
@@ -473,11 +491,7 @@ export const Plugin = define({
               ),
           approve: approveSaving,
           write,
-          exists: (file) =>
-            place(file).pipe(
-              Effect.flatMap((target) => fs.existsSafe(target.absolute)),
-              Effect.orElseSucceed(() => false),
-            ),
+          exists,
         }),
       ),
     )

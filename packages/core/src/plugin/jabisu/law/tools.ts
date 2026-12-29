@@ -6,9 +6,11 @@ import type { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { Effect, Schema } from "effect"
 import type { HttpClient } from "effect/http"
+import path from "path"
 import { Mime } from "../../../mime.js"
 import type { Tool } from "../../../tool.js"
 import { ReadDocument } from "../../../tool/read-document.js"
+import { FileName } from "../file-name.js"
 import { LawAmendment } from "./amendment.js"
 import { AmendmentHwpx } from "./amendment-hwpx.js"
 import { LawApi } from "./api.js"
@@ -24,7 +26,10 @@ import { WorkProfile } from "../work/profile.js"
 // articles and cases an answer cites exist. Answers about what a law says rest on these, not on what the model
 // remembers.
 
-/** Saves a file the user asked for in the session's folder, with the same approval as any edit; gives where it went. */
+/**
+ * Saves a file the user asked for in the session's folder, with the same approval as any edit; gives where it went, which
+ * is beside a file that has the name already.
+ */
 export type Save = (
   file: string,
   bytes: Uint8Array,
@@ -1105,6 +1110,9 @@ export function tools(deps: Dependencies) {
           input.file !== undefined && articles.length
             ? yield* deps.save!(input.file, AmendmentHwpx.document([title, "신·구조문대비표"], articles), context!)
             : undefined
+
+        if (saved && FileName.renamed(input.file!, saved))
+          notes.push(`같은 이름의 파일이 이미 있어 덮어쓰지 않고 새 이름으로 저장했습니다: ${path.basename(saved)}`)
 
         return {
           output: { configured: true, title, ...(saved ? { file: saved } : {}), notes },

@@ -9,6 +9,7 @@ import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { PluginInternal } from "@opencode/core/plugin/internal"
 import { JabisuPlugin } from "@opencode/core/plugin/jabisu"
 import { JabisuBundle } from "@opencode/core/plugin/jabisu/bundle"
+import { CompareTool } from "@opencode/core/plugin/jabisu/compare/tool"
 import { FilmCraft } from "@opencode/core/plugin/jabisu/filmcraft"
 import { Exaone } from "@opencode/core/plugin/jabisu/exaone"
 import { FreeConsole } from "@opencode/core/plugin/jabisu/free-console"
@@ -29,6 +30,7 @@ import { Permission } from "@opencode/core/permission"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { Tool } from "@opencode/core/tool"
 import { Skill } from "@opencode/core/skill"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
@@ -39,6 +41,7 @@ import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { IntegrationMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { Credential } from "@opencode/schema/credential"
 import type { Mcp } from "@opencode/schema/mcp"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -86,6 +89,11 @@ const run = (
   // The free console's connection, when the test has one: made by agreeing in the connect dialog.
   connection?: ConnectionInfo,
   credential?: Credential.Value,
+  files: {
+    readonly access: FileAccess.Interface
+    readonly mutation: FileMutation.Interface
+    readonly permission: Permission.Interface
+  } = { access, mutation, permission },
 ) =>
   Effect.gen(function* () {
     const skill = yield* Skill.Service
@@ -286,9 +294,9 @@ const run = (
     ).pipe(
       Effect.provideService(Global.Service, Global.make({ cache, data, config, home })),
       Effect.provideService(HttpClient.HttpClient, offline),
-      Effect.provideService(FileAccess.Service, access),
-      Effect.provideService(FileMutation.Service, mutation),
-      Effect.provideService(Permission.Service, permission),
+      Effect.provideService(FileAccess.Service, FileAccess.Service.of(files.access)),
+      Effect.provideService(FileMutation.Service, FileMutation.Service.of(files.mutation)),
+      Effect.provideService(Permission.Service, Permission.Service.of(files.permission)),
     )
 
     const instructions = yield* (yield* InstructionDiscovery.Service).list()
@@ -817,6 +825,73 @@ describe("JabisuPlugin work assistant", () => {
         expect.arrayContaining(["law_search", "law_text", "law_compare", "law_amend", "law_verify"]),
       )
       expect((yield* run("opencode", {})).tools).not.toContain("law_search")
+    }),
+  )
+
+  it.live("asks before it reads two documents to compare, and never writes the table over a file that is there", () =>
+    Effect.gen(function* () {
+      const directory = (yield* tmpdirScoped()).path
+      const asked: string[] = []
+      const target = (file: string) => ({ absolute: AbsolutePath.make(path.resolve(directory, file)), resource: file })
+      const { added } = yield* run("jabisu", {}, undefined, {}, undefined, undefined, {
+        access: {
+          ...access,
+          resolve: (input) => Effect.succeed(target(input.path)),
+          authorizeExternal: () => Effect.void,
+          authorizeRead: (file) =>
+            Effect.suspend(() => {
+              asked.push(`read ${file}`)
+              return file === "비밀.txt" ? Effect.fail(new Permission.DeclinedError()) : Effect.succeed(target(file))
+            }),
+        },
+        mutation: {
+          ...mutation,
+          write: (input) =>
+            Effect.promise(() => fs.writeFile(input.target.absolute, input.content)).pipe(
+              Effect.as({
+                operation: "write" as const,
+                ...input.target,
+                existed: false,
+                target: input.target.absolute,
+              }),
+            ),
+        },
+        permission: {
+          ...permission,
+          assert: (input) => Effect.sync(() => void asked.push(`${input.action} ${input.resources.join(", ")}`)),
+        },
+      })
+      const file = (name: string) => Effect.promise(() => fs.readFile(path.join(directory, name), "utf8"))
+      yield* Effect.promise(async () => {
+        await fs.writeFile(path.join(directory, "전.txt"), "금액 100원")
+        await fs.writeFile(path.join(directory, "후.txt"), "금액 200원")
+        await fs.writeFile(path.join(directory, "비밀.txt"), "금액 300원")
+        await fs.writeFile(path.join(directory, "대비표.hwpx"), "사용자가 쓰던 파일")
+      })
+      // SAFETY: the plugin added this tool under its name; the test gives it what the model would.
+      const tool = added.get(CompareTool.name) as ReturnType<typeof CompareTool.tool>
+      const context = {
+        sessionID: Session.ID.make("ses_compare"),
+        agent: Agent.defaultID,
+        messageID: SessionMessage.ID.make("msg_compare"),
+        id: Tool.CallID.make("call_compare"),
+      }
+      const compare = (after: string) => tool.execute({ before: "전.txt", after, file: "대비표.hwpx" }, context)
+      const first = yield* compare("후.txt")
+
+      expect(asked).toEqual(["read 전.txt", "read 후.txt", "edit 대비표 (2).hwpx"])
+      expect(first.content).toContain("대비표 (2).hwpx (같은 이름의 파일이 이미 있어")
+      expect(yield* file("대비표.hwpx")).toBe("사용자가 쓰던 파일")
+      const saved = yield* file("대비표 (2).hwpx")
+      expect(saved).toContain("200원")
+
+      yield* compare("후.txt")
+      expect(asked.at(-1)).toBe("edit 대비표 (3).hwpx")
+      expect(yield* file("대비표 (2).hwpx")).toBe(saved)
+
+      const refused = yield* compare("비밀.txt").pipe(Effect.flip)
+      expect(refused.message).toContain("비밀.txt")
+      expect(refused.message).not.toContain("300")
     }),
   )
 
