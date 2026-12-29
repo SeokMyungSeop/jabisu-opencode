@@ -8,7 +8,7 @@ import { SegmentedControl, SegmentedControlItem } from "@opencode/ui/segmented-c
 import { Select } from "@opencode/ui/select"
 import { TextInput } from "@opencode/ui/text-input"
 import { Textarea } from "@opencode/ui/textarea"
-import { choiceOf, DAYS, fresh, MODES, nameOf, perDay, whenOf, type Choice, type Mode } from "./words"
+import { choiceOf, dayAfter, DAYS, fresh, MODES, nameOf, perDay, whenOf, type Choice, type Mode } from "./words"
 
 export type Say = (key: string, params?: Record<string, string | number>) => string
 
@@ -19,6 +19,8 @@ export interface Draft {
   readonly text: string
   readonly directory: string
   readonly choice: Choice
+  /** Whether it reminds of a deadline the day before, so that the form says which day that is. */
+  readonly deadline?: boolean
 }
 
 export interface Saved {
@@ -49,6 +51,7 @@ export function ScheduleForm(props: {
   t: Say
   busy: boolean
   now: () => Date
+  locale: string
   /** The AI a new one works with. */
   model?: string
   pick: () => Promise<string | undefined>
@@ -223,6 +226,16 @@ export function ScheduleForm(props: {
                 )}
               </For>
             </div>
+          </Show>
+          <Show
+            when={
+              draft.deadline &&
+              draft.kind === "remind" &&
+              choice().mode === "once" &&
+              dayAfter(choice().at, props.locale)
+            }
+          >
+            {(date) => <p class="text-12-regular text-text-weak">{props.t("form.deadline", { date: date() })}</p>}
           </Show>
           <Show when={draft.kind === "work" && perDay(choice()) > 3}>
             <p class="text-12-regular text-text-weak">{props.t("when.often", { count: perDay(choice()) })}</p>

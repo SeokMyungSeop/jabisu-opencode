@@ -2,7 +2,20 @@ import { expect, test } from "bun:test"
 import type { JabisuScheduleWhen } from "@opencode/client/promise"
 import en from "./i18n/en"
 import ko from "./i18n/ko"
-import { choiceOf, fresh, MODES, moment, nameOf, perDay, whenOf, won } from "./words"
+import {
+  brief,
+  choiceOf,
+  dayAfter,
+  fresh,
+  MODES,
+  moment,
+  nameOf,
+  perDay,
+  TEMPLATES,
+  whenOf,
+  won,
+  type Day,
+} from "./words"
 
 const now = new Date("2026-12-29T18:00")
 
@@ -51,8 +64,43 @@ test("counts the runs of a day, and says moments and costs as one reads them", (
   expect(perDay({ ...base, times: ["09:00", "17:00"] })).toBe(2)
   expect(moment(new Date("2026-12-30T09:05").getTime(), now, "ko")).toMatch(/^12월 30일 ?\(수\) 오전 9:05$/)
   expect(moment(new Date("2027-01-04T09:00").getTime(), now, "ko")).toStartWith("2027년 1월 4일")
+  // The list on the left is narrow.
+  expect(brief(new Date("2026-12-30T03:12").getTime(), now, "ko")).toMatch(/^12\. 30\.\(수\) 오전 3:12$/)
+  expect(brief(new Date("2027-01-04T15:00").getTime(), now, "ko")).toMatch(/^2027\. 1\. 4\.\(월\) 오후 3:00$/)
   expect([0, 0.0002, 0.0035, 1.5].map(won)).toEqual(["0", "1", "5", "2,100"])
   expect(["C:\\Users\\me\\Documents\\받은 문서", "/home/me/일/"].map(nameOf)).toEqual(["받은 문서", "일"])
+})
+
+test("starts each template at its time, with what the AI must keep to", () => {
+  const weekdays: Day[] = ["월", "화", "수", "목", "금"]
+  const times = Object.fromEntries(
+    Object.entries(TEMPLATES).map(([kind, choice]) => [kind, whenOf({ ...fresh(now), ...choice })]),
+  )
+  expect(times).toEqual({
+    journal: { type: "days", days: weekdays, times: ["17:50"] },
+    briefing: { type: "days", days: weekdays, times: ["08:50"] },
+    weekly: { type: "days", days: ["금"], times: ["16:00"] },
+    deadline: { type: "once", at: "2026-12-30T09:00" },
+  })
+
+  const { "template.journal.text": journal, "template.briefing.text": briefing, "template.weekly.text": weekly } = ko
+  for (const text of [journal, briefing, weekly]) expect(text).toContain("찾은 것만 적고 지어내지 마.")
+  // Without this it went on to make a PDF no one had asked for, and waited all evening to install what makes one.
+  expect(journal).toContain("파일은 이것 하나만 만들고 다른 형식으로 바꾸지 마.")
+  expect(weekly).toContain("이 파일 하나만 만들고 다른 형식으로 또 만들지 마.")
+  expect(weekly).toContain("(확인 필요)")
+  expect(briefing).toContain("파일은 만들지 말고 대화로만 답해 줘.")
+  for (const text of [en["template.journal.text"], en["template.briefing.text"], en["template.weekly.text"]])
+    expect(text).toMatch(/write only what you find and make nothing up/i)
+})
+
+test("says which day a reminder of a deadline is for, so that no one counts days", () => {
+  const { at } = { ...fresh(now), ...TEMPLATES.deadline }
+  expect(dayAfter(at, "ko")).toMatch(/^12월 31일 ?\(목\)$/)
+  expect(dayAfter("2026-12-31T09:00", "ko")).toMatch(/^1월 1일 ?\(금\)$/)
+  expect(dayAfter("", "ko")).toBeUndefined()
+  expect(ko["template.deadline.text"]).toStartWith("내일까지")
+  expect(ko["template.deadline.name"]).not.toBe("")
 })
 
 test("has every word in Korean and English", () => {

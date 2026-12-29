@@ -1049,7 +1049,7 @@ export const dict = {
   "jabisu.nav.schedule": "예약",
   "jabisu.nav.schedule.waiting": "답할 것 {{count}}",
   "jabisu.schedule.remind": "알림: {{name}}",
-  "jabisu.schedule.waiting": "「{{name}}」이(가) 허락을 기다려요",
+  "jabisu.schedule.waiting": "허락을 기다려요: {{name}}",
   "jabisu.schedule.waiting.hint": "대화를 열어 답해 주세요. 하루가 지나면 그 일만 빼고 마쳐요.",
   "jabisu.schedule.done": "예약한 일을 마쳤어요: {{name}}",
   "jabisu.schedule.partly": "예약한 일을 일부만 마쳤어요: {{name}}",

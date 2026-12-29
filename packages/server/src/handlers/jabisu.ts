@@ -2,6 +2,7 @@ import { Generate } from "@opencode/core/generate"
 import { Instance } from "@opencode/core/instance/service"
 import { Integration } from "@opencode/core/integration"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { Carry } from "@opencode/core/plugin/jabisu/carry"
 import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
@@ -156,6 +157,17 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
       new InvalidRequestError({ message: error.reason, kind: "jabisu_carry" })
 
     const schedules: ScheduleView.Dependencies = { fs, global, sessions: yield* Session.Service }
+    // Before any conversation, a schedule works with the model the requested Location starts one with, which is known
+    // after its plugins activate.
+    const chosen = Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const models = yield* Model.Service
+      const initial = plugins.awaitActivation.pipe(
+        Effect.andThen(models.default()),
+        Effect.map((model) => model && { providerID: model.providerID, id: model.id }),
+      )
+      return { ...schedules, initial }
+    })
 
     // The file of memory brought from another AI, as the settings screen shows it.
     const brought = Effect.gen(function* () {
@@ -347,12 +359,16 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
           Effect.mapError(invalid("jabisu_mcp")),
         ),
       )
-      .handle("jabisu.schedule.list", () => ScheduleView.list(schedules).pipe(Effect.orDie))
+      .handle("jabisu.schedule.list", () => chosen.pipe(Effect.flatMap(ScheduleView.list), Effect.orDie))
       .handle("jabisu.schedule.save", (ctx) =>
-        ScheduleView.save(schedules, ctx.payload).pipe(Effect.mapError(invalid("jabisu_schedule"))),
+        chosen.pipe(
+          Effect.flatMap((deps) => ScheduleView.save(deps, ctx.payload)),
+          Effect.mapError(invalid("jabisu_schedule")),
+        ),
       )
       .handle("jabisu.schedule.act", (ctx) =>
-        ScheduleView.act(schedules, ctx.payload.id, ctx.payload.action).pipe(
+        chosen.pipe(
+          Effect.flatMap((deps) => ScheduleView.act(deps, ctx.payload.id, ctx.payload.action)),
           Effect.mapError(invalid("jabisu_schedule")),
         ),
       )

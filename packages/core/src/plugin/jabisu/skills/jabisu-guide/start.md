@@ -9,7 +9,7 @@
   - 「Windows의 PC 보호」 창이 뜨면 「추가 정보」 → 「실행」을 누릅니다. 개인이 만들어 서명하지 않은 프로그램이라 나오는 안내입니다.
   - 설치 창이 뜨면 「다음」 → 「설치」 → 「마침」을 순서대로 누릅니다(1.6.0부터 자비수를 소개하는 설치 화면이 나옵니다). 내 사용자 폴더에 설치되고 관리자 권한은 필요 없습니다.
 - PC를 반납하거나 남에게 줄 때는 자비수를 제거한 뒤 남은 자료도 지웁니다. 복구할 수 없으니 필요한 파일을 먼저 옮깁니다.
-  - 탐색기 주소창에 하나씩 넣어 나오는 폴더를 지웁니다: %USERPROFILE%\.local\share\opencode(대화, 로그인, AI 키), %USERPROFILE%\.config\opencode(설정, 법제처 인증키), %USERPROFILE%\.local\state\opencode, %APPDATA%\io.github.seokmyungseop.jabisu(앱 안 브라우저의 로그인).
+  - 탐색기 주소창에 하나씩 넣어 나오는 폴더를 지웁니다: %USERPROFILE%\.local\share\opencode(대화, 로그인, AI 키), %USERPROFILE%\.config\opencode(설정, 법제처 인증키), %USERPROFILE%\.local\state\opencode(실행 기록), %USERPROFILE%\.cache\opencode(녹음을 받아쓴 글), %TEMP%\opencode(AI가 일하면서 쓴 임시 파일), %APPDATA%\io.github.seokmyungseop.jabisu(앱 안 브라우저의 로그인, 보내지 않은 글). 없는 폴더는 열리지 않으니 넘어가면 됩니다.
   - 문서 폴더의 「자비수 작업실」, 「자비수 업무」, 전에 쓰던 「자비수 집현전」과 사진 폴더의 「자비수 오류 캡처」도 지우고 휴지통을 비웁니다. 대화 연동을 썼다면 웹에서 내 클라우드의 대화도 정리합니다.
 - 자비수를 처음 켜면 어떻게 시작할지 묻습니다. 나중에 언제든 바꿀 수 있습니다.
   - 「자비수 계정으로 로그인」: 브라우저가 열리면 구글 계정이나 이메일로 로그인합니다. 키 없이 AI 모델을 쓰고, 다른 PC에서 대화를 이어 볼 수 있습니다. 연결할 때 이 PC가 내 PC인지 사무실 PC인지 묻습니다.

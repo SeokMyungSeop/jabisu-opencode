@@ -91,7 +91,7 @@ export const ChangeInput = Schema.Struct({
 export const ChangeOutput = Schema.Struct({ id: Schema.String, status: Schema.String })
 
 export const OUTCOMES = {
-  queued: "차례를 기다리는 중",
+  queued: "순서를 기다리는 중",
   running: "하는 중",
   waiting: "허락을 기다리는 중",
   done: "마침",

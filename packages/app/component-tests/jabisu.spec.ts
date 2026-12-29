@@ -285,6 +285,9 @@ story("shows what each schedule did, and does what is pressed", async ({ page })
   const detail = page.locator('[data-slot="schedule-detail"]')
   await expect(detail.getByText("매주 월·수요일 오전 9시·오후 2시 30분")).toBeVisible()
   await expect(page.getByText("허락을 기다려요")).toBeVisible()
+  // What the run at work costs is not known yet, and the list has no room for a long time.
+  await expect(detail.getByText("약 17원 (지금 하는 일은 끝나면 더해요)")).toBeVisible()
+  await expect(page.getByRole("button", { name: /결과보고 내기/ })).toContainText("2027. 1. 4.(월) 오전 9:00")
   if (process.env.JABISU_SHOT) await page.screenshot({ path: `${process.env.JABISU_SHOT}-목록.png` })
   await page.getByRole("button", { name: "대화에서 답하기" }).click()
   await expect(pressed).toHaveText('open "ses_3"')
@@ -315,6 +318,26 @@ story("makes a schedule from a template, and changes one", async ({ page }) => {
   await page.getByRole("button", { name: "예약하기" }).click()
   await expect(pressed).toContainText('"when":{"type":"days","days":["금"],"times":["16:00"]}')
   await expect(pressed).toContainText("이번 주 업무 보고를 만들어 줘.")
+
+  for (const [name, time] of [
+    ["업무 일지 쓰기", "17:50"],
+    ["아침 브리핑", "08:50"],
+  ] as const) {
+    await show(page, { type: "schedule", empty: true, now: new Date("2026-12-29T18:00").getTime() })
+    await page.getByRole("button", { name: new RegExp(name) }).click()
+    await page.getByRole("button", { name: "예약하기" }).click()
+    await expect(pressed).toContainText(`"days":["월","화","수","목","금"],"times":["${time}"]`)
+  }
+  await show(page, { type: "schedule", empty: true, now: new Date("2026-12-29T18:00").getTime() })
+  await page.getByRole("button", { name: /기한 알림/ }).click()
+  await expect(page.getByLabel("이름")).toHaveValue("결과보고 내기")
+  await expect(page.getByText(/^12월 31일 ?\(목\)까지 내야 할 일을 하루 전에 알려요/)).toBeVisible()
+  await page.getByLabel("한 번").last().fill("2027-01-07T09:00")
+  await expect(page.getByText(/^1월 8일 ?\(금\)까지 내야 할 일을 하루 전에 알려요/)).toBeVisible()
+  if (process.env.JABISU_SHOT) await page.screenshot({ path: `${process.env.JABISU_SHOT}-기한.png` })
+  await page.getByRole("button", { name: "예약하기" }).click()
+  await expect(pressed).toContainText('"when":{"type":"once","at":"2027-01-07T09:00"}')
+  await expect(pressed).toContainText("내일까지 결과보고를 내야 해요.")
 
   await show(page, { type: "schedule", now: new Date("2026-12-29T18:00").getTime() })
   await page.locator('[data-slot="schedule-detail"]').getByRole("button", { name: "고치기" }).click()

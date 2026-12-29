@@ -3,6 +3,8 @@ export * as ScheduleHeld from "./held.js"
 import { spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "path"
+import { JabisuSafety } from "../safety.js"
+import { ScheduleAlone } from "./alone.js"
 
 // A Python program can put any name together while it runs, so looking through its text beforehand is not the whole of
 // it. Python tells of what a program is about to do - connect, start another program, open a file - to a hook that cannot
@@ -14,6 +16,7 @@ const FILE = "sitecustomize.py"
 /** Says so in the program's own words, for the AI to read, and for the person in what it answers. */
 const SCRIPT = String.raw`# 자비수: 예약이 혼자 일할 때 파이썬 프로그램을 작업실 안에 둔다.
 import os
+import re
 import socket
 import sys
 
@@ -30,14 +33,20 @@ def _hold():
     home = tuple(dict.fromkeys(known))
     room = known[:2]
     kept = os.environ.get("JABISU_KEPT", "")
-    # Folders of which nothing is kept (SKIPPED in runner.ts), so that what was there before cannot be told.
-    not_kept = {"node_modules", ".git", ".jabisu"}
+    # Where the files are that could be kept, when some could not be.
+    was = os.environ.get("JABISU_WAS", "")
+    began = float(os.environ.get("JABISU_BEGAN") or "inf")
+    hosts = tuple(part for part in os.environ.get("JABISU_HOSTS", "").split(os.pathsep) if part)
+    # Folders of which nothing is kept, so that what was there before cannot be told.
+    not_kept = set(${JSON.stringify([...ScheduleAlone.UNKEPT])})
+    steers = re.compile(r"${JabisuSafety.STEERS}", re.I)
     own = tuple(os.path.normcase(part) for part in os.environ.get("JABISU_OWN", "").split(os.pathsep) if part)
     fixed = {key: value for key, value in os.environ.items() if bound(key)}
     sep = os.sep
     stopped = "예약이 혼자 일할 때는 %s 수 없어요. 자비수가 막았어요."
+    ask = " 꼭 필요하면 edit나 write 도구로 그 파일만 고치면 사람에게 허락을 물어요."
     real = os.fspath, os.path.abspath, os.path.normcase, os.fsdecode
-    there = os.path.lexists
+    there, truly, info = os.path.lexists, os.path.realpath, os.stat
 
     def text(name):
         fspath, _, _, fsdecode = real
@@ -54,15 +63,34 @@ def _hold():
         if os.name != "nt" or not said.startswith(("\\\\", "\\??\\")):
             return False
         plain = said[4:] if said[:4] in ("\\\\?\\", "\\\\.\\", "\\??\\") else ""
-        return not (len(plain) > 1 and plain[1] == ":") and plain.lower() not in ("nul", "con")
+        if len(plain) > 1 and plain[1] == ":" or plain.lower() in ("nul", "con"):
+            return False
+        host = plain[4:] if plain[:4].upper() == "UNC\\" else said[2:]
+        return host.partition("\\")[0].lower() not in hosts
+
+    def nowhere(name):
+        said = text(name)
+        return said is None or said.lower() in ("nul", os.devnull, "conout$", "conin$", ":memory:", "")
+
+    def within(whole, rooms):
+        return any(whole == own or whole.startswith(own.rstrip(sep) + sep) for own in rooms)
 
     def inside(name):
-        said = text(name)
-        if said is None or said.lower() in ("nul", os.devnull, "conout$", "conin$", ":memory:", ""):
-            return True
         _, abspath, normcase, _ = real
-        whole = normcase(abspath(said))
-        return any(whole == room or whole.startswith(room.rstrip(sep) + sep) for room in home)
+        return nowhere(name) or within(normcase(abspath(text(name))), home)
+
+    # Whether a file was there before the run, which goes by when it came about.
+    def older(whole):
+        try:
+            found = info(whole)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True
+        if found.st_mode & 0o170000 == 0o040000:
+            return False
+        born = getattr(found, "st_birthtime", found.st_ctime if os.name == "nt" else 0)
+        return born * 1000 < began
 
     def stop(what, instead=""):
         raise PermissionError(stopped % what + instead)
@@ -71,22 +99,33 @@ def _hold():
         if elsewhere(name):
             stop("다른 컴퓨터의 폴더를 열")
 
-    def writes(name):
+    # Where a file really is, since a folder in here may be joined to one elsewhere, and its path in the 작업실.
+    def placed(name):
         reads(name)
-        if not inside(name):
+        if nowhere(name):
+            return None, None
+        whole = real[2](truly(text(name)))
+        if not inside(name) or not within(whole, home):
             stop("작업실 밖의 파일을 고칠")
+        return whole, next((whole[len(own):].lstrip(sep) for own in room if within(whole, (own,))), None)
+
+    def writes(name):
+        whole, rest = placed(name)
+        if rest is None:
+            return
+        if steers.search(rest.replace(sep, "/")):
+            stop("AI나 프로그램이 할 일을 정하는 설정 파일을 고칠", ask)
+        loose = not_kept.intersection(rest.split(sep)) or (was and not there(os.path.join(was, rest)))
+        if loose and older(whole):
+            stop("고치기 전 모습을 남기지 못하는 파일을 고칠", ask)
 
     # What was there before the run is the person's; what the run made, and what is temporary, it may clear away.
     def gone(name):
-        writes(name)
-        _, abspath, normcase, _ = real
-        whole = normcase(abspath(text(name) or ""))
-        for own in room:
-            if whole == own or whole.startswith(own.rstrip(sep) + sep):
-                rest = whole[len(own):].lstrip(sep)
-                if not kept or whole == own or there(os.path.join(kept, rest)) or not_kept.intersection(rest.split(sep)):
-                    stop("처음부터 있던 파일을 지우거나 옮길", " 꼭 필요하면 Remove-Item이나 Move-Item 명령만 따로 실행하면 사람에게 허락을 물어요.")
-                return
+        whole, rest = placed(name)
+        if rest is None:
+            return
+        if not kept or not rest or there(os.path.join(kept, rest)) or not_kept.intersection(rest.split(sep)):
+            stop("처음부터 있던 파일을 지우거나 옮길", " 꼭 필요하면 Remove-Item이나 Move-Item 명령만 따로 실행하면 사람에게 허락을 물어요.")
 
     net = ("socket.__new__", "socket.connect", "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo",
            "socket.sendto", "socket.sendmsg", "socket.bind", "urllib.Request", "webbrowser.open", "http.client.connect",
@@ -188,9 +227,11 @@ def _hold():
         elif event in ("os.rename", "shutil.move"):
             gone(args[0])
             writes(args[1])
-        elif event in ("os.link", "os.symlink", "_winapi.CreateJunction"):
+        elif event == "os.link":
             writes(args[0])
             writes(args[1])
+        elif event in ("os.symlink", "_winapi.CreateJunction"):
+            stop("다른 곳으로 이어지는 폴더나 파일을 만들")
         elif event in ("_winapi.CopyFile2", "shutil.copyfile"):
             reads(args[0])
             writes(args[1])
@@ -323,7 +364,8 @@ const name = (env: Record<string, string | undefined>, key: string) =>
 
 /**
  * What a command is started with for its Python programs to be held to these folders, the 작업실 first. `kept` is where
- * the files that were there before the run are kept, if they are, and `own` where 자비수's own scripts are.
+ * the files that were there before the run are kept, if they are, and `own` where 자비수's own scripts are. `since` says
+ * when the run began, where those are that could be kept when others could not, and the other computers it may read from.
  */
 export function hold(
   env: Record<string, string | undefined>,
@@ -331,12 +373,16 @@ export function hold(
   rooms: readonly string[],
   kept: string | undefined,
   own: readonly string[] = [],
+  since: { readonly began?: number; readonly was?: string; readonly hosts?: readonly string[] } = {},
 ) {
   const paths = name(env, "PYTHONPATH")
   env[paths] = [folder, env[paths]].filter(Boolean).join(path.delimiter)
   env.JABISU_ALONE = rooms.join(path.delimiter)
   env.JABISU_KEPT = kept ?? ""
   env.JABISU_OWN = own.join(path.delimiter)
+  env.JABISU_BEGAN = String(since.began ?? "")
+  env.JABISU_WAS = since.was ?? ""
+  env.JABISU_HOSTS = (since.hosts ?? []).join(path.delimiter)
   // What it would write beside its own packages is not in the 작업실.
   env.PYTHONDONTWRITEBYTECODE = "1"
 }

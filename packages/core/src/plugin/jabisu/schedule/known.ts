@@ -17,6 +17,10 @@ export interface Reader {
   readonly directory: string
   /** Whether a file is in the 작업실 or among the temporary ones, where a run may write. */
   readonly inside: (file: string) => boolean
+  /** Whether a path is on another computer that the person has named, from which a run may read. */
+  readonly near?: (file: string) => boolean
+  /** Whether a file that is only listed in the 작업실 may lead out of it, or not have been kept as it was. */
+  readonly loose?: () => boolean
   /** Whether a folder is there. */
   readonly there: (folder: string) => boolean
   /** Whether a file or a folder is a temporary one, or came about in this run, so that nothing is lost with it. */
@@ -135,6 +139,28 @@ const NAMES =
 const LXML =
   /\b(?:parse|iterparse|xmlfile|htmlfile|XSLT\w*|[xX][iI]nclude|XMLSchema|RelaxNG|Schematron|DTD|write_c14n|no_network|load_dtd|resolvers|submit_form|objectify)\b|\bElementTree\s*\([^)]*\bfile\b|\.\s*write\s*\((?!\s*(?:\w+\s*\.\s*)?tostring\b)/
 
+/** What each package 자비수's own helper fetches is for, as the person knows it. */
+const PAPERS: Readonly<Record<string, string>> = {
+  ...{
+    "python-hwpx": "한글",
+    pyhwp: "한글",
+    olefile: "한글",
+    "python-docx": "워드",
+    openpyxl: "엑셀",
+    xlsxwriter: "엑셀",
+  },
+  ...{ xlrd: "엑셀", pandas: "엑셀", "python-pptx": "파워포인트", pymupdf: "PDF", pypdf: "PDF", pdfplumber: "PDF" },
+  ...{ reportlab: "PDF", lxml: "한글", pillow: "그림", matplotlib: "그림" },
+}
+/** Says so when 자비수's own helper is told to fetch packages for papers and nothing else. */
+const installs = (script: string, [what, ...packages]: readonly (string | undefined)[]) => {
+  const kinds = packages.map((name) => PAPERS[(name ?? "").toLowerCase().replace(/==[\d.]+$/, "")])
+  if (path.basename(script) !== "jabisu_python.py" || what !== "install" || !kinds.length) return undefined
+  return kinds.every((kind) => kind !== undefined)
+    ? `${[...new Set(kinds)].join("·")} 파일을 다루는 도구를 인터넷에서 받아 설치하려고 해요.`
+    : undefined
+}
+
 /** Looks through a command and the scripts it runs. */
 export async function look(command: string, reader: Reader): Promise<Found> {
   const scripts: string[] = []
@@ -211,7 +237,7 @@ export async function look(command: string, reader: Reader): Promise<Found> {
         /\b(?:chr|fromhex|b64decode|b32decode|b16decode|a85decode|unhexlify|decompress)\s*\(/.test(bare))
     )
       return INTERNET
-    if (texts.some((item) => AWAY.test(item) && !inside(item))) return ELSEWHERE
+    if (texts.some((item) => AWAY.test(item) && !inside(item) && !reader.near?.(item))) return ELSEWHERE
     return undefined
   }
 
@@ -271,7 +297,8 @@ export async function look(command: string, reader: Reader): Promise<Found> {
       const found = await script(arg)
       if (found.own) {
         // 자비수's own helper fetches the packages for papers when it is told to.
-        if (args.slice(index + 1).some((item) => item === undefined || item === "install")) return INTERNET
+        const told = args.slice(index + 1)
+        if (told.some((item) => item === undefined || item === "install")) return installs(arg, told) ?? INTERNET
         return void held()
       }
       return found.text === undefined ? found.reason : other(found.text, [path.dirname(found.file), folder])
@@ -297,6 +324,8 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     return SchedulePowerShell.look(root, {
       directory: folder,
       inside: reader.inside,
+      near: reader.near,
+      loose: reader.loose,
       there: reader.there,
       spare: reader.spare,
       python: runPython,
@@ -312,10 +341,10 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     let at: string | undefined = folder
     for (const { words, writes } of lines) {
       const [name, ...args] = words
-      if ([...args, ...writes].some((word) => HOST.test(word))) return ELSEWHERE
+      if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name)
+      if ([...args, ...writes].some((word) => HOST.test(word) && !reader.near?.(word))) return ELSEWHERE
       // `C:a.txt` is told from where it last stood on that drive.
       if (kind === "cmd" && [...args, ...writes].some((word) => /^[a-z]:(?![\\/])/i.test(word))) return unknown(text)
-      if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name)
       if (at === undefined) return unknown(text)
       const place = at
       if (writes.some((file) => !/^(?:nul|\/dev\/null|&\d)$/i.test(file) && !reader.inside(path.resolve(place, file))))

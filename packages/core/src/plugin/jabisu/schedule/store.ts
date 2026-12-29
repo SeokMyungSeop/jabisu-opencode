@@ -361,7 +361,7 @@ export function over(db: WorkDatabase): Store {
           "update runs set outcome = 'stopped', seen = 0, ended = ?, note = ? where id = ?",
           now,
           row.outcome === "queued"
-            ? "차례를 기다리다가 자비수가 꺼져서 하지 못했어요."
+            ? "순서를 기다리다가 자비수가 꺼져서 하지 못했어요."
             : "자비수가 꺼져서 하던 데서 멈췄어요.",
           Number(row.id),
         )

@@ -52,6 +52,7 @@ import { WorkProfile } from "./jabisu/work/profile.js"
 import { WorkCard } from "./jabisu/work/card-tool.js"
 import { WorkDay } from "./jabisu/work/day-tool.js"
 import { WorkSearch } from "./jabisu/work/search-tool.js"
+import { WorkSettings } from "./jabisu/work/settings.js"
 
 // 자비수(諮備秀) ships six of Matt Pocock's skills (mattpocock/skills 1.3.1, MIT — jabisu/LICENSE.mattpocock-skills),
 // the hwpx skill (jkf87/hwpx-skill, MIT — jabisu/LICENSE.hwpx-skill), its own docx, xlsx, pptx, craft-apps and
@@ -140,6 +141,10 @@ export const Plugin = define({
       directory: ctx.location.directory,
       data: global.data,
       temporary: os.tmpdir(),
+      folders: WorkSettings.roots({ fs, global }).pipe(
+        Effect.map((roots) => roots.map((root) => root.folder)),
+        Effect.orElseSucceed(() => []),
+      ),
       own: {
         folders: [root, path.join(global.data, "jabisu", "python")],
         modules: new Set(
@@ -195,6 +200,7 @@ export const Plugin = define({
         if (!change) return
         event.effect = "ask"
         event.attended = true
+        event.message ??= ScheduleAlone.unkept(event.sessionID)
       }),
     )
 

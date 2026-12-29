@@ -3,7 +3,7 @@ export * as ScheduleRunner from "./runner.js"
 import type { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { Clock, Effect } from "effect"
-import { constants } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "path"
 import type { Instance } from "../../../instance/service.js"
@@ -49,7 +49,10 @@ const FAILURES = 3
 const TOGETHER = 2
 /** A 작업실 larger than this is not kept as a whole before its first command. */
 const KEEP = { bytes: 200 * 1024 * 1024, files: 3_000, days: 30 }
-const SKIPPED = new Set(["node_modules", ".git", ".jabisu"])
+/** So many files of which nothing is kept are looked at before the first command, which waits for it a second or so. */
+const LOOKED = 20_000
+/** What a program that has a document open holds beside it, which no one can copy and goes when it is closed. */
+const HOLDS = /^(?:~\$|thumbs\.db$)/i
 
 export const folder = (global: Pick<Global.Interface, "data">) => path.join(global.data, "jabisu", "schedule", "kept")
 
@@ -84,7 +87,7 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
         store.record(run, {
           outcome: "stopped",
           ended: at,
-          note: "차례를 기다리는 동안 멈춰서 하지 않았어요.",
+          note: "순서를 기다리는 동안 멈춰서 하지 않았어요.",
           seen: true,
         })
         return undefined
@@ -203,7 +206,7 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
       const said = [
         ...notes,
         late(due, started, "할 일이었는데, 그때 자비수가 꺼져 있어서 늦게 했어요."),
-        skipped ? `하는 동안 온 차례 ${skipped}번은 건너뛰었어요.` : undefined,
+        skipped ? `일하는 동안 시간이 된 ${skipped}번은 건너뛰었어요.` : undefined,
       ].filter((line) => line !== undefined)
       store.record(run, { outcome, ended: yield* Clock.currentTimeMillis, note: said.join("\n") || null! })
       if (outcome !== "stopped")
@@ -243,11 +246,13 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   const alone: ScheduleAlone.Alone = {
     run,
     directory: schedule.directory,
+    began: started,
     sites: new Set(ScheduleAlone.sitesIn(schedule.text)),
     found: new Set(),
     read: new Set(),
     pictures: ScheduleAlone.pictures(schedule.text),
     services: new Set(schedule.services),
+    hosts: new Set(ScheduleAlone.hostsIn(schedule.text)),
     folder: path.join(folder(deps.global), String(run)),
     kept: new Set(),
   }
@@ -327,17 +332,17 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   store.record(run, { cost: [...(info ? [info] : []), ...helpers].reduce((sum, item) => sum + item.cost, 0) })
   const kept = yield* Effect.promise(() => settle(alone.folder, alone.directory).catch(() => alone.kept.size > 0))
   if (kept) store.record(run, { kept: alone.folder })
-  const unkept = alone.large && `${alone.large}, 명령으로 바꾼 파일은 고치기 전 모습을 남기지 못했어요.`
+  const unkept = yield* Effect.promise(() => losses(alone).catch(() => undefined))
   if (!info) return yield* over("stopped", "그 대화가 지워져서 멈췄어요.", unkept)
   if (result.cut) return yield* over("stopped", result.cut, unkept)
   if ("cause" in result || info.outcome === "failed")
     return yield* over("failed", yield* reason(deps, session.id), unkept)
   if (info.outcome === "interrupted") return yield* over("stopped", "하던 일이 중간에 멈췄어요.", unkept)
-  return yield* over(
-    result.refused.length ? "partly" : "done",
-    result.refused.length ? `허락을 못 받아 뺀 일: ${result.refused.join(", ")}` : undefined,
-    unkept,
-  )
+  if (result.refused.length) return yield* over("partly", `허락을 못 받아 뺀 일: ${result.refused.join(", ")}`, unkept)
+  // The conversation ends well where the person says no, though what was asked for may not have been made.
+  if (yield* declined(deps, session.id))
+    return yield* over("partly", "허락하지 않은 곳에서 멈췄어요. 이어서 하려면 대화를 열어 말해 주세요.", unkept)
+  return yield* over("done", undefined, unkept)
 })
 
 const NAMES: Readonly<Record<string, string>> = {
@@ -345,6 +350,10 @@ const NAMES: Readonly<Record<string, string>> = {
   edit: "파일 고치기",
   webfetch: "인터넷 주소 열기",
   make_image: "그림 만들기",
+  external_directory: "폴더 열기",
+  read: "파일 읽기",
+  glob: "파일 찾기",
+  grep: "파일 속 찾기",
 }
 
 /** What waits for approval: the reason a run asks, or else what is asked. */
@@ -354,6 +363,17 @@ const said = (request: Permission.Request) => {
   const what = `${NAMES[request.action] ?? request.action}: ${asked.length > 300 ? `${asked.slice(0, 300)}…` : asked}`
   return request.message ? `${request.message} (${what})` : what
 }
+
+/** Whether a run ended where the person did not allow what it was about to do. */
+const declined = (deps: Dependencies, session: SessionSchema.ID) =>
+  deps.sessions.messages({ sessionID: session, limit: 5, order: "desc" }).pipe(
+    Effect.map((messages) => {
+      const last = messages.find((message) => message.type === "assistant")
+      const part = last?.type === "assistant" ? last.content.at(-1) : undefined
+      return part?.type === "tool" && part.state.status === "error" && part.state.error.type === "aborted"
+    }),
+    Effect.orElseSucceed(() => false),
+  )
 
 /** What the last answer of a run that failed says went wrong. */
 const reason = (deps: Dependencies, session: SessionSchema.ID) =>
@@ -399,24 +419,74 @@ const BACK = "back.json"
 /** Keeps a file of the 작업실 as it is, once in a run. */
 export async function keep(alone: ScheduleAlone.Alone, file: string) {
   const relative = ScheduleAlone.within(alone, file)
-  // Windows takes names that differ in the size of their letters for one file.
-  if (!relative || alone.kept.has(relative.toLowerCase())) return
-  alone.kept.add(relative.toLowerCase())
-  const target = path.join(alone.folder, WAS, relative)
-
-  const source = path.join(alone.directory, relative)
-  await mkdir(path.dirname(target), { recursive: true })
-    .then(() => copyFile(source, target, constants.COPYFILE_EXCL))
-    // A file that is made anew has nothing to keep. One that is there and cannot be read is not the run's own.
-    .catch(async () => {
-      if (!(await there(target)) && (await there(source))) alone.missed = true
-    })
+  if (relative) await once(alone, relative)
 }
 
-/** Keeps the whole 작업실 before the first command, since what a script changes cannot be told beforehand. */
+/** One that comes meanwhile waits for the same, or it would change the file while it is copied. */
+function once(alone: ScheduleAlone.Alone, relative: string) {
+  // Windows takes names that differ in the size of their letters for one file.
+  const key = relative.toLowerCase()
+  if (alone.kept.has(key)) return alone.copying?.get(key)
+  alone.kept.add(key)
+  const copying = (alone.copying ??= new Map())
+  const copied = copy(alone, relative, key).finally(() => copying.delete(key))
+  copying.set(key, copied)
+  return copied
+}
+
+const miss = (alone: ScheduleAlone.Alone, name: string, stamp?: string) =>
+  void (alone.missed ??= new Map()).set(name.toLowerCase(), { name, stamp })
+
+async function copy(alone: ScheduleAlone.Alone, relative: string, key: string) {
+  const [source, target] = [path.join(alone.directory, relative), path.join(alone.folder, WAS, relative)]
+  const now = await stamp(source)
+  const before = alone.missed?.get(key)
+  // A file that is made anew has nothing to keep.
+  if (now === undefined || HOLDS.test(path.basename(relative))) return
+  if (!(await there(target))) {
+    // Once it is no longer what it was when it could not be kept, that is lost, and a later one is not what it was.
+    const done =
+      (!before || before.stamp === now) &&
+      (await mkdir(path.dirname(target), { recursive: true })
+        .then(() => copyFile(source, target, constants.COPYFILE_EXCL))
+        .then(
+          () => true,
+          () =>
+            rm(target, { force: true }).then(
+              () => false,
+              () => false,
+            ),
+        ))
+    if (!done) {
+      if (!before) miss(alone, relative, now)
+      return void alone.kept.delete(key)
+    }
+  }
+  alone.missed?.delete(key)
+}
+
+/** How large a file is and when it was written; nothing when it is not there. */
+const stamp = (file: string) =>
+  stat(file).then(mark, (error: unknown) =>
+    error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")
+      ? undefined
+      : "unknown",
+  )
+const mark = (info: Stats) => `${info.size}:${info.mtimeMs}`
+
+/**
+ * Keeps the whole 작업실 before the first command, since what a script changes cannot be told beforehand. What could not
+ * be kept, such as a file another program held for a moment, is tried again before each one after it.
+ */
 export function keepAll(alone: ScheduleAlone.Alone) {
   // A second command that comes meanwhile waits for the same.
-  alone.whole ??= whole(alone).then((large) => (alone.large = large))
+  alone.whole = alone.whole
+    ? alone.whole.then(async (large) => {
+        for (const { name, stamp } of large ? [] : [...(alone.missed?.values() ?? [])])
+          if (stamp) await once(alone, name)
+        return large
+      })
+    : whole(alone).then((large) => (alone.large = large))
   return alone.whole
 }
 
@@ -425,38 +495,147 @@ export function keepAll(alone: ScheduleAlone.Alone) {
  * a file could not be, since the run would then take that one for its own.
  */
 export const before = (alone: ScheduleAlone.Alone) =>
-  alone.whole !== undefined && alone.large === undefined && !alone.missed ? path.join(alone.folder, WAS) : undefined
+  alone.whole !== undefined && alone.large === undefined && !alone.missed?.size
+    ? path.join(alone.folder, WAS)
+    : undefined
+
+/** What a program is told of a run, to know a file that was there before it and is not kept. */
+export const since = (alone: ScheduleAlone.Alone) => ({
+  began: alone.began,
+  ...(alone.missed?.size && !alone.large ? { was: path.join(alone.folder, WAS) } : {}),
+})
 
 /** Whether a file or a folder of the 작업실 came about in the run, so that nothing is lost with it. */
 export async function made(alone: ScheduleAlone.Alone, file: string) {
   await alone.whole
   const [relative, was] = [ScheduleAlone.within(alone, file), before(alone)]
-  if (!relative || !was || relative.split(path.sep).some((part) => SKIPPED.has(part))) return false
+  if (!relative || !was || relative.split(path.sep).some((part) => ScheduleAlone.UNKEPT.has(part.toLowerCase())))
+    return false
   return !(await there(path.join(was, relative)))
 }
 
 async function whole(alone: ScheduleAlone.Alone) {
   const files: string[] = []
+  const loose: string[] = []
   let bytes = 0
   const walk = async (directory: string): Promise<string | undefined> => {
-    for (const entry of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => undefined)
+    if (!entries) miss(alone, path.relative(alone.directory, directory))
+    for (const entry of entries ?? []) {
       const file = path.join(directory, entry.name)
-      if (entry.isDirectory()) {
-        const large = SKIPPED.has(entry.name) ? undefined : await walk(file)
+      const kind = entry.isDirectory() ? "folder" : entry.isFile() ? "file" : await leads(alone, file)
+      if (kind === "out") alone.joined = true
+      if (kind === "folder" && ScheduleAlone.UNKEPT.has(entry.name.toLowerCase())) loose.push(file)
+      else if (kind === "folder") {
+        const large = await walk(file)
         if (large) return large
-        continue
       }
-      if (!entry.isFile()) continue
+      if (kind !== "file") continue
       bytes += (await stat(file).catch(() => undefined))?.size ?? 0
-      if (files.push(file) > KEEP.files) return `작업실에 파일이 ${KEEP.files.toLocaleString("ko-KR")}개가 넘어서`
+      if (files.push(path.relative(alone.directory, file)) > KEEP.files)
+        return `작업실에 파일이 ${KEEP.files.toLocaleString("ko-KR")}개가 넘어서`
       if (bytes > KEEP.bytes) return `작업실이 ${KEEP.bytes / 1024 / 1024}MB를 넘어서`
     }
     return undefined
   }
   const large = await walk(alone.directory)
   if (large) return large
-  for (const file of files) await keep(alone, file)
+  for (const file of files) await once(alone, file)
+  alone.loose = { folders: loose, files: await survey(loose) }
   return undefined
+}
+
+/**
+ * What an entry is that says it is neither a folder nor a file: a way "out" of the 작업실, or nothing to mind, since what
+ * it leads to in here is kept by its own name, and a folder no one may look into is gone through by no command either.
+ * One that leads nowhere else after all, as a file that is still in the cloud may, is what it is.
+ */
+async function leads(alone: ScheduleAlone.Alone, file: string) {
+  const info = await stat(file).catch(() => undefined)
+  if (!info) return "out"
+  const [folder, at] = [ScheduleAlone.real(path.dirname(file)), ScheduleAlone.real(file)]
+  if (folder && at && at.toLowerCase() === path.join(folder, path.basename(file)).toLowerCase())
+    return info.isDirectory() ? "folder" : info.isFile() ? "file" : undefined
+  if (ScheduleAlone.within(alone, file)) return undefined
+  return info.isDirectory() && !(await readdir(file).catch(() => undefined)) ? undefined : "out"
+}
+
+/** The files in folders, folder by folder, and how each is. What is joined to elsewhere is left out. */
+async function* each(folders: readonly string[]) {
+  const left = [...folders]
+  for (let directory = left.pop(); directory !== undefined; directory = left.pop()) {
+    const here = directory
+    const entries = await readdir(here, { withFileTypes: true }).catch(() => [])
+    left.push(...entries.flatMap((entry) => (entry.isDirectory() ? [path.join(here, entry.name)] : [])))
+    yield await Promise.all(
+      entries.flatMap((entry) => {
+        const file = path.join(here, entry.name)
+        return entry.isFile()
+          ? [
+              stat(file).then(
+                (info) => ({ file, info }),
+                () => undefined,
+              ),
+            ]
+          : []
+      }),
+    )
+  }
+}
+
+/** How each file of the folders nothing is kept of is; nothing when they are too many to look at before a command. */
+async function survey(folders: readonly string[]) {
+  const found = new Map<string, string>()
+  for await (const files of each(folders)) {
+    for (const item of files) if (item) found.set(item.file, mark(item.info))
+    if (found.size > LOOKED) return undefined
+  }
+  return found
+}
+
+/** What a run may have changed that cannot be put back, for the person to read. */
+async function losses(alone: ScheduleAlone.Alone) {
+  const names = [...(alone.missed?.values() ?? [])].map(({ name }) => name || "작업실")
+  const said = [
+    alone.large && `${alone.large}, 명령으로 바꾼 파일은 고치기 전 모습을 남기지 못했어요.`,
+    names.length
+      ? `${names
+          .slice(0, 3)
+          .map((name) => `「${name}」`)
+          .join(", ")}${names.length > 3 ? ` 등 ${names.length}개` : ""}의 고치기 전 모습을 남기지 못했어요.`
+      : undefined,
+    await strayed(alone),
+  ]
+  return said.filter(Boolean).join("\n") || undefined
+}
+
+/** Says when files changed meanwhile in the folders nothing is kept of. */
+async function strayed(alone: ScheduleAlone.Alone) {
+  const { folders = [], files } = alone.loose ?? {}
+  const { began = Infinity } = alone
+  const gone = new Set(files?.keys())
+  const found: string[] = []
+  // Git writes this one anew when it is only asked how things are.
+  const own = (file: string) => /[\\/]\.git[\\/](?:.+[\\/])?index$/i.test(file)
+  const kept = (file: string) => alone.kept.has(path.relative(alone.directory, file).toLowerCase())
+  for await (const batch of each(folders))
+    for (const item of batch) {
+      if (!item) continue
+      gone.delete(item.file)
+      const { birthtimeMs, ctimeMs } = item.info
+      const then = files?.get(item.file)
+      // Of too many to look at beforehand, the file itself says when it came about and when it changed.
+      if (files ? then !== undefined && then !== mark(item.info) : birthtimeMs < began && ctimeMs >= began)
+        found.push(item.file)
+    }
+  const changed = [...found, ...gone].filter((file) => !own(file) && !kept(file))
+  if (!changed.length) return undefined
+  const places = new Set(
+    changed
+      .flatMap((file) => folders.find((folder) => ScheduleAlone.under(folder, file)) ?? [])
+      .map((folder) => path.basename(folder)),
+  )
+  return `그동안 ${[...places].map((name) => `「${name}」`).join(", ")} 폴더의 파일 ${changed.length}개도 바뀌었는데, 이 폴더는 고치기 전 모습을 남기지 않아 되돌릴 수 없어요.`
 }
 
 /** Lets go of what was kept in a folder but did not change in the 작업실; whether anything is left. */

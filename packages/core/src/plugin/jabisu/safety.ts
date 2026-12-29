@@ -18,6 +18,12 @@ const SETTINGS = ["*opencode.json*", "*.opencode/agent*", "*.opencode/mode*", "*
 /** Whether a file in the 작업실 is one of 자비수's own settings there. */
 export const settings = (file: string) => SETTINGS.some((pattern) => Wildcard.match(file, pattern))
 
+/** The same, and whatever else in a 작업실 tells the AI how to work or Git what to run, as Python reads it too. */
+export const STEERS = String.raw`opencode\.json|(?:^|/)\.(?:opencode|claude|agents)(?:/|$)|(?:^|/)agents\.md$|(?:^|/)\.git(?:$|/config|/hooks)`
+const STEERING = new RegExp(STEERS, "i")
+/** Whether a file in the 작업실 is one of those, which a schedule, that no one watches, does not change unasked. */
+export const steers = (file: string) => settings(file) || STEERING.test(file.replaceAll("\\", "/"))
+
 /** What a command that changes files is asked under. Which commands do is read from their text by `JabisuCommand`. */
 export const CHANGE = "shell_change"
 

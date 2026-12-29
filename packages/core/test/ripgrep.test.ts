@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Ripgrep } from "@opencode/core/ripgrep"
@@ -94,6 +94,59 @@ describe("Ripgrep", () => {
       const ripgrep = yield* Ripgrep.Service
       const result = yield* ripgrep.grep({ cwd: tmp.path, pattern: "1200", limit: 10 })
       expect(result.map((item) => item.text.trim())).toEqual(["총무과,1200", "총무과,1200"])
+    }),
+  )
+
+  it.live("finds Korean in files of code page 949 too, each line once, and takes no other file for one", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      // 「담당,전화」, 「총무과,1200」 and 「끝 A-1」 as an older Excel saves them.
+      const old = Buffer.from("b4e3b4e72cc0fcc8ad0d0ac3d1b9abb0fa2c313230300d0ab3a120412d310d0a", "hex")
+      const text = "담당,전화\r\n총무과,1200\r\n끝 A-1\r\n"
+      const numbers = Buffer.from("7,7\r\n".repeat(60_000))
+      const write = (name: string, content: Uint8Array | string) =>
+        Effect.promise(() => Bun.write(path.join(tmp.path, name), content))
+      yield* write("old.csv", old)
+      yield* write("folder/old.txt", old)
+      yield* write("late.csv", Buffer.concat([numbers, old]))
+      yield* write("new.csv", text)
+      yield* write("wide.txt", Buffer.from(`\ufeff${text}`, "utf16le"))
+      yield* write("english.txt", "It’s — “quoted” … café\n総務課 予算\n")
+      yield* write("data.bin", Buffer.concat([old, Buffer.from([0, 1])]))
+
+      const ripgrep = yield* Ripgrep.Service
+      const grep = (input: Omit<Ripgrep.GrepInput, "cwd" | "limit"> & { limit?: number }) =>
+        ripgrep
+          .grep({ cwd: tmp.path, limit: 100, ...input })
+          .pipe(
+            Effect.map((found) =>
+              found
+                .map((item) => `${item.entry.path}:${item.line} ${item.submatches.map((match) => match.text)}`)
+                .sort(),
+            ),
+          )
+      const everywhere = (line: number, said: string) => [
+        `folder/old.txt:${line} ${said}`,
+        `late.csv:${60_000 + line} ${said}`,
+        ...["new.csv", "old.csv", "wide.txt"].map((name) => `${name}:${line} ${said}`),
+      ]
+
+      expect(yield* grep({ pattern: "총무과" })).toEqual(everywhere(2, "총무과"))
+      expect(yield* grep({ pattern: "^총.과,\\d+" })).toEqual(everywhere(2, "총무과,1200"))
+      expect(yield* grep({ pattern: "담당,전화", literal: true })).toEqual(everywhere(1, "담당,전화"))
+      expect(yield* grep({ pattern: "끝 a-1", caseSensitive: false })).toEqual(everywhere(3, "끝 A-1"))
+      // Read as code page 949, the marks and the Hanja of the English file have Hangul among them.
+      expect(yield* grep({ pattern: "[가-힣]{2,}", include: "*.txt" })).toEqual([
+        "folder/old.txt:1 담당,전화",
+        "folder/old.txt:2 총무과",
+        "wide.txt:1 담당,전화",
+        "wide.txt:2 총무과",
+      ])
+      // The digits alone are found in either way.
+      expect(yield* grep({ pattern: "담당|1200" })).toEqual([...everywhere(1, "담당"), ...everywhere(2, "1200")].sort())
+      expect(yield* grep({ pattern: "총무과", file: "old.csv" })).toEqual(["old.csv:2 총무과"])
+      expect(yield* grep({ pattern: "담당|1200", limit: 9 })).toHaveLength(9)
+      expect(Exit.isFailure(yield* Effect.exit(grep({ pattern: "총무과", signal: AbortSignal.abort() })))).toBe(true)
     }),
   )
 

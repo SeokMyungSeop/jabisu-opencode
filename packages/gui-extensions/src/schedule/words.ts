@@ -48,6 +48,16 @@ export function fresh(now: Date): Choice {
   }
 }
 
+/** The ready-made schedules, each with the time it starts from; a reminder of a deadline is for the day before it. */
+export const TEMPLATES = {
+  journal: { mode: "weekdays", times: ["17:50"] },
+  briefing: { mode: "weekdays", times: ["08:50"] },
+  weekly: { mode: "weekly", days: ["금"], times: ["16:00"] },
+  deadline: { mode: "once" },
+} as const satisfies Record<string, Partial<Choice>>
+
+export type Template = keyof typeof TEMPLATES
+
 const sameDays = (one: readonly Day[], other: readonly Day[]) =>
   one.length === other.length && other.every((day) => one.includes(day))
 
@@ -136,6 +146,35 @@ export function moment(at: number, now: Date, locale: string) {
     weekday: "short",
     hour: "numeric",
     minute: "2-digit",
+  })
+}
+
+/** 12. 30.(수) 오전 3:12, for the narrow list, where the longer one is cut off. */
+export function brief(at: number, now: Date, locale: string) {
+  const date = new Date(at)
+
+  return date
+    .toLocaleString(locale, {
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    })
+    .replace(". (", ".(")
+}
+
+/** 1월 1일(금), the day after the one a form's reminder is for. */
+export function dayAfter(at: string, locale: string) {
+  const date = new Date(at)
+
+  if (Number.isNaN(date.getTime())) return undefined
+
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).toLocaleDateString(locale, {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
   })
 }
 

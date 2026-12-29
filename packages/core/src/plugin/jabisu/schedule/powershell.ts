@@ -26,6 +26,10 @@ export interface Tools {
   readonly directory: string
   /** Whether a file may be written to: one in the 작업실, or among the temporary ones. */
   readonly inside: (file: string) => boolean
+  /** Whether a path is on another computer that the person has named, from which a run may read. */
+  readonly near?: (file: string) => boolean
+  /** Whether a file that is only listed in the 작업실 may lead out of it, or not have been kept as it was. */
+  readonly loose?: () => boolean
   /** Whether a folder is there, so that going to it does not fail. */
   readonly there: (folder: string) => boolean
   /** Looks at a Python program the command starts. */
@@ -82,6 +86,17 @@ const WRITES = words(`
 const CHANGING = words(`
   remove-item rm del erase ri rd rmdir move-item mv move mi rename-item ren rni clear-content clc clear-item cli
   clear-recyclebin set-item si set-itemproperty sp remove-itemproperty rp`)
+/**
+ * What tells of this PC, by the only things it may be told: any other could name another computer, and of these classes
+ * none reaches one or changes anything when it is asked.
+ */
+const TELLS: Readonly<Record<string, RegExp>> = {
+  "get-nettcpconnection": /^(?:state|local(?:address|port)|remote(?:address|port)|owningprocess|erroraction|ea)$/i,
+  "get-ciminstance": /^(?:classname|filter|property|erroraction|ea)$/i,
+}
+const CLASSES = words(`
+  win32_operatingsystem win32_computersystem win32_processor win32_process win32_logicaldisk win32_diskdrive
+  win32_physicalmemory win32_bios win32_videocontroller`)
 const MOVES = words("set-location cd chdir sl push-location pushd")
 const BACK = words("pop-location popd")
 const LISTS = words(`
@@ -228,6 +243,8 @@ const HIDDEN = words("executioncontext psdefaultparametervalues profile psmodule
 const PYTHON = /^(?:pythonw?|pyw?)[\d.]*$/
 /** Another computer's folder, or a way to the devices of this one. */
 export const HOST = /^\s*(?:[\w.\\]+::)?(?:[\\/]{2}[^\\/\s]|[\\/]\?\?[\\/])/
+/** What a program such as `cscript //nologo` is told, which is a computer only where a path is meant. */
+const SWITCH = /^\/\/[a-z]+(?::\w*)?$/i
 /** Where what someone sent is kept, a program among which may be called `python` too. */
 const RECEIVED = /[\\/](?:downloads|desktop|documents|onedrive[^\\/]*|다운로드|바탕 화면|문서)[\\/]/i
 /** The pieces that run apart from what stands around them: not at all, more than once, or later. */
@@ -464,11 +481,15 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     /^\s*[A-Za-z]:(?![\\/])/.test(said) || (base === undefined && !path.isAbsolute(said) && !/^~/.test(said))
       ? undefined
       : full(base ?? "", said)
+  /** Whether a text begins a path on another computer that may be read from, with all of that one's name in it. */
+  const near = (text: string) => /^\s*[\\/]{2}(?![?.][\\/])[^\\/]+[\\/]/.test(text) && !!tools.near?.(text)
+  const away = (text: string) => HOST.test(text) && !near(text)
   /** Whether a text a path begins with leads neither to another computer nor out of the files. */
   const begins = (text: string) =>
-    text.trim() !== "" &&
-    !/^\s*[\\/]\s*$|^\s*[\\/]{2}|^\s*[\\/]\?|::/.test(text) &&
-    (!/^\s*[^\\/:]{2,}:/.test(text) || /^\s*env:/i.test(text))
+    near(text) ||
+    (text.trim() !== "" &&
+      !/^\s*[\\/]\s*$|^\s*[\\/]{2}|^\s*[\\/]\?|::/.test(text) &&
+      (!/^\s*[^\\/:]{2,}:/.test(text) || /^\s*env:/i.test(text)))
 
   /** What a text put together is made of; nothing when a piece is no text put together. */
   const parts = (node: Node): readonly (string | Node)[] | undefined => {
@@ -519,7 +540,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       const text = sure ? part : part.trimStart()
       if (!text) continue
       // After a beginning, a colon would make a drive or an address of it.
-      if (sure ? /^[^\\/]*:/.test(text) : /^[\\/]/.test(text) || !begins(text)) return false
+      if (sure ? /^[^\\/]*:/.test(text) : !near(text) && (/^[\\/]/.test(text) || !begins(text))) return false
       if (/[\\/]/.test(text)) return true
       sure = true
     }
@@ -866,7 +887,8 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         return (where.get(command) ?? here()).every((base) =>
           told.length ? told.every((item) => writable(item.node, base)) : base !== undefined && tools.inside(base),
         )
-      })
+      }) &&
+      !tools.loose?.()
     )
   }
   /** The commands that list the files a piece stands for. */
@@ -932,7 +954,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
 
   const known = (name: string) => typesIn(name).every((type) => TYPES.has(type))
   const typed = (name: string) => (/^(?:system\.)?net\.(?!webutility)/i.test(name) ? INTERNET : unknown(`[${name}]`))
-  const astray = (node: Node | undefined) => HOST.test(says(node) ?? "")
+  const astray = (node: Node | undefined) => away(says(node) ?? "")
   /** Why a call on a value or a type is asked about. What .NET is told of a file begins where the command did. */
   const call = (node: Node): string | undefined => {
     const [target, member, ...args] = node.children
@@ -1023,7 +1045,14 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
           /^(?:split|replace|trim\w*|escape|\w*indexof|contains|startswith|endswith|ismatch|match(?:es)?|select\w*nodes?)$/i.test(
             holder.children[1].value,
           ))
-      if (!pattern && !/[\r\n]/.test(node.value) && node.value.length < 300 && HOST.test(node.value)) return ELSEWHERE
+      if (
+        !pattern &&
+        !/[\r\n]/.test(node.value) &&
+        node.value.length < 300 &&
+        away(node.value) &&
+        !SWITCH.test(node.value)
+      )
+        return ELSEWHERE
     }
   }
 
@@ -1086,7 +1115,10 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     const paths = args.filter((item) => (item.named === undefined ? true : roleOf(item.named) === "path"))
     /** Why a path the command reads or writes is asked about. */
     const doubt = (skip: (item: Argument) => boolean = () => false) => {
-      if (node.children.some((item) => kind(item) === "CommandParameter" && !roleOf(item.value))) return said
+      // `ls -R` is short for one that takes nothing after it, whichever of them it is.
+      const short = (item: Node) => /^(?:get-childitem|gci|dir|ls)$/.test(name) && /^re?$/i.test(item.value)
+      if (node.children.some((item) => kind(item) === "CommandParameter" && !roleOf(item.value) && !short(item)))
+        return said
       const wrong = paths.find(
         (item) => !skip(item) && kind(item.node) !== "ScriptBlockExpression" && !stays(item.node),
       )
@@ -1197,6 +1229,24 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (name === "get-process" || name === "gps" || name === "ps")
       return plain.some((item) => kind(item) === "CommandParameter" && /^c/i.test(item.value)) ? said : undefined
     if (/^pip3?$/.test(name)) return lists(texts) ? undefined : INTERNET
+    if (Object.hasOwn(TELLS, name)) {
+      const told = plain.every((item) => kind(item) !== "CommandParameter" || TELLS[name].test(item.value))
+      const [of, more] = args.filter((item) => item.at !== undefined || /^classname$/i.test(item.named ?? ""))
+      const known = name !== "get-ciminstance" || (!more && CLASSES.has(says(of?.node)?.toLowerCase() ?? ""))
+      return told && known ? undefined : said
+    }
+    if (name === "findstr") {
+      // `/F:`, `/G:` and `/D:` name files and folders to look in; the first word is what is looked for, unless `/C:` is.
+      const switches = plain.filter((_, index) => /^[-/]/.test(texts[index] ?? ""))
+      const files = plain
+        .filter((item) => !switches.includes(item))
+        .slice(texts.some((text) => /^\/c:/i.test(text ?? "")) ? 0 : 1)
+      return texts.every((text) => text !== undefined && !text.includes('"')) &&
+        switches.every((item) => /^[-/](?:[belrsixvnmop]+|c:.*)$/is.test(says(item) ?? `-${item.value}`)) &&
+        files.every((item) => stays(item))
+        ? undefined
+        : said
+    }
     if (PLAIN.has(name)) {
       if (!/^(?:foreach-object|foreach|%)$/.test(name)) return undefined
       // `| % Trim` reads what it names or calls it.

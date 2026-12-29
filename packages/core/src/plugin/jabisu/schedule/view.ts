@@ -22,6 +22,8 @@ export interface Dependencies {
   readonly fs: FSUtil.Interface
   readonly global: Pick<Global.Interface, "data" | "config">
   readonly sessions: Session.Interface
+  /** The model the engine starts a conversation with, for a person who has had none yet. */
+  readonly initial?: Effect.Effect<ScheduleStore.Schedule["model"]>
 }
 
 /** Runs shown for each schedule. */
@@ -69,14 +71,22 @@ const every = (store: ScheduleStore.Store, now: Date) =>
 
 export const list = (deps: Dependencies) => within(deps, (store) => listed(deps, store, new Date()))
 
-/** The model last used in a conversation, for a schedule made outside one; the free console may not work on schedules. */
+/**
+ * The model for a schedule made outside a conversation: the one last used in one, or else the one a first conversation
+ * would start with. The free console may not work on schedules.
+ */
 const model = (deps: Dependencies) =>
-  deps.sessions.list({ parentID: null, limit: 30, order: "desc" }).pipe(
-    Effect.map(
-      (page) => page.data.find((session) => session.model && session.model.providerID !== FreeConsole.ID)?.model,
-    ),
-    Effect.orElseSucceed(() => undefined),
-  )
+  Effect.gen(function* () {
+    const last = yield* deps.sessions.list({ parentID: null, limit: 30, order: "desc" }).pipe(
+      Effect.map(
+        (page) => page.data.find((session) => session.model && session.model.providerID !== FreeConsole.ID)?.model,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    )
+    if (last || !deps.initial) return last
+    const first = yield* deps.initial
+    return first?.providerID === FreeConsole.ID ? undefined : first
+  })
 
 export const save = (
   deps: Dependencies,
@@ -101,7 +111,7 @@ export const save = (
         const chosen = input.kind === "work" ? yield* model(deps) : undefined
         if (input.kind === "work" && !chosen)
           return yield* fail(
-            "어떤 AI로 할지 정할 수 없어요. 연결한 AI로 대화를 한 번 한 뒤에 다시 해 주세요. (무료 콘솔로는 일을 예약할 수 없어요.)",
+            "어떤 AI로 할지 정할 수 없어요. 설정 → 공급자에서 AI를 연결하거나, 연결한 AI로 대화를 한 번 한 뒤에 다시 해 주세요. (무료 콘솔로는 일을 예약할 수 없어요.)",
           )
         store.add(
           { ...content, kind: input.kind, when: input.when, services: [], ...(chosen ? { model: chosen } : {}) },

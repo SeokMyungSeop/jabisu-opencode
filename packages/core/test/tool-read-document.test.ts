@@ -668,7 +668,7 @@ describe("ReadTool documents", () => {
       "## Sheet: 예산\n가",
     )
     expect(await DocumentText.text("sheet", zip(book({ 예산: apart })))).toBe(
-      `## Sheet: 예산\n처음\n${",".repeat(16_383)}끝`,
+      `## Sheet: 예산\n(값이 없는 행은 뺐어요: 2~1048575행.)\n처음\n${",".repeat(16_383)}끝`,
     )
     expect(await DocumentText.text("sheet", Buffer.concat([zip(one), Buffer.alloc(100_000, "덧붙은 것")]))).toBe(
       "## Sheet: 예산\n가",
@@ -691,10 +691,117 @@ describe("ReadTool documents", () => {
       sheetOf(rows).replace("<sheetData>", `<dimension ref="${dimension}"/><sheetData>`)
 
     expect(await DocumentText.text("sheet", zip(book({ 예산: from("B2:E5") })))).toBe(
-      `## Sheet: 예산\n항목,금액,,비고\n인건비,"1,200,000",,"""확정"" 전\n다시"\n,,소계`,
+      `## Sheet: 예산\n(시트의 B열 2행부터 적었어요. 값이 없는 행은 뺐어요: 3행.)\n항목,금액,,비고\n인건비,"1,200,000",,"""확정"" 전\n다시"\n,,소계`,
     )
     expect(await DocumentText.text("sheet", zip(book({ 예산: from("A1:E5") })))).toStartWith(
-      "## Sheet: 예산\n,항목,금액,,비고\n",
+      "## Sheet: 예산\n(시트의 A열 2행부터 적었어요. 값이 없는 행은 뺐어요: 3행.)\n,항목,금액,,비고\n",
+    )
+  })
+
+  // By its address alone, models took the comment for one on the line of that number, two rows further down.
+  test("says which row of the sheet a comment is on and what that says, and which rows are left out", async () => {
+    const workbook = utils.book_new()
+    const sheet = utils.aoa_to_sheet([
+      ["물품 구입 내역"],
+      [],
+      ["품명", "금액", "비고", "담당자"],
+      [],
+      ["책상", "45,000", `${"긴 설명 ".repeat(30)}끝`, "최라온"],
+      ["모니터", 63_000, "두\n줄", "정마루"],
+      [],
+      [],
+      ["볼펜", 1_500, null, "문초롱"],
+    ])
+    sheet.B5.c = [{ a: "KIM", t: "CHECK THIS" }]
+    sheet.D6.c = [{ a: "KIM", t: "ASK HIM" }]
+    sheet.A8 = { t: "z", c: [{ a: "KIM", t: "ADD ONE" }] }
+    utils.book_append_sheet(workbook, sheet, "물품")
+
+    for (const bookType of ["xlsx", "xlsb", "biff8"] as const) {
+      const lines = (await DocumentText.text("sheet", write(workbook, { type: "buffer", bookType }))).split("\n")
+      expect(lines.slice(0, 3)).toEqual(["## Sheet: 물품", "(값이 없는 행은 뺐어요: 2, 4, 7~8행.)", "물품 구입 내역"])
+      expect(lines.slice(-5)).toEqual([
+        "### 칸에 달린 메모",
+        COMMENTS_NOTE,
+        `- B5 (시트 5행: 책상,"45,000",${"긴 설명 ".repeat(8)}…,최라온): CHECK THIS`,
+        "- D6 (시트 6행: 모니터,63000,두 줄,정마루): ASK HIM",
+        "- A8 (시트 8행: 값 없음): ADD ONE",
+      ])
+    }
+
+    const apart = utils.aoa_to_sheet(Array.from({ length: 31 }, (_, index) => (index % 2 ? [] : [index + 1])))
+    const wide = utils.aoa_to_sheet([Array.from({ length: 90 }, (_, index) => 100 + index)])
+    wide.A1.c = [{ a: "KIM", t: "TOO MANY" }]
+    const other = utils.book_new()
+    utils.book_append_sheet(other, apart, "띄엄띄엄")
+    utils.book_append_sheet(other, wide, "넓은 줄")
+    const read = await DocumentText.text("sheet", write(other, { type: "buffer", bookType: "xlsx" }))
+    expect(read).toContain("(값이 없는 행은 뺐어요: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20 … 모두 15개 행.)")
+    // Counted by rows, not by the gaps they are in.
+    const gaps = utils.aoa_to_sheet(Array.from({ length: 34 }, (_, index) => (index % 3 ? [] : [index + 1])))
+    const third = utils.book_new()
+    utils.book_append_sheet(third, gaps, "두 줄씩")
+    expect(await DocumentText.text("sheet", write(third, { type: "buffer", bookType: "xlsx" }))).toContain(
+      "29~30 … 모두 22개 행.)",
+    )
+    // One that begins at another column.
+    const moved = utils.aoa_to_sheet([])
+    utils.sheet_add_aoa(
+      moved,
+      [
+        ["품명", "담당자"],
+        ["책상", "최라온"],
+      ],
+      { origin: "B2" },
+    )
+    moved["!ref"] = "B2:C3"
+    moved.C3.c = [{ a: "KIM", t: "HIM" }]
+    const fourth = utils.book_new()
+    utils.book_append_sheet(fourth, moved, "옮긴 표")
+    expect(await DocumentText.text("sheet", write(fourth, { type: "buffer", bookType: "xlsx" }))).toBe(
+      `## Sheet: 옮긴 표\n(시트의 B열 2행부터 적었어요.)\n품명,담당자\n책상,최라온\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- C3 (시트 3행: 책상,최라온): HIM`,
+    )
+    expect(read).toEndWith(
+      `- A1 (시트 1행: ${Array.from({ length: 50 }, (_, index) => 100 + index).join(",")},…): TOO MANY`,
+    )
+  })
+
+  test("says which formulas have no result, and takes none for that whose result is an empty text", async () => {
+    const formula = (at: string, rest: string, attributes = "") => `<c r="${at}"${attributes}><f>A1*2</f>${rest}</c>`
+    const rows = [
+      `<row r="1"><c r="A1"><v>3</v></c>${formula("B1", "<v>6</v>")}${formula("C1", "<v></v>")}</row>`,
+      `<row r="2">${formula("A2", "", ' s="0"')}${formula("B2", "<v/>")}${formula("C2", "<v></v>", ' t="str"')}</row>`,
+      `<row r="3"><c r="A3"><f t="shared" si="0"/><v>9</v></c><c r="B3"><f t="shared" si="0"/><v /></c></row>`,
+      `<row r="4"><c r="A4" t="inlineStr"><is><t>a &lt;f> of: f x</t></is></c></row>`,
+    ].join("")
+    const ruled = sheetOf(rows).replace(
+      "</worksheet>",
+      `<extLst><ext><x14:cfRule r="B9"><xm:f>B9</xm:f></x14:cfRule></ext></extLst></worksheet>`,
+    )
+    const many = Array.from({ length: 12 }, (_, index) => `<row r="${index + 1}">${formula(`A${index + 1}`, "")}</row>`)
+    const said = (cells: string) =>
+      `(셈 결과가 저장되지 않은 수식 칸이 있어요: ${cells}. 파일을 열어 한 번 저장하면 값이 보여요.)`
+
+    expect(await DocumentText.text("sheet", zip(book({ 예산: ruled })))).toBe(
+      `## Sheet: 예산\n(값이 없는 행은 뺐어요: 2행.)\n3,6\n9\na <f> of: f x\n${said("C1, A2, B2, B3")}`,
+    )
+    // Said of the sheet whose part has them, whichever stands first.
+    const swapped = book({ 앞: ruled, 뒤: sheetOf(`<row r="1"><c r="A1"><v>7</v></c></row>`) })
+    const links = "xl/_rels/workbook.xml.rels"
+    swapped[links] = swapped[links]
+      .replace("sheet1.xml", "sheet0.xml")
+      .replace("sheet2.xml", "sheet1.xml")
+      .replace("sheet0.xml", "sheet2.xml")
+    expect(await DocumentText.text("sheet", zip(swapped))).toBe(
+      `## Sheet: 앞\n7\n\n## Sheet: 뒤\n(값이 없는 행은 뺐어요: 2행.)\n3,6\n9\na <f> of: f x\n${said("C1, A2, B2, B3")}`,
+    )
+    expect(await DocumentText.text("sheet", zip(book({ 앞: ruled, 뒤: sheetOf(many.join("")) })))).toEndWith(
+      `## Sheet: 뒤\n(empty)\n${said("A1, A2, A3, A4, A5, A6, A7, A8, A9, A10 … 모두 12칸")}`,
+    )
+    // Some programs name each element with the space it is of.
+    const prefixed = sheetOf(rows).replace(/<(\/?)(?=[a-z])/g, "<$1x:")
+    expect(await DocumentText.text("sheet", zip(book({ 예산: prefixed.replace("xmlns=", "xmlns:x=") })))).toEndWith(
+      said("C1, A2, B2, B3"),
     )
   })
 
@@ -780,12 +887,83 @@ describe("ReadTool documents", () => {
 
   test("says so when a sheet is cut short though its part is whole", async () => {
     const row = `<row r="1"><c r="A1" t="inlineStr"><is><t>가</t></is></c></row>`
-    const cut = sheetOf(row).replace("</sheetData></worksheet>", "")
+    const cut = sheetOf(row.replace("</row>", "")).replace("</sheetData></worksheet>", "")
 
     expect(await DocumentText.text("sheet", zip(book({ 예산: cut })))).toBe(
       "## Sheet: 예산\n(비었거나, 망가져서 읽지 못했어요.)\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)",
     )
     expect(await DocumentText.text("sheet", zip(book({ 예산: sheetOf("") })))).toBe("## Sheet: 예산\n(empty)")
+  })
+
+  // Ended wherever its last row did, a damaged sheet had the values of its first rows written over by what came after.
+  test("reads the sound rows of a sheet before the damage, and none that come after", async () => {
+    const cell = (at: string, value: string) => `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`
+    const row = (number: number, value = `값 ${number}`) =>
+      `<row r="${number}">${cell(`A${number}`, value)}<c r="B${number}"><f>1+${number}</f><v>${number}</v></c></row>`
+    const sound = `${row(1)}${row(2)}<row r="3"/>\n${row(5)}`
+    const read = (rest: string, change = (sheet: string) => sheet) =>
+      DocumentText.text(
+        "sheet",
+        zip(book({ 예산: change(sheetOf(sound + rest).replace("</sheetData></worksheet>", "")), 끝: sheetOf(row(1)) })),
+      )
+    const kept =
+      "## Sheet: 예산\n(값이 없는 행은 뺐어요: 3~4행.)\n값 1,1\n값 2,2\n값 5,5\n(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)\n\n## Sheet: 끝\n값 1,1\n\n(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+
+    for (const rest of [
+      "",
+      `<row r="6"><c r="A6"><v>6</v>`,
+      // A number that does not go up, cells of another row or out of their order, and something between the rows.
+      `${row(2, "덮어쓴 값")}${row(7)}`,
+      `<row r="6">${cell("A2", "덮어쓴 값")}</row>${row(7)}`,
+      `<row r="6">${cell("B6", "나")}${cell("A6", "가")}</row>${row(7)}`,
+      `깨진 글${row(6)}`,
+      `<row r="6">${cell("A6", "가")}깨진 글</row>${row(7)}`,
+      `<row r="6"><c r="A6" t="inlineStr"><is><t>가</t></i${cell("B6", "나")}</row>${row(7)}`,
+      // No number, no text of the workbook, a letter that is none, and a tag of a row that lost its name.
+      `<row r="6"><c r="A6"><v>1,4#</v></c></row>${row(7)}`,
+      `<row r="6"><c r="A6" t="s"><v>8</v></c></row>${row(7)}`,
+      `${row(6, "값 \ufffd")}${row(7)}`,
+      // A kind of cell there is none of, whose text would be left out, and AA before B.
+      `<row r="6"><c r="A6" t="inl/20Str"><is><t>가</t></is></c><c r="B6"><v>6</v></c></row>${row(7)}`,
+      `<row r="6">${cell("AA6", "가")}${cell("B6", "나")}</row>${row(7)}`,
+      `<r"6">${cell("A6", "가")}</row>${row(7)}`,
+    ])
+      expect(await read(rest)).toBe(kept)
+    expect(await read("", (sheet) => sheet.replace(/<(\/?)(?=[a-z])/g, "<$1x:").replace("xmlns=", "xmlns:x="))).toBe(
+      kept,
+    )
+    const { "xl/_rels/workbook.xml.rels": _, ...unlinked } = book({
+      예산: sheetOf(sound).replace(/<\/sheetData>.*/, ""),
+    })
+    expect(await DocumentText.text("sheet", zip(unlinked))).toContain("(이 시트는 5행까지만 읽었어요.")
+    // A row that was kept may have a formula without its result.
+    expect(await read(`<row r="6"><c r="A6"><f>1+5</f></c><c r="B6"><v>6</v></c></row><row r="7">`)).toContain(
+      "(셈 결과가 저장되지 않은 수식 칸이 있어요: A6.",
+    )
+    // Texts kept in a list of their own are read as long as that is whole.
+    const listed = (strings: string) => {
+      const entries = book({
+        예산: sheetOf(`<row r="1"><c r="A1" t="s"><v>1</v></c></row>`).replace(/<\/sheetData>.*/, ""),
+      })
+      const type = `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`
+      return DocumentText.text(
+        "sheet",
+        zip({
+          ...entries,
+          "[Content_Types].xml": entries["[Content_Types].xml"].replace("</Types>", type),
+          "xl/sharedStrings.xml": xml(strings),
+        }),
+      )
+    }
+    const strings = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>가</t></si><si><t>나</t></si></sst>`
+    expect(await listed(strings)).toStartWith("## Sheet: 예산\n나\n(이 시트는 1행까지만 읽었어요.")
+    expect(await listed(strings.replace("</sst>", ""))).toStartWith(
+      "## Sheet: 예산\n(비었거나, 망가져서 읽지 못했어요.)",
+    )
+    // One whose rows end is read as before, though its part is cut short after them.
+    expect(await read("</sheetData><mergeCells>")).toBe(
+      kept.replace("(이 시트는 5행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)\n", ""),
+    )
   })
 
   test("reads a workbook of Excel 95 in its code page, and one for both 95 and 97 by its later half", async () => {
@@ -817,7 +995,7 @@ describe("ReadTool documents", () => {
     const note = Buffer.concat([u16(0x1c, 12, 0, 1, 6), Buffer.from("c3d1b9abb0fa", "hex")])
     const noted = Buffer.concat([early.subarray(0, end), note, early.subarray(end)])
     expect(await DocumentText.text("sheet", compound({ "/Book": noted }))).toBe(
-      "## Sheet: 집행\n총무과,1200\n### 칸에 달린 메모\n- B1: 총무과",
+      `## Sheet: 집행\n총무과,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- B1 (시트 1행: 총무과,1200): 총무과`,
     )
 
     // Cut short in the middle of its last letter it is read without that, and what is in no code page stays as it is.
@@ -827,7 +1005,9 @@ describe("ReadTool documents", () => {
     ]) {
       const cut = Buffer.concat([u16(0x1c, 11, 0, 1, 5), Buffer.from(bytes, "hex")])
       const file = Buffer.concat([early.subarray(0, end), cut, early.subarray(end)])
-      expect(await DocumentText.text("sheet", compound({ "/Book": file }))).toEndWith(`\n- B1: ${said}`)
+      expect(await DocumentText.text("sheet", compound({ "/Book": file }))).toEndWith(
+        `\n- B1 (시트 1행: 총무과,1200): ${said}`,
+      )
     }
 
     // "予算" and "経理" as code page 932 has them.
@@ -862,10 +1042,12 @@ describe("ReadTool documents", () => {
     }
 
     expect(await DocumentText.text("sheet", compound({ "/Workbook": stream }))).toBe(
-      "## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n- A1: CHECK AGAIN",
+      `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 (시트 1행: 항목,1200): CHECK AGAIN`,
     )
     for (const text of ["금액은 부가세 포함", "가", "담당 바뀜 3월부터 ".repeat(40).trim()])
-      expect(await said(text)).toBe(`## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n- A1: ${text}`)
+      expect(await said(text)).toBe(
+        `## Sheet: 예산\n항목,1200\n### 칸에 달린 메모\n${COMMENTS_NOTE}\n- A1 (시트 1행: 항목,1200): ${text}`,
+      )
   })
 
   test("says which sheets are hidden, and writes a short date the same wherever it is read", async () => {
@@ -1210,7 +1392,8 @@ describe("ReadTool documents", () => {
           "항목,금액",
           "인건비,1500000",
           "### 칸에 달린 메모",
-          "- B2: 확정 전 다시 볼 것",
+          COMMENTS_NOTE,
+          "- B2 (시트 2행: 인건비,1500000): 확정 전 다시 볼 것",
         ].join("\n"),
       })
     }),
@@ -1227,7 +1410,7 @@ describe("ReadTool documents", () => {
       utils.book_append_sheet(workbook, sheet, "예산")
 
       expect(yield* readDocument("budget.xlsx", write(workbook, { type: "buffer", bookType: "xlsx" }))).toMatchObject({
-        content: expect.stringContaining("- B2: 단가를 확인해 주세요"),
+        content: expect.stringContaining("- B2 (시트 2행: 인건비,1500000): 단가를 확인해 주세요"),
       })
     }),
   )
@@ -1377,6 +1560,31 @@ describe("ReadTool text in older encodings", () => {
     }),
   )
 
+  test("reads UTF-16 without a mark either way round, and takes no binary file for it", () => {
+    const utf16be = (text: string) => utf16(text).swap16()
+    for (const text of [
+      "이름\t값\r\n설아름\t58\r\n",
+      "가저가저 가저가저 가저가저 가저",
+      "plain words 😀 only",
+      `${"총무과 예산 1,200원\r\n".repeat(10_000)}끝`,
+    ])
+      for (const bytes of [utf16(text), utf16be(text)])
+        expect(DocumentText.oldText(bytes)).toEqual({ label: "UTF-16 text file", text })
+    const words = utf16("이름 값 설아름 58 총무과 예산 ")
+    for (const bytes of [
+      // A few letters are too few to tell, and so is one zero: taken in pairs, English letters are Hanja.
+      utf16("a b c"),
+      Buffer.from("abcdefghijklmnopqrstuvwxyz\0z"),
+      Buffer.concat([words, Buffer.from([0])]),
+      Buffer.concat([words, u16(0, 0)]),
+      Buffer.concat([words, u16(0xd800, 0x20)]),
+      Buffer.concat([words, u16(7)]),
+      u32(1, 2, 3, 4, 5, 6, 7, 8),
+      Buffer.from(Float64Array.from([1.5, 2.25, 1200, 44]).buffer),
+    ])
+      expect(DocumentText.oldText(bytes)).toBeUndefined()
+  })
+
   test("takes UTF-8 cut in the middle of a letter for UTF-8", () => {
     // What is left of the last letter of each is a letter of code page 949 as well.
     for (const text of ["총무과 예산", "budget 가"])
@@ -1499,6 +1707,8 @@ describe("ReadDocument text to search", () => {
     expect((await ReadDocument.convert("docx", word("<w:p><w:r><w:t>확인</w:t></w:r></w:p>"))).text).toBe("확인")
   })
 })
+
+const COMMENTS_NOTE = "(괄호 안이 메모가 달린 줄이에요. 시트의 행 번호라서 이 글의 줄 번호와는 달라요.)"
 
 const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
 const P = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`

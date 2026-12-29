@@ -1204,7 +1204,7 @@ export const dict = {
   "jabisu.nav.schedule": "Schedules",
   "jabisu.nav.schedule.waiting": "{{count}} to answer",
   "jabisu.schedule.remind": "Reminder: {{name}}",
-  "jabisu.schedule.waiting": "“{{name}}” waits for your approval",
+  "jabisu.schedule.waiting": "Waiting for your approval: {{name}}",
   "jabisu.schedule.waiting.hint": "Open the conversation to answer. After a day it goes on without that part.",
   "jabisu.schedule.done": "Schedule done: {{name}}",
   "jabisu.schedule.partly": "Schedule partly done: {{name}}",

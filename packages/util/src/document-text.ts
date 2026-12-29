@@ -24,17 +24,49 @@ const ruined = () => new Unreadable("it is damaged")
 /**
  * What a plain text file says when it is in an older encoding than UTF-8, and which one that is. Notepad's and Excel's
  * older Korean files, such as a CSV saved from Excel, are in code page 949, and a file saved as 유니코드 starts with a
- * mark that says it is UTF-16. A letter cut in two, as some programs leave at the end of a field, breaks in either, so
- * the one with fewer broken letters is right.
+ * mark that says it is UTF-16; some programs leave that out. A letter cut in two, as some leave at the end of a field,
+ * breaks in either, so the one with fewer broken letters is right.
  */
 export function oldText(bytes: Uint8Array) {
   const wide =
-    bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff && "utf-16be"
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? "utf-16le"
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? "utf-16be"
+        : unmarkedUtf16(bytes)
   if (wide) return { label: "UTF-16 text file", text: new TextDecoder(wide).decode(bytes) }
   if (bytes.includes(0) || isUtf8(bytes)) return undefined
   const broken = (text: string) => text.split("\ufffd").length
   const text = new TextDecoder("euc-kr").decode(bytes)
-  return broken(text) < broken(new TextDecoder().decode(bytes)) ? { label: "code page 949 text file", text } : undefined
+  return broken(text) < broken(new TextDecoder().decode(bytes)) ? { label: CODE_PAGE_949, text } : undefined
+}
+
+const CODE_PAGE_949 = "code page 949 text file"
+
+/** Whether a plain text file is in the older Korean encoding, by the rule `oldText` reads it with. */
+export const isOldKorean = (bytes: Uint8Array) => oldText(bytes)?.label === CODE_PAGE_949
+
+// What Korean and English texts are written with. Of a binary file read as UTF-16 something soon falls outside.
+const PLAIN_TEXT =
+  /^[\t\n\r\x20-\x7e\xa0\xa7\xa9\xab\xae\xb0-\xb3\xb7\xbb\xd7\xf7\u2000-\u206f\u20a9\u20ac\u2100-\u27bf\u3000-\u303f\u3130-\u318f\u3200-\u33ff\u4e00-\u9fff\uac00-\ud7a3\uff00-\uffef\u{1f300}-\u{1faff}]+$/u
+// Only the beginning decides, so that a file is the same whether it was read in part or whole.
+const UTF16_SAMPLE = 64 * 1024
+
+/**
+ * Which way round a text file is in UTF-16 when it has no mark to say so. Spaces, digits and line ends have a zero for
+ * their higher half, on the one side of each pair or on the other.
+ */
+function unmarkedUtf16(bytes: Uint8Array) {
+  if (bytes.length < 16 || !bytes.includes(0)) return undefined
+  const sample = bytes.subarray(0, UTF16_SAMPLE)
+  if (sample.length % 2) return undefined
+  const zeros = [0, 0]
+  for (let index = 0; index < sample.length; index++) if (sample[index] === 0) zeros[index % 2]++
+  // Some Hangul, such as 가, have a zero for their lower half, so the side with more of them does not settle it alone.
+  return (["utf-16be", "utf-16le"] as const).find(
+    (label, side) =>
+      zeros[side] >= sample.length / 20 && PLAIN_TEXT.test(new TextDecoder(label).decode(sample, { stream: true })),
+  )
 }
 
 /** Whether bytes are UTF-8 as far as they go; a last letter cut in two by the end of a chunk is. */
@@ -265,6 +297,21 @@ type SheetCell = CellObject & { readonly c?: readonly { readonly t?: string }[] 
 // As far as a sheet goes. A damaged file may put a cell billions of columns away.
 const MAX_SHEET_COLUMNS = 16_384
 const MAX_SHEET_ROWS = 1_048_576
+// How much of a cell, and of its row, stands beside a comment to tell which row it is on.
+const MAX_BRIEF_CELL = 40
+const MAX_BRIEF_ROW = 200
+// How many places a note about a sheet names before it only counts them.
+const MAX_NAMED = 10
+// Models that counted lines to the row of a comment took it for one on the wrong row, or said so of a right one.
+const COMMENTS_NOTE = "(괄호 안이 메모가 달린 줄이에요. 시트의 행 번호라서 이 글의 줄 번호와는 달라요.)"
+
+/** What a sheet's part tells that SheetJS leaves out. */
+type SheetPart = {
+  /** The cells with a formula and no result. */
+  readonly unsolved: readonly string[]
+  /** The last row before the damage, of a sheet that lost its end. */
+  readonly last?: number
+}
 
 async function sheet(bytes: Uint8Array) {
   const { CFB, read, utils } = await import("xlsx")
@@ -277,15 +324,31 @@ async function sheet(bytes: Uint8Array) {
   if (book && (book[0] !== 0x09 || book[1] > 0x08)) throw ruined()
   const say = book ? sheetText(book) : (text: string) => text
   let short = false
+  const sheetParts = new Map<string, SheetPart>()
   // SheetJS's own reader of containers never ends on some that are not as they say, so what it gets is packed anew with
   // what was read.
   const packed = async (lost: readonly string[]) => {
     if (archive) {
       const parts = new Map<string, Uint8Array>(lost.map((name) => [name, NOTHING]))
+      const torn: string[] = []
       // Pictures say nothing here, and are most of what a large workbook holds.
       for await (const [name, content] of archive.parts(/\.(?:xml|rels|bin)$/i)) {
         parts.set(name, content)
-        if (/\.xml$/i.test(name) && !closed(content)) short = true
+        const whole = !/\.xml$/i.test(name) || closed(content)
+        if (!whole) short = true
+        if (!/\/worksheets\/[^/]+\.xml$/i.test(name)) continue
+        sheetParts.set(name, { unsolved: unsolved(content) })
+        if (!whole || archive.damaged()) torn.push(name)
+      }
+      // Of a list of texts that lost its end SheetJS takes none, and a cell that names one it has not fails the sheet.
+      const strings = torn.length ? parts.get("xl/sharedStrings.xml") : undefined
+      const texts = strings && closed(strings) ? (UTF8.decode(strings).match(/<(?:\w+:)?si[\s/>]/g)?.length ?? 0) : 0
+      for (const name of torn) {
+        const sound = soundRows(UTF8.decode(parts.get(name)), texts)
+        if (!sound) continue
+        const content = new TextEncoder().encode(sound.text)
+        parts.set(name, content)
+        sheetParts.set(name, { unsolved: unsolved(content), last: sound.last })
       }
       return store(parts)
     }
@@ -324,13 +387,23 @@ async function sheet(bytes: Uint8Array) {
   // A workbook has a sheet at the least, so one without any is not empty but has lost the list of them.
   if (!workbook.SheetNames.length) throw ruined()
   let far = false
+  const links = archive && (await relationships(archive, "xl/workbook.xml"))
+  const said = (cell: SheetCell | undefined) =>
+    cell === undefined || cell.v === undefined || cell.v === null ? "" : say(cell.w ?? utils.format_cell(cell))
   const sheets = workbook.SheetNames.map((name, index) => {
     const title = `## Sheet: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (hidden)" : ""}`
     const content: WorkSheet | undefined = workbook.Sheets[name]
     if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
     const start = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
+    const link = (workbook.Workbook?.Sheets?.[index] as { readonly id?: string } | undefined)?.id
+    // Without what says which part a sheet is, SheetJS takes them in their order.
+    const part = sheetParts.get(links?.get(link ?? "")?.target ?? `xl/worksheets/sheet${index + 1}.xml`)
     const rows: string[] = []
     const comments: string[] = []
+    // Rows as Excel numbers them: the first and the last with a value, and the runs between of those without.
+    let first = 0
+    let latest = 0
+    const blank: (readonly [from: number, to: number])[] = []
     // Only the rows and cells there are: SheetJS's own text goes over each cell between the first and the last, and two
     // far apart make billions of them.
     const cells: readonly (readonly SheetCell[])[] = content["!data"] ?? []
@@ -341,6 +414,7 @@ async function sheet(bytes: Uint8Array) {
       if (row.length > MAX_SHEET_COLUMNS) far = true
       let line = ""
       let last = start
+      const noted: { readonly at: string; readonly text: string }[] = []
       for (let c = 0; c < Math.min(row.length, MAX_SHEET_COLUMNS); c++) {
         const cell = row[c]
         if (!cell) continue
@@ -351,21 +425,154 @@ async function sheet(bytes: Uint8Array) {
             const text = say(utf8((comment.t ?? "").split("\0", 1)[0]))
               .trim()
               .replace(/\s*\n\s*/g, " ")
-            if (text) comments.push(`- ${utils.encode_cell({ r, c })}: ${text}`)
+            if (text) noted.push({ at: utils.encode_cell({ r, c }), text })
           }
-        if (cell.v === undefined || cell.v === null || c < start) continue
-        const text = say(cell.w ?? utils.format_cell(cell))
+        const text = c < start ? "" : said(cell)
         if (!text) continue
-        line += ",".repeat(c - last) + (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text)
+        line += ",".repeat(c - last) + quoted(text)
         last = c
       }
-      if (line) rows.push(line)
+      if (noted.length) {
+        // An address alone does not lead to a line here: these are not numbered as the rows are, and some are left out.
+        const cells = Array.from({ length: Math.min(row.length, MAX_SHEET_COLUMNS) - start }, (_, index) =>
+          quoted(cut(said(row[start + index]).replace(/\s+/g, " "), MAX_BRIEF_CELL)),
+        )
+        const brief = cut(cells.join(",").replace(/,+$/, ""), MAX_BRIEF_ROW) || (damaged ? "" : "값 없음")
+        comments.push(...noted.map(({ at, text }) => `- ${at} (시트 ${r + 1}행${brief && `: ${brief}`}): ${text}`))
+      }
+      if (!line) continue
+      if (latest && r > latest) blank.push([latest + 1, r])
+      first ||= r + 1
+      latest = r + 1
+      rows.push(line)
     }
     const text = rows.join("\n").trimEnd() || (damaged || far ? "(비었거나, 망가져서 읽지 못했어요.)" : "(empty)")
-    return [title, text, ...(comments.length ? ["### 칸에 달린 메모", ...comments] : [])].join("\n")
+    const place = [
+      ...(first > 1 || (first && start > 0) ? [`시트의 ${utils.encode_col(start)}열 ${first}행부터 적었어요.`] : []),
+      ...(blank.length
+        ? [
+            `값이 없는 행은 뺐어요: ${listed(
+              blank.map(([from, to]) => (from === to ? `${from}` : `${from}~${to}`)),
+              `모두 ${blank.reduce((total, [from, to]) => total + to - from + 1, 0)}개 `,
+            )}행.`,
+          ]
+        : []),
+    ].join(" ")
+    return [
+      title,
+      ...(place ? [`(${place})`] : []),
+      text,
+      ...(part?.last ? [`(이 시트는 ${part.last}행까지만 읽었어요. 그 뒤는 망가져서 읽지 못했어요.)`] : []),
+      ...(part?.unsolved.length
+        ? [
+            `(셈 결과가 저장되지 않은 수식 칸이 있어요: ${listed(part.unsolved, `모두 ${part.unsolved.length}칸`)}. 파일을 열어 한 번 저장하면 값이 보여요.)`,
+          ]
+        : []),
+      ...(comments.length ? ["### 칸에 달린 메모", COMMENTS_NOTE, ...comments] : []),
+    ].join("\n")
   })
   return [...sheets, ...(damaged || far ? [DAMAGED] : [])].join("\n\n")
 }
+
+const quoted = (text: string) => (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text)
+
+const cut = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most).replace(/[\ud800-\udbff]$/, "")}…` : text
+
+const listed = (places: readonly string[], all: string) =>
+  places.length > MAX_NAMED ? `${places.slice(0, MAX_NAMED).join(", ")} … ${all}` : places.join(", ")
+
+/**
+ * The cells of a sheet's part that have a formula and no result, as programs that write a workbook without working it
+ * out leave them. SheetJS drops such a cell, and with its formulas on takes far longer.
+ */
+function unsolved(content: Uint8Array) {
+  const cells: string[] = []
+  const text = (from: number, to: number) => UTF8.decode(content.subarray(from, to))
+  // Few letters but those of a formula's own tags are an f, and one byte is quick to look for.
+  for (let at = content.indexOf(0x66); at >= 0; at = content.indexOf(0x66, at + 1)) {
+    const next = content[at + 1]
+    if ((content[at - 1] !== 0x3c && content[at - 1] !== 0x3a) || (next !== 0x3e && next !== 0x20 && next !== 0x2f))
+      continue
+    const open = content.indexOf(0x3e, at)
+    const close = content[open - 1] === 0x2f ? open - 1 : content.indexOf(0x3c, open)
+    if (open < 0 || close < 0) break
+    if (content[close] === 0x3c && content[close + 1] !== 0x2f) continue
+    const end = content.indexOf(0x3e, close) + 1
+    // Nearly every one goes on with `<v>` and a result.
+    if (content[end + 1] === 0x76 && content[end + 2] === 0x3e && content[end + 3] !== 0x3c) continue
+    if (/^\s*<(?:\w+:)?v(?:\s[^<>]*)?(?<!\/)>[^<]/.test(text(end, end + 200))) continue
+    // A formula of a rule or a chart stands in no cell. One that comes to an empty text says that it is a text.
+    const start = content.lastIndexOf(0x3c, content.lastIndexOf(0x3c, at) - 1)
+    const cell = /^<(?:\w+:)?c(\s[^<>]*)>\s*<(?:\w+:)?$/.exec(text(start, at))?.[1]
+    const address = cell && !/\st=["']str["']/.test(cell) && /\sr=["']([A-Z]+\d+)["']/.exec(cell)?.[1]
+    if (address) cells.push(address)
+  }
+  return cells
+}
+
+const XML_ATTRIBUTES = `((?:\\s+[\\w:.-]+=(?:"[^"<>]*"|'[^'<>]*'))*)\\s*`
+const XML_VALUE = (name: string) => `(?:\\s*<\\1${name}${XML_ATTRIBUTES}(?:/>|>([^<]*)</\\1${name}>))?`
+const SHEET_ROW = new RegExp(`\\s*<(\\w+:)?row${XML_ATTRIBUTES}(?:/>|>([^]*?)</\\1row>)`, "y")
+const SHEET_CELL = new RegExp(
+  `\\s*<(\\w+:)?c${XML_ATTRIBUTES}(?:/>|>${XML_VALUE("f")}${XML_VALUE("v")}(?:\\s*<\\1(is|extLst)[\\s>](?:(?!<\\1(?:c|row|is)[\\s/>])[^])*?</\\1\\7>)*\\s*</\\1c>)`,
+  "y",
+)
+
+/**
+ * A sheet that lost the end of its rows, ended after the last one before the damage. What comes after may repeat rows
+ * from before it with other values, so they are taken only while each goes on right where the one before it ended, with a
+ * higher number and nothing but cells of its own.
+ */
+function soundRows(sheet: string, texts: number) {
+  const open = /<((?:\w+:)?)sheetData(?:\s[^<>]*)?(?<!\/)>/.exec(sheet)
+  if (!open || sheet.includes(`</${open[1]}sheetData>`)) return
+  let end = open.index + open[0].length
+  let last = 0
+  for (;;) {
+    SHEET_ROW.lastIndex = end
+    const row = SHEET_ROW.exec(sheet)
+    if (!row) break
+    const number = Number(attribute(row[2], "r") ?? last + 1)
+    if (!(number > last && number <= MAX_SHEET_ROWS) || !soundCells(row[3] ?? "", number, texts)) break
+    last = number
+    end = SHEET_ROW.lastIndex
+  }
+  return last ? { last, text: `${sheet.slice(0, end)}</${open[1]}sheetData></${open[1]}worksheet>` } : undefined
+}
+
+const SHEET_TYPES = new Set(["b", "d", "e", "inlineStr", "n", "s", "str"])
+
+function soundCells(cells: string, row: number, texts: number) {
+  if (/[\0-\x08\x0b\x0c\x0e-\x1f\ufffd]/.test(cells)) return false
+  let end = 0
+  let column = ""
+  for (;;) {
+    SHEET_CELL.lastIndex = end
+    const cell = SHEET_CELL.exec(cells)
+    if (!cell) return !cells.slice(end).trim()
+    end = SHEET_CELL.lastIndex
+    const address = attribute(cell[2], "r")
+    if (address !== undefined) {
+      const [, letters, number] = /^([A-Z]{1,3})(\d+)$/.exec(address) ?? []
+      if (Number(number) !== row || letters.length < column.length) return false
+      if (letters.length === column.length && letters <= column) return false
+      column = letters
+    }
+    const type = attribute(cell[2], "t") ?? "n"
+    // What a kind no sheet has holds is left out, and the row would come without it.
+    if (!SHEET_TYPES.has(type)) return false
+    const value = cell[6] ?? ""
+    if (type === "n" && !Number.isFinite(Number(value))) return false
+    if (type === "s" && !(/^\d+$/.test(value) && Number(value) < texts)) return false
+  }
+}
+
+const attribute = (attributes: string, name: string) =>
+  new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)')`)
+    .exec(attributes)
+    ?.slice(1)
+    .find((value) => value !== undefined)
 
 /** Whether an XML part ends with the end of what it begins with; one cut short has lost what came after. */
 function closed(content: Uint8Array) {

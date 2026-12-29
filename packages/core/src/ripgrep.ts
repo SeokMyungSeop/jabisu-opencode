@@ -1,8 +1,10 @@
 export * as Ripgrep from "./ripgrep.js"
 
+import path from "path"
 import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { Entry, Match } from "@opencode/schema/filesystem"
+import { DocumentText } from "@opencode/util/document-text"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { collectStream, waitForAbort } from "@opencode/util/process"
 import { Environment } from "./environment/index.js"
@@ -18,6 +20,8 @@ import { RipgrepBinary } from "./ripgrep/binary.js"
 
 const ERROR_BYTES = 8 * 1024
 const MAX_SUBMATCHES = 100
+// As much of a file as the read tool tells an older encoding by before it takes in the rest.
+const FIRST_CHUNK = 256 * 1024
 
 /**
  * Ripgrep gives what is not UTF-8 as bytes, and one Korean file of an older program among those searched made the whole
@@ -173,6 +177,61 @@ const layer = Layer.effect(
       )
     }
 
+    /** Whether the read tool would read a file as one of code page 949. */
+    const isOldKorean = (file: string) =>
+      Effect.gen(function* () {
+        const first = yield* environment.files.read(file, { offset: 0, length: FIRST_CHUNK })
+        if (DocumentText.isOldKorean(first.bytes)) return true
+        if (first.info.size <= FIRST_CHUNK || first.info.size > DocumentText.MAX_DOCUMENT_BYTES) return false
+        return DocumentText.isOldKorean((yield* environment.files.read(file)).bytes)
+      }).pipe(Effect.orElseSucceed(() => false))
+
+    /** The lines of files that match, or, of those of code page 949 alone, the lines that do once read in it. */
+    const matches = (input: GrepInput, old?: Map<string, boolean>) =>
+      run<RawMatchData>({
+        ...input,
+        args: [
+          "--no-config",
+          "--json",
+          "--hidden",
+          "--no-messages",
+          ...(old ? ["--encoding=euc-kr"] : []),
+          ...(input.literal ? ["--fixed-strings"] : []),
+          ...(input.caseSensitive === false ? ["--ignore-case"] : []),
+          ...(input.include ? [`--glob=${input.include}`] : []),
+          "--glob=!**/.git/**",
+          "--",
+          input.pattern,
+          input.file ?? ".",
+        ],
+        parse: (line) =>
+          decodeJsonRecord(line).pipe(
+            Effect.mapError((cause) => failure("Invalid ripgrep JSON output", cause)),
+            Effect.flatMap((json) => {
+              if (!json || typeof json !== "object" || !("type" in json) || json.type !== "match")
+                return Effect.undefined
+              return Schema.decodeUnknownEffect(RawMatch)(worded(json)).pipe(
+                Effect.map((match) => ({
+                  ...match.data,
+                  path: { text: normalizePath(match.data.path.text) },
+                  submatches: match.data.submatches.slice(0, MAX_SUBMATCHES),
+                })),
+                Effect.mapError((cause) => failure("Invalid ripgrep match output", cause)),
+              )
+            }),
+            Effect.flatMap((match) => {
+              if (!old || !match) return Effect.succeed(match)
+              const file = match.path.text
+              const known = old.get(file)
+              if (known !== undefined) return Effect.succeed(known ? match : undefined)
+              return isOldKorean(path.resolve(input.cwd, file)).pipe(
+                Effect.tap((is) => Effect.sync(() => old.set(file, is))),
+                Effect.map((is) => (is ? match : undefined)),
+              )
+            }),
+          ),
+      })
+
     return Service.of({
       glob: (input) =>
         run<string>({
@@ -229,37 +288,15 @@ const layer = Layer.effect(
           onItem: input.onEntry,
         }).pipe(Effect.catchTag("Ripgrep.InvalidPatternError", (cause) => Effect.fail(failure(cause.message, cause)))),
       grep: (input) =>
-        run<RawMatchData>({
-          ...input,
-          args: [
-            "--no-config",
-            "--json",
-            "--hidden",
-            "--no-messages",
-            ...(input.literal ? ["--fixed-strings"] : []),
-            ...(input.caseSensitive === false ? ["--ignore-case"] : []),
-            ...(input.include ? [`--glob=${input.include}`] : []),
-            "--glob=!**/.git/**",
-            "--",
-            input.pattern,
-            input.file ?? ".",
-          ],
-          parse: (line) =>
-            decodeJsonRecord(line).pipe(
-              Effect.mapError((cause) => failure("Invalid ripgrep JSON output", cause)),
-              Effect.flatMap((json) => {
-                if (!json || typeof json !== "object" || !("type" in json) || json.type !== "match")
-                  return Effect.undefined
-                return Schema.decodeUnknownEffect(RawMatch)(worded(json)).pipe(
-                  Effect.map((match) => ({
-                    ...match.data,
-                    path: { text: normalizePath(match.data.path.text) },
-                    submatches: match.data.submatches.slice(0, MAX_SUBMATCHES),
-                  })),
-                  Effect.mapError((cause) => failure("Invalid ripgrep match output", cause)),
-                )
-              }),
-            ),
+        Effect.gen(function* () {
+          const found = yield* matches(input)
+          // Ripgrep looks for the bytes of UTF-8, and code page 949 has others for the same letters. What else is read
+          // in it turns into letters no one looks for, or into some a class such as [가-힣] takes in, so only the files
+          // that are of it count. One of them may also have been found by its digits or English.
+          if (!/[^\x00-\x7f]/.test(input.pattern) || found.length >= input.limit) return found
+          const old = new Map<string, boolean>()
+          const late = yield* matches(input, old)
+          return [...found.filter((match) => !old.get(match.path.text)), ...late].slice(0, input.limit)
         }).pipe(
           Effect.map((result) =>
             result.map((match) =>

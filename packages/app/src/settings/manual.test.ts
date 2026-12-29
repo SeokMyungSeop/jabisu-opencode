@@ -2,7 +2,10 @@ import { expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "fs"
 import path from "path"
 import { freeOpen } from "@opencode/util/jabisu-free"
+import { dict as ui } from "@opencode/ui/i18n/ko"
+import { roots } from "@opencode/util/global-roots"
 import { dict } from "@/runtime/i18n/ko"
+import { jabisuKorean } from "@/runtime/i18n/jabisu-ko"
 import { pageLabels } from "./pages"
 import { clientSettings } from "./search-catalog"
 
@@ -10,7 +13,9 @@ import { clientSettings } from "./search-catalog"
 // the color of the screen, and the AI told everyone who asked the same.
 const root = path.resolve(import.meta.dirname, "../../../..")
 const read = (file: string) => readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n")
-const said = (key: string) => (dict as Record<string, string>)[key] ?? key
+/** What the screen says, which 자비수 words its own way in places; the manual once gave a name only OpenCode has. */
+const shown: Record<string, string> = jabisuKorean({ ...dict, ...ui })
+const said = (key: string) => shown[key] ?? key
 
 /** A way into the settings of 자비수, not of Windows, up to the next one or the end of the line. */
 const PLACE = /(?<!윈도우 |Windows |환경 )설정 (?:→|›) (.*?)(?=(?<!윈도우 |Windows |환경 )설정 (?:→|›)|$)/g
@@ -84,6 +89,15 @@ test("the manual names every place that keeps something of the person", () => {
     "자비수 오류 캡처",
   ])
     expect(given).toContain(place)
+  // Every folder the engine keeps things in, of which the one with the transcripts was forgotten.
+  const names: Record<string, string> = {
+    data: "%USERPROFILE%\\.local\\share\\opencode",
+    cache: "%USERPROFILE%\\.cache\\opencode",
+    config: "%USERPROFILE%\\.config\\opencode",
+    state: "%USERPROFILE%\\.local\\state\\opencode",
+    tmp: "%TEMP%\\opencode",
+  }
+  for (const root of Object.keys(roots("opencode"))) expect(given).toContain(names[root] ?? `a folder called ${root}`)
   expect(read("packages/gui-extensions/src/support/main.ts")).toContain("자비수 오류 캡처")
   // The key of the law service goes to a place of its own.
   expect(guide).toContain("법제처 인증키는 설정 → 환경 설정 → 법령 찾기")
@@ -122,7 +136,7 @@ const PRESSED =
   /「([^」]{1,40})」(?=[^「」\n]{0,10}(?:누르|눌러|누른|누릅|고르|골라|고른|고릅|켜|켠|켭|끄|끈|끕))|→ 「([^」]{1,40})」|「([^」]{1,40})」 →/g
 
 test("the manual names buttons that are there, and the day the free model ends", () => {
-  const words = new Set(Object.values(dict as Record<string, string>))
+  const words = new Set(Object.values(shown))
   const take = (file: string) => {
     for (const [, said] of read(file).matchAll(/"((?:[^"\\]|\\.)*)"/g)) words.add(said)
   }
@@ -131,7 +145,6 @@ test("the manual names buttons that are there, and the day the free model ends",
       if (entry.isFile() && fits.test(entry.name))
         take(path.relative(root, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
   }
-  take("packages/ui/src/i18n/ko.ts")
   under("packages/gui-extensions/src", /^ko\.ts$/)
   under("packages/desktop/src", /^ko\.ts$/)
   under("packages/core/src/plugin/jabisu", /\.ts$/)

@@ -4,7 +4,7 @@ import { Button } from "@opencode/ui/button"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Loader } from "@opencode/ui/loader"
 import { blank, draftOf, ScheduleForm, type Draft, type Saved, type Say } from "./form"
-import { active, moment, nameOf, unfinished, won } from "./words"
+import { active, brief, moment, nameOf, TEMPLATES, unfinished, won, type Template } from "./words"
 
 export type Action = "pause" | "resume" | "now" | "stop" | "remove"
 
@@ -25,7 +25,7 @@ export interface WindowProps {
   readonly pick: () => Promise<string | undefined>
 }
 
-const TEMPLATES = ["journal", "briefing", "weekly", "deadline"] as const
+const KINDS = Object.keys(TEMPLATES) as Template[]
 
 /** The 「예약」 window: every schedule on the left; the chosen one, or the form for one, on the right. */
 export function ScheduleWindow(props: WindowProps) {
@@ -35,22 +35,16 @@ export function ScheduleWindow(props: WindowProps) {
   const schedules = () => props.data?.schedules ?? []
   const current = createMemo(() => schedules().find((item) => item.id === chosen()) ?? schedules()[0])
 
-  const template = (kind: (typeof TEMPLATES)[number]): Draft => {
-    const base = blank(kind === "deadline" ? "remind" : "work", props.room, props.now())
-
-    if (kind === "deadline") return base
-    const times = { journal: "17:50", briefing: "08:50", weekly: "16:00" }[kind]
+  const template = (kind: Template): Draft => {
+    const deadline = kind === "deadline"
+    const base = blank(deadline ? "remind" : "work", props.room, props.now())
 
     return {
       ...base,
-      name: props.t(`template.${kind}`),
+      name: props.t(deadline ? "template.deadline.name" : `template.${kind}`),
       text: props.t(`template.${kind}.text`),
-      choice: {
-        ...base.choice,
-        mode: kind === "weekly" ? "weekly" : "weekdays",
-        days: kind === "weekly" ? ["금"] : base.choice.days,
-        times: [times],
-      },
+      choice: { ...base.choice, ...TEMPLATES[kind] },
+      deadline,
     }
   }
 
@@ -62,7 +56,7 @@ export function ScheduleWindow(props: WindowProps) {
 
   const templates = () => (
     <div class="grid grid-cols-2 gap-2" data-slot="schedule-templates">
-      <For each={TEMPLATES}>
+      <For each={KINDS}>
         {(kind) => (
           <button
             type="button"
@@ -121,7 +115,7 @@ export function ScheduleWindow(props: WindowProps) {
                           {item.name}
                         </div>
                         <div class="truncate text-12-regular text-text-weak">
-                          <State item={item} t={props.t} />
+                          <State item={item} window={props} />
                         </div>
                       </button>
                     </li>
@@ -164,7 +158,7 @@ export function ScheduleWindow(props: WindowProps) {
                   <Show when={!value.id && !value.text}>
                     <div class="flex shrink-0 flex-wrap items-center gap-1.5" data-slot="schedule-templates">
                       <span class="me-1 text-12-regular text-text-weak">{props.t("template.short")}</span>
-                      <For each={TEMPLATES}>
+                      <For each={KINDS}>
                         {(kind) => (
                           <Button
                             type="button"
@@ -184,6 +178,7 @@ export function ScheduleWindow(props: WindowProps) {
                     t={props.t}
                     busy={props.busy}
                     now={props.now}
+                    locale={props.locale}
                     model={props.data?.model}
                     pick={props.pick}
                     onCancel={() => setDraft(undefined)}
@@ -200,15 +195,26 @@ export function ScheduleWindow(props: WindowProps) {
 }
 
 /** What a schedule's line in the list says besides its name: what it is at, or when it is for. */
-function State(props: { item: JabisuSchedule; t: Say }) {
+function State(props: { item: JabisuSchedule; window: WindowProps }) {
   const run = () => active(props.item)
+
+  const time = () =>
+    props.item.when.type === "once"
+      ? brief(new Date(props.item.when.at).getTime(), props.window.now(), props.window.locale)
+      : props.item.says
 
   return (
     <Show
       when={run()}
-      fallback={props.item.status === "active" ? props.item.says : props.t(`status.${props.item.status}`)}
+      fallback={
+        props.item.status === "active" ? (
+          <span title={props.item.says}>{time()}</span>
+        ) : (
+          props.window.t(`status.${props.item.status}`)
+        )
+      }
     >
-      {(run) => <span class="font-[600] text-text-base">{props.t(`status.${run().outcome}`)}</span>}
+      {(run) => <span class="font-[600] text-text-base">{props.window.t(`status.${run().outcome}`)}</span>}
     </Show>
   )
 }
@@ -224,6 +230,13 @@ function Detail(props: {
   const run = () => active(props.item)
   const say = (at: number) => moment(at, props.window.now(), props.window.locale)
   const act = (action: Action) => props.window.act(props.item, action)
+
+  // What a run costs is known only once it ends, so until then it is not in the sum.
+  const spent = () => {
+    if (!run()) return t("detail.won", { won: won(props.item.spent) })
+
+    return props.item.spent ? t("detail.won.more", { won: won(props.item.spent) }) : t("detail.won.later")
+  }
 
   return (
     <div class="flex min-h-0 min-w-0 flex-col gap-3" data-slot="schedule-detail">
@@ -291,7 +304,7 @@ function Detail(props: {
               {nameOf(props.item.directory)}
             </Line>
             <Show when={props.item.model}>{(model) => <Line name={t("detail.model")}>{model()}</Line>}</Show>
-            <Line name={t("detail.spent")}>{t("detail.won", { won: won(props.item.spent) })}</Line>
+            <Line name={t("detail.spent")}>{spent()}</Line>
           </Show>
         </dl>
         <section class="flex flex-col gap-1">

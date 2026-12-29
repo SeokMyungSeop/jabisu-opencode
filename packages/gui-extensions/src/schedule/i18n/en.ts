@@ -26,6 +26,8 @@ export default {
   "detail.model": "Model",
   "detail.spent": "This month",
   "detail.won": "about ₩{{won}}",
+  "detail.won.more": "about ₩{{won}} (the run at work is added when it ends)",
+  "detail.won.later": "Shown when the run at work ends",
   "detail.text": "What to do",
   "detail.remind": "What to say",
   "runs.title": "Earlier runs",
@@ -75,12 +77,14 @@ export default {
   "form.remind": "What to say",
   "form.remind.placeholder": "The report is due tomorrow.",
   "form.when": "When",
+  "form.deadline":
+    "Reminds you the day before something is due on {{date}}. If it is due on another day, change the date above.",
   "form.room": "Workroom",
   "form.room.pick": "Choose the folder to work in",
   "form.room.change": "Change",
-  "form.model": "AI: {{model}} (the one last used)",
+  "form.model": "AI: {{model}} (the one last used, or the one chosen at first if you have had no conversation)",
   "form.model.none":
-    "No AI yet. Have one conversation with a connected AI and it will be used. The free console cannot work on schedules.",
+    "No AI yet. Connect one in Settings → Providers, or have one conversation with a connected AI. The free console cannot work on schedules.",
   "when.once": "Once",
   "when.daily": "Every day",
   "when.weekdays": "Weekdays",
@@ -101,15 +105,17 @@ export default {
   "template.journal": "Work journal",
   "template.journal.hint": "Weekday evenings, what you did today",
   "template.journal.text":
-    "Write today's work journal. Find today's conversations, the files made or changed today and the documents received today, and save it as “Work journal (today's date).md” with what was done, documents made, documents received and what to do tomorrow. Write only what you find.",
+    "Write today's work journal. Find today's conversations, the files made or changed today and the documents received today, and save it as “Work journal (today's date).md” with what was done, documents made, documents received and what to do tomorrow. Write only what you find and make nothing up. Make only this one file and do not turn it into another format.",
   "template.briefing": "Morning briefing",
   "template.briefing.hint": "Weekday mornings, new documents and deadlines",
   "template.briefing.text":
-    "Give me this morning's briefing. Find documents received since yesterday and what I worked on yesterday. List each new document in one line with its deadline and the days left, and suggest three things to do first today with why. Answer here without making a file.",
+    "Give me this morning's briefing. Find documents received since yesterday and what I worked on yesterday. List each new document in one line with its deadline and the days left, and suggest three things to do first today with why. Write only what you find and make nothing up. Answer here without making a file.",
   "template.weekly": "Weekly report",
   "template.weekly.hint": "Friday afternoons, this week and the next",
   "template.weekly.text":
-    "Make this week's report. Find conversations, files made and documents received from Monday to today. If there is an earlier weekly report, follow its form, and save “Weekly report (today's date)”. Separate what was done this week from next week's plan, and mark what is not confirmed as (to be checked).",
+    "Make this week's report. Find conversations, files made and documents received from Monday to today. If there is an earlier weekly report, follow its form, and save “Weekly report (today's date)”. Separate what was done this week from next week's plan, write only what you find and make nothing up, and mark what is not confirmed as (to be checked). Make only this one report file, not another format of it.",
   "template.deadline": "Deadline reminder",
-  "template.deadline.hint": "A reminder the day before something is due",
+  "template.deadline.hint": "A notification the morning before something is due",
+  "template.deadline.name": "Send the report",
+  "template.deadline.text": "The report is due tomorrow.",
 }

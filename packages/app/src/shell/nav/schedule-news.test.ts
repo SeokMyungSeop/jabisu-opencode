@@ -17,5 +17,6 @@ test("says what a schedule did, or what it reminds of, in Korean and English", (
   expect(noticeOf({ ...reminds, note: "어제 알릴 것이었어요." }).body).toBe("결과보고 내기\n(어제 알릴 것이었어요.)")
 
   for (const title of [...titles, remind.title])
-    for (const dict of [ko, en] as Record<string, string>[]) expect(dict[title]).toContain("{{name}}")
+    // The name is last: a long one is cut off, and took with it that the schedule waits for an answer.
+    for (const dict of [ko, en] as Record<string, string>[]) expect(dict[title]).toMatch(/^[^{]+: \{\{name\}\}$/)
 })

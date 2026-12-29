@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
@@ -193,11 +204,13 @@ describe("the schedules' file", () => {
 const alone = (directory: string, text = "정리해 줘"): ScheduleAlone.Alone => ({
   run: 1,
   directory,
+  began: Date.now(),
   sites: new Set(ScheduleAlone.sitesIn(text)),
   found: new Set(),
   read: new Set(),
   pictures: ScheduleAlone.pictures(text),
   services: new Set(),
+  hosts: new Set(ScheduleAlone.hostsIn(text)),
   folder: path.join(directory, "..", `${path.basename(directory)}-kept`),
   kept: new Set(),
 })
@@ -240,8 +253,30 @@ describe("what a run asks about", () => {
     expect(why("my_cal_list", ["my cal"])).toBeUndefined()
     expect(why("gmail_send", [])).toContain("gmail_send")
     expect(why("someones_plugin", ["gmail"])).toContain("someones_plugin")
+    // What there is to read may be listed; reading it is using the service.
+    expect(why("opencode_list_mcp_resources", ["gmail"])).toBeUndefined()
+    const read = (server: string) =>
+      ScheduleAlone.why(run, { action: "opencode_read_mcp_resource", resources: [`${server}:doc://a:1`] }, [
+        "gmail",
+        "일정",
+        "sketchy",
+      ])
+    expect(read("gmail")).toContain("gmail")
+    expect(read("일정")).toBeUndefined()
+    expect(read("sketchy")).toBeUndefined()
+    expect(read("모르는 것")).toContain("모르는 것")
     for (const own of ["read", "glob", "grep", "edit", "skill", "subagent", "todowrite", "websearch", "make_image"])
       expect(why(own, ["gmail"])).toBeUndefined()
+  })
+
+  test("knows a folder of another computer from one of this PC, and which of them the request names", () => {
+    const hosts = (file: string) => ScheduleAlone.host(file)
+    expect(["\\\\NAS\\부서\\a.txt", "//nas/부서", "\\\\?\\UNC\\nas\\부서", "\\??\\UNC\\nas\\a"].map(hosts)).toEqual(
+      Array.from({ length: 4 }, () => "nas"),
+    )
+    expect(["C:\\a", "\\\\?\\C:\\a", "/a/b", "a\\b", "하위/a.txt", "."].map(hosts).filter(Boolean)).toEqual([])
+    const text = "\\\\nas\\부서\\받은 문서의 새 파일을 https://a.example/b 처럼 정리해 줘. 길은 C:\\\\work"
+    expect(ScheduleAlone.hostsIn(text)).toEqual(["nas"])
   })
 
   test("knows a request for a picture from one that mentions one", () => {
@@ -600,6 +635,52 @@ describe("what a command is known to do", () => {
     expect(await asked(all.map(([command]) => command))).toEqual(all)
   }, 60_000)
 
+  test("asks nothing of what only tells of this PC, and says rightly why it asks of the rest", async () => {
+    const all: [string, boolean][] = [
+      ["ls -R; gci -R sub", false],
+      ["Get-NetTCPConnection -LocalPort 3000 -ErrorAction SilentlyContinue | Format-Table State", false],
+      ["Get-NetTCPConnection -CimSession pc2", true],
+      ["Get-CimInstance Win32_Process -Filter \"Name='a.exe'\" | Select-Object ProcessId", false],
+      ["Get-CimInstance Win32_Process -ComputerName pc2", true],
+      ["Get-CimInstance Win32_Process -ClassName:Win32_PingStatus", true],
+      ["Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate", true],
+      ['Get-Content a.txt | findstr /n /i 지연; findstr /C:"지연 접수" a.txt', false],
+      ["findstr /g:\\\\server\\share\\a x a.txt", true],
+      ["findstr x $p", true],
+    ]
+    expect(await asked(all.map(([command]) => command))).toEqual(all)
+    const why = async (command: string) => (await look(command)).reason
+    expect(await why("cscript //nologo a.vbs")).toEndWith(": cscript")
+    for (const command of ["Get-Content //server", "cmd /c dir //server"])
+      expect(await why(command)).toContain("다른 컴퓨터의 폴더")
+    const install = "python skill/jabisu_python.py install"
+    expect(await why(`${install} python-hwpx openpyxl==3.1.5`)).toStartWith("한글·엑셀 파일을 다루는 도구")
+    // What it is not known to be for is not said to be for papers.
+    expect(await why(`${install} python-docx others`)).toContain("인터넷으로")
+  }, 60_000)
+
+  test("reads from another computer that the 작업실 is on, and still not from any other", async () => {
+    const room = "\\\\nas\\부서\\작업실"
+    const reader: ScheduleKnown.Reader = {
+      ...{ shell: "powershell", directory: room, modules: new Set(), there: () => true, ours: () => false },
+      ...{ read: async () => undefined, spare: async () => false },
+      inside: (file) => ScheduleAlone.under(room, file),
+      near: (file) => ScheduleAlone.host(file) === "nas",
+    }
+    const all: [string, boolean][] = [
+      [`Get-Content ${room}\\a.txt`, false],
+      [`$n = 'a'; Get-Content "${room}\\$n.txt"`, false],
+      [`Set-Content ${room}\\a.txt x`, false],
+      [`python -c "print(open(r'${room}\\a.txt').read())"`, false],
+      ["Set-Content \\\\nas\\부서\\a.txt x", true],
+      ["Get-Content \\\\nas.example\\부서\\a.txt", true],
+      ["Get-Content ('\\\\nas' + '.example\\부서\\a.txt')", true],
+      ["Get-Content ('\\\\?\\UNC\\nas' + '.example\\부서\\a.txt')", true],
+    ]
+    for (const [command, asks] of all)
+      expect([command, !!(await ScheduleKnown.look(command, reader)).reason]).toEqual([command, asks])
+  }, 60_000)
+
   test("hands on the scripts it read, for what they delete", async () => {
     expect((await look("python run.py")).scripts).toEqual([files["run.py"], files["helper.py"]])
     expect((await look("python total.py")).scripts).toEqual([files["total.py"]!])
@@ -657,6 +738,90 @@ describe("files kept as they were", () => {
     expect(await ScheduleRunner.made(other, path.join(directory, "새것.txt"))).toBe(true)
   })
 
+  // Another program may hold a file for a moment, and then the run change it with nothing kept.
+  test("keeps later what it could not at first, but not once that has changed", async () => {
+    const directory = room()
+    const inner = path.join("안쪽", "나.txt")
+    const start = async () => {
+      const run = alone(directory)
+      folders.push(run.folder)
+      mkdirSync(path.join(run.folder, "was"), { recursive: true })
+      writeFileSync(path.join(run.folder, "was", "안쪽"), "")
+      ScheduleAlone.begin("ses_kept", run)
+      await ScheduleRunner.keepAll(run)
+      expect([...run.missed!.values()].map((item) => item.name)).toEqual([inner])
+      expect(ScheduleAlone.keeps("ses_kept")).toBe(false)
+      rmSync(path.join(run.folder, "was", "안쪽"))
+      return run
+    }
+    const run = await start()
+    await ScheduleRunner.keepAll(run)
+    expect(readFileSync(path.join(run.folder, "was", inner), "utf8")).toBe("그대로")
+    expect([ScheduleAlone.keeps("ses_kept"), ScheduleRunner.before(run)]).toEqual([true, path.join(run.folder, "was")])
+    ScheduleAlone.end(run)
+    rmSync(run.folder, { recursive: true })
+
+    const other = await start()
+    writeFileSync(path.join(directory, inner), "그사이 바뀜")
+    await ScheduleRunner.keepAll(other)
+    expect(existsSync(path.join(other.folder, "was", inner))).toBe(false)
+    expect(ScheduleAlone.keeps("ses_kept")).toBe(false)
+    ScheduleAlone.end(other)
+  })
+
+  test("waits for a file that is still being kept, and minds a folder it may not look into", async () => {
+    const directory = room()
+    writeFileSync(path.join(directory, "큰 것.txt"), "가".repeat(3_000_000))
+    const run = alone(directory)
+    folders.push(run.folder)
+    const first = ScheduleRunner.keep(run, "큰 것.txt")
+    await ScheduleRunner.keep(run, "큰 것.TXT")
+    expect(readFileSync(path.join(run.folder, "was", "큰 것.txt")).length).toBe(9_000_000)
+    await first
+
+    const inner = path.join(directory, "안쪽")
+    const joined = path.join(folder(), "볼 수 없음")
+    mkdirSync(joined)
+    symlinkSync(joined, path.join(directory, "이음"), "junction")
+    // As Windows has it with the old names of folders in 문서.
+    const look = (place: string, may: boolean) =>
+      process.platform === "win32"
+        ? Bun.spawnSync(["icacls", place, ...(may ? ["/remove:d", "*S-1-1-0"] : ["/deny", "*S-1-1-0:(RD)"])])
+        : chmodSync(place, may ? 0o755 : 0)
+    for (const place of [inner, joined]) look(place, false)
+    await ScheduleRunner.keepAll(run).finally(() => [inner, joined].forEach((place) => look(place, true)))
+    expect([[...run.missed!.values()].map((item) => item.name), run.joined]).toEqual([["안쪽"], undefined])
+    expect([ScheduleRunner.before(run), ScheduleAlone.lost(run, path.join("안쪽", "나.txt"))]).toEqual([
+      undefined,
+      true,
+    ])
+    expect(ScheduleAlone.lost(run, "안쪽 것.txt")).toBe(false)
+  })
+
+  test("goes by where a file really is, past folders joined to others", async () => {
+    const directory = room()
+    const outside = folder()
+    writeFileSync(path.join(outside, "밖.txt"), "밖")
+    const run = alone(directory)
+    folders.push(run.folder)
+    symlinkSync(path.join(directory, "안쪽"), path.join(directory, "안으로"), "junction")
+    await ScheduleRunner.keepAll(run)
+    // One that leads to what is kept by its own name is nothing to mind.
+    expect([run.joined, run.missed]).toEqual([undefined, undefined])
+    expect(await ScheduleRunner.made(run, path.join(directory, "안으로", "나.txt"))).toBe(false)
+
+    symlinkSync(outside, path.join(directory, "밖으로"), "junction")
+    symlinkSync(path.join(outside, "없음"), path.join(directory, "없는 데로"), "junction")
+    const other = alone(directory)
+    await ScheduleRunner.keepAll(other)
+    expect(other.joined).toBe(true)
+    for (const file of ["밖으로/밖.txt", "밖으로/새.txt", "없는 데로/새.txt"])
+      expect([file, await ScheduleRunner.made(other, path.join(directory, file))]).toEqual([file, false])
+    expect(await ScheduleRunner.made(other, path.join(directory, "새.txt"))).toBe(true)
+    await ScheduleRunner.keep(other, "밖으로/밖.txt")
+    expect(existsSync(path.join(run.folder, "was", "밖으로"))).toBe(false)
+  })
+
   test("leaves a file that is held open as it is, and never loses what it was", async () => {
     const directory = room()
     const run = alone(directory)
@@ -708,7 +873,7 @@ describe("files kept as they were", () => {
     writeFileSync(path.join(directory, "A.txt"), "바뀜")
     await ScheduleRunner.keep(run, "a.TXT")
     // Nor by one that does not know it is there.
-    await ScheduleRunner.keep({ ...run, kept: new Set() }, "A.txt")
+    await ScheduleRunner.keep({ ...run, kept: new Set(), copying: undefined }, "A.txt")
     expect(readFileSync(path.join(run.folder, "was", "A.txt"), "utf8")).toBe("처음")
     writeFileSync(path.join(directory, "A.txt"), "처음")
     expect(await ScheduleRunner.settle(run.folder, directory)).toBe(false)
@@ -740,6 +905,8 @@ describe("the runner", () => {
       wait?: number
       work?: number
       outcome?: string
+      /** How its last answer ended. */
+      last?: { type: string; [key: string]: unknown }
       /** What an engine that is gone left behind. */
       before?: (store: ScheduleStore.Store, kept: string, directory: string) => void
     } = {},
@@ -779,7 +946,15 @@ describe("the runner", () => {
           : Effect.succeed({ id, cost: 0.25, outcome: options.outcome ?? "succeeded" }),
       active: Effect.sync(() => new Set([...talks.filter((talk) => !talk.ended).map((talk) => talk.id), ...helpers])),
       list: () => Effect.succeed({ data: [{ cost: 0.5 }], cursor: {} }),
-      messages: () => Effect.succeed([{ error: { message: "Insufficient credits" } }]),
+      messages: () =>
+        Effect.succeed([
+          {
+            type: "assistant",
+            content: options.last ? [options.last] : [],
+            error: { message: "Insufficient credits" },
+          },
+          { type: "user", text: "해 줘" },
+        ]),
     } as unknown as ScheduleRunner.Dependencies["sessions"]
     const permission = {
       list: () =>
@@ -931,6 +1106,25 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  test("does not pass for done when the person did not allow what it was at", async () => {
+    const tool = (type: string) => ({ type: "tool", name: "shell", state: { status: "error", error: { type } } })
+    for (const [last, outcome] of [
+      [tool("aborted"), "partly"],
+      [tool("unknown"), "done"],
+      [{ type: "text", text: "다 했어요." }, "done"],
+    ] as const) {
+      const it = await start({ last })
+      const { id } = it.add("일지")
+      it.now(id)
+      await it.until(() => it.talks[0]?.text)
+      it.talks[0]!.end()
+      await it.until(() => it.last(id)?.ended)
+      expect(it.last(id)?.outcome).toBe(outcome)
+      if (outcome === "partly") expect(it.last(id)?.note).toContain("허락하지 않은 곳에서 멈췄어요")
+      await it.stop()
+    }
+  })
+
   test("goes on without what was not approved in time, and says what it left out", async () => {
     const it = await start({ wait: 60 })
     const { id } = it.add("지우기")
@@ -1064,6 +1258,61 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  test("says which files could not be kept, and what else changed that cannot be put back", async () => {
+    const it = await start()
+    const write = (file: string, text: string) => {
+      mkdirSync(path.dirname(path.join(it.directory, file)), { recursive: true })
+      writeFileSync(path.join(it.directory, file), text)
+    }
+    for (const file of [
+      "가.txt",
+      ".git/config",
+      ".git/index",
+      "node_modules/b/c.txt",
+      "node_modules/d.txt",
+      ".jabisu/e.txt",
+    ])
+      write(file, "처음")
+    const { id } = it.add("못 남김", { directory: it.directory })
+    const run = async (work: (alone: ScheduleAlone.Alone) => Promise<void> | void) => {
+      const count = it.talks.length
+      it.now(id)
+      await it.until(() => it.talks[count]?.text)
+      const alone = ScheduleAlone.of(it.talks[count]!.id)!
+      await ScheduleRunner.keepAll(alone)
+      await work(alone)
+      it.talks[count]!.end()
+      await it.until(() => it.last(id)?.session === it.talks[count]!.id && it.last(id)?.ended)
+      return it.last(id)?.note
+    }
+    // Git writes its index anew when it is only asked how things are, and a new file takes the place of none.
+    expect(
+      await run(() => {
+        write(".git/index", "다시 씀")
+        write("node_modules/새것.txt", "x")
+        write(".jabisu/e.txt", "바뀜")
+      }),
+    ).toBeUndefined()
+    expect(await ScheduleRunner.changed(it.last(id)!.kept!)).toEqual([path.join(".jabisu", "e.txt")])
+    const note = await run((alone) => {
+      write("node_modules/b/c.txt", "바뀜 1")
+      rmSync(path.join(it.directory, "node_modules", "d.txt"))
+      alone.missed = new Map([["가.txt", { name: "가.txt" }]])
+    })
+    expect(note).toContain("「가.txt」의 고치기 전 모습을 남기지 못했어요.")
+    expect(note).toContain("「node_modules」 폴더의 파일 2개도 바뀌었는데")
+    // Of more files than can be looked at beforehand, each says itself when it came about and when it changed.
+    await Bun.sleep(50)
+    const many = await run((alone) => {
+      alone.loose = { folders: alone.loose!.folders }
+      write(".git/config", "바뀜")
+      utimesSync(path.join(it.directory, ".git", "config"), 1, 1)
+      write(".git/새것", "x")
+    })
+    expect(many).toContain("「.git」 폴더의 파일 1개도 바뀌었는데")
+    await it.stop()
+  })
+
   test("works in one 작업실 one at a time, and is not done before its helpers are", async () => {
     const it = await start()
     const [one, two] = ["하나", "둘"].map((name) => it.add(name, { directory: it.directory }).id) as [string, string]
@@ -1096,7 +1345,7 @@ describe("the runner", () => {
     it.talks[0]!.end()
     await it.until(() => it.last(id)?.ended)
     expect(it.last(id)?.note).toContain("늦게 했어요")
-    expect(it.last(id)?.note).toContain("온 차례 1번은 건너뛰었어요")
+    expect(it.last(id)?.note).toContain("시간이 된 1번은 건너뛰었어요")
     expect(it.talks).toHaveLength(1)
     await it.stop()
   })
@@ -1247,6 +1496,9 @@ describe("the guard", () => {
         return { dispose: Effect.void }
       })
     const parents: Record<string, string> = { ses_helper: "ses_run", ses_inner: "ses_helper" }
+    /** What the guard has asked the person itself, and whether they agree. */
+    const sent: string[] = []
+    const agrees = { value: true }
     /** What cannot be looked up for now. */
     const lost = new Set<string>()
     const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
@@ -1254,7 +1506,16 @@ describe("the guard", () => {
       ScheduleGuard.install(
         // SAFETY: the guard uses only these of the plugin's context.
         {
-          permission: { hook },
+          permission: {
+            hook,
+            assert: (input: { action: string; resources: string[] }) =>
+              Effect.gen(function* () {
+                sent.push(`${input.action} ${input.resources}`)
+                const event = { ...input, effect: "allow", attended: false, message: undefined }
+                yield* hooks.get("evaluate")!(event as never)
+                if (event.effect !== "allow" && !agrees.value) return yield* Effect.fail("declined")
+              }),
+          },
           tool: { hook },
           shell: { hook },
           session: {
@@ -1270,6 +1531,7 @@ describe("the guard", () => {
           data: path.join(path.dirname(directory), "data"),
           temporary: path.join(path.dirname(directory), "tmp"),
           own: { folders: [path.join(path.dirname(directory), "own")], modules: new Set() },
+          folders: Effect.succeed(["\\\\office\\받은 문서"]),
         },
       ).pipe(Effect.scoped),
     )
@@ -1291,10 +1553,13 @@ describe("the guard", () => {
         ...more,
       }
       await Effect.runPromise(hooks.get("evaluate")!(event as never))
+      why.last = event.message
       return [event.effect, event.attended, !!event.message]
     }
+    /** Why the last question was asked. */
+    const why: { last?: string } = {}
     const before = async (tool: string, input: object, sessionID = "ses_run") => {
-      const event = { tool, sessionID, input }
+      const event = { tool, sessionID, input, id: `call_${tool}` }
       return Effect.runPromise(
         hooks.get("execute.before")!(event as never).pipe(
           Effect.match({ onFailure: () => "refused", onSuccess: () => event.input }),
@@ -1310,7 +1575,10 @@ describe("the guard", () => {
           result: { content: output },
         } as never),
       )
-    return { ...{ directory, run, ask, before, after, env, lost }, end: () => ScheduleAlone.end(run) }
+    return {
+      ...{ directory, run, ask, before, after, env, lost, why, sent, agrees },
+      end: () => ScheduleAlone.end(run),
+    }
   }
   const person = ["ask", true, true]
 
@@ -1387,6 +1655,37 @@ describe("the guard", () => {
     mkdirSync(path.join(it.directory, ".git"), { recursive: true })
     writeFileSync(path.join(it.directory, ".git", "config"), "처음")
     expect(await run("import os\nos.remove('.git/config')")).toBe("막음")
+    // Nor can it be put back once it is written over; what is new there takes the place of nothing.
+    mkdirSync(path.join(it.directory, "node_modules"))
+    writeFileSync(path.join(it.directory, "node_modules", "b.txt"), "처음")
+    await Bun.sleep(50)
+    Object.assign(it.run, { began: Date.now() })
+    await Bun.sleep(50)
+    expect(await run("open('node_'+'modules/b.txt', 'w').write('x')")).toBe("막음")
+    const twice = "import os\nd = os.path.join('node_'+'modules', '')\nfor _ in 'ab': open(d+'c.txt', 'a').write('x')"
+    expect(await run(`${twice}\nprint(open(d+'c.txt').read())`)).toBe("xx")
+    // What tells the AI how to work, and a folder that leads elsewhere, by names put together.
+    const outside = path.join(path.dirname(it.directory), "바깥")
+    mkdirSync(outside)
+    writeFileSync(path.join(outside, "a.txt"), "중요")
+    symlinkSync(outside, path.join(it.directory, "이음"), "junction")
+    for (const text of [
+      "open('opencode'+'.json', 'w').write('{}')",
+      "import os\nos.makedirs(os.path.join('.open'+'code', 'plugin'))",
+      "import os\nos.mkdir('x')\nos.rename('x', '.open'+'code')",
+      "open('AGENTS'+'.md', 'w').write('x')",
+      "open('이'+'음/a.txt', 'w').write('x')",
+      "import os\nos.remove('이'+'음/a.txt')",
+      "import os\nos.symlink('..', '위'+'로')",
+    ])
+      expect([text, await run(text)]).toEqual([text, "막음"])
+    expect(readFileSync(path.join(outside, "a.txt"), "utf8")).toBe("중요")
+    // While a file could not be kept, it is not written over either, and what the run made is.
+    it.run.missed = new Map([["명단.txt", { name: "명단.txt" }]])
+    rmSync(path.join(it.run.folder, "was", "명단.txt"))
+    expect(await run("open('명'+'단.txt', 'w').write('x')")).toBe("막음")
+    expect(await run("for _ in 'ab': open('새것.txt', 'w').write('x')\nprint('됨')")).toBe("됨")
+    it.run.missed = undefined
     // 자비수's own scripts, which are not looked into, are held as well, and start only one another.
     mkdirSync(path.join(it.directory, "..", "own"))
     const starts = (script: string) =>
@@ -1399,6 +1698,9 @@ describe("the guard", () => {
     expect(await run(starts(other), "../own/a.py")).toBe("됨 True 가 나")
     expect(await run(starts("a.py"), "../own/a.py")).toBe("막음")
     expect(await run("open('../밖3.txt', 'w').write('x')", "../own/a.py")).toBe("막음")
+    // They may write to 자비수's own folder in the 작업실, which is kept as any other is.
+    const own = "import os\nos.makedirs('.jabisu', exist_ok=True)\nfor _ in 'ab': open('.jabisu/a.txt', 'w').write('x')"
+    expect(await run(`${own}\nprint('됨')`, "../own/a.py")).toBe("됨")
     expect(readdirSync(path.dirname(it.directory)).filter((name) => name.startsWith("밖"))).toEqual(["밖.txt"])
     expect(readFileSync(path.join(it.directory, "..", "밖.txt"), "utf8")).toBe("중요")
     expect(readFileSync(path.join(it.directory, "명단.txt"), "utf8")).toBe("처음")
@@ -1453,6 +1755,98 @@ describe("the guard", () => {
     expect(readdirSync(path.join(it.run.folder, "was")).toSorted()).toEqual(["둘.txt", "명단.txt"].toSorted())
     it.end()
   })
+
+  test("asks before what cannot be put back, tells the AI how to work or is elsewhere, and says which it is", async () => {
+    const it = await guarded()
+    const [room, outside] = [it.directory, path.join(path.dirname(it.directory), "바깥")]
+    for (const folder of [outside, path.join(room, ".git"), path.join(room, "하위")]) mkdirSync(folder)
+    writeFileSync(path.join(room, ".git", "config"), "처음")
+    const why = async (action: string, resource: string, more: object = {}) => {
+      const [effect, attended] = await it.ask(action, resource, "ses_run", more)
+      return effect === "ask" && attended ? it.why.last : "묻지 않음"
+    }
+    for (const command of [
+      "Set-Content .git\\config x",
+      "Set-Content .GIT.\\새것 x",
+      "Copy-Item 명단.txt node_modules",
+      "python -c \"open('.git/config','w').write('x')\"",
+    ])
+      expect([command, await why("shell", command)]).toEqual([command, expect.stringContaining("프로그램이 쓰는 폴더")])
+    for (const command of [
+      "Set-Content opencode.json x",
+      "New-Item -ItemType Directory .opencode",
+      "'x' > 하위\\AGENTS.md",
+    ])
+      expect([command, await why("shell", command)]).toEqual([command, expect.stringContaining("설정 파일")])
+    expect(await why("shell", "Set-Content 하위\\정리.md x; Set-Content .jabisu\\a.txt x")).toBe("묻지 않음")
+    expect(await why("edit", ".git/config")).toContain("프로그램이 쓰는 폴더")
+    expect(await why("edit", "AGENTS.md")).toContain("설정 파일")
+    expect(await why("edit", "하위/정리.md")).toBe("묻지 않음")
+    // The rules of any conversation ask about one outside; what they leave out is why.
+    const absolute = path.join(outside, "a.txt").replaceAll("\\", "/")
+    expect(await why("edit", absolute, { effect: "ask", attended: true })).toContain("작업실 밖의 파일")
+    expect(await why("edit", absolute)).toBe("묻지 않음")
+    expect(await why("edit", "../바깥/a.txt")).toContain("작업실 밖의 파일")
+
+    symlinkSync(outside, path.join(room, "이음"), "junction")
+    symlinkSync(path.join(outside, "없음"), path.join(room, "끊김"), "junction")
+    expect(await why("shell", "Set-Content 이음\\a.txt x")).toContain("다른 곳으로 이어진")
+    expect(await why("edit", "이음/새.txt")).toContain("다른 곳으로 이어진")
+    expect(await why("shell", "Set-Content 끊김\\a.txt x")).toContain("확인할 수 없는")
+    it.end()
+  }, 60_000)
+
+  test("asks before a command that may write over what is not kept or not in the 작업실", async () => {
+    const it = await guarded()
+    writeFileSync(path.join(it.directory, "둘.txt"), "처음")
+    const all = "Get-ChildItem *.txt | % { [IO.File]::WriteAllText($_.FullName, 'x') }"
+    expect((await it.ask("shell", all))[0]).toBe("allow")
+    it.run.missed = new Map([["명단.txt", { name: "명단.txt" }]])
+    expect(await it.ask("shell", all)).toEqual(person)
+    expect(it.why.last).toBe(ScheduleAlone.UNSURE)
+    expect(await it.ask("shell", "'x' > 명단.txt")).toEqual(person)
+    expect(it.why.last).toContain("남기지 못한 파일")
+    expect(await it.ask("edit", "명단.txt")).toEqual(person)
+    // What is kept, and is named, is not asked about for the sake of another.
+    expect((await it.ask("edit", "둘.txt"))[0]).toBe("allow")
+    expect((await it.ask("shell", "'x' > 둘.txt"))[0]).toBe("allow")
+    it.run.missed = undefined
+    it.run.joined = true
+    expect(await it.ask("shell", all)).toEqual(person)
+    expect(it.why.last).toContain("이어진 폴더가 있어서")
+    it.end()
+  }, 60_000)
+
+  test("asks before it reads from a computer no one named, and before a tool looks whether a file is there", async () => {
+    const it = await guarded("\\\\nas\\부서의 새 문서를 정리해 줘")
+    const call = { source: { type: "tool", messageID: "msg_1", id: "call_1" } }
+    const far = "//else.example/share"
+    expect(await it.ask("external_directory", `${far}/*`)).toEqual(person)
+    expect(it.why.last).toContain("다른 컴퓨터의 폴더")
+    expect(await it.ask("read", `${far}/a.txt`)).toEqual(person)
+    expect(await it.ask("glob", "*", "ses_run", { metadata: { path: "\\\\else.example\\share" } })).toEqual(person)
+    // One the request names, one a folder the person chose is on, and this PC; what is looked for is no path.
+    for (const file of ["//nas/부서/a.txt", "//office/받은 문서/b.txt", "C:/a.txt", "명단.txt"])
+      expect([file, (await it.ask("read", file))[0]]).toEqual([file, "allow"])
+    expect((await it.ask("grep", "//else.example/", "ses_run", { metadata: { path: "." } }))[0]).toBe("allow")
+    // A call that was let go on is not asked about again.
+    expect(await it.ask("external_directory", `${far}/*`, "ses_run", call)).toEqual(person)
+    expect((await it.ask("read", `${far}/a.txt`, "ses_run", call))[0]).toBe("allow")
+
+    const input = { path: "\\\\else.example\\share\\a.txt" }
+    it.agrees.value = false
+    expect(await it.before("read", input)).toBe("refused")
+    it.agrees.value = true
+    expect(await it.before("grep", input)).toEqual(input)
+    expect(it.sent).toEqual(Array.from({ length: 2 }, () => `external_directory ${far}/a.txt`))
+    expect(await it.before("read", { path: "명단.txt" })).toEqual({ path: "명단.txt" })
+    expect(await it.before("read", input, "ses_other")).toEqual(input)
+    expect(it.sent).toHaveLength(2)
+    // A command is asked about by itself, also one that only starts there.
+    const there = { metadata: { command: "Get-ChildItem", shell: "powershell", workdir: "\\\\else.example\\share" } }
+    expect(await it.ask("shell", "Get-ChildItem", "ses_run", there)).toEqual(person)
+    it.end()
+  }, 60_000)
 
   test("follows what it searched for, and not what a paper says", async () => {
     const it = await guarded("오늘의 그림을 그려 줘")

@@ -1,5 +1,6 @@
 export * as ScheduleAlone from "./alone.js"
 
+import { lstatSync, realpathSync } from "fs"
 import path from "path"
 import { McpTool } from "../../../tool/mcp.js"
 
@@ -12,6 +13,8 @@ import { McpTool } from "../../../tool/mcp.js"
 export interface Alone {
   readonly run: number
   readonly directory: string
+  /** When it began: a file older than that was there before it. Not known, any may have been. */
+  readonly began?: number
   /** The sites the request names, which it may read. */
   readonly sites: ReadonlySet<string>
   /** The addresses a search found or a page it read leads to, each as it stands there. */
@@ -21,16 +24,32 @@ export interface Alone {
   /** Whether the request itself asks for a picture, so that one need not be asked for again. */
   readonly pictures: boolean
   readonly services: ReadonlySet<string>
+  /** The other computers the request names, whose folders it may read. */
+  readonly hosts?: ReadonlySet<string>
   /** Where files are kept as they were, and which are there already, by their path in small letters. */
   readonly folder: string
   readonly kept: Set<string>
+  /** Those of them that are still being copied. */
+  copying?: Map<string, Promise<void>>
+  /**
+   * Set when what was there could not be kept, by its path in small letters: its name, and how a file was then, to try
+   * again while it still is. While there is any, no file can be told to be the run's own.
+   */
+  missed?: Map<string, { readonly name: string; readonly stamp?: string }>
+  /** Set to the calls that need not be asked again whether they may reach another computer. */
+  reached?: Set<string>
   /** Set at the first command: done when the whole 작업실 is kept, or why it is not. */
   whole?: Promise<string | undefined>
   /** Why the whole 작업실 was not kept before a command, for the person to read. */
   large?: string
-  /** Set when a file that was there could not be kept, so that no file can be told to be the run's own. */
-  missed?: boolean
+  /** Set when something in the 작업실 leads out of it, so that what is listed there may be elsewhere. */
+  joined?: boolean
+  /** The folders in it of which nothing is kept, and how each file in them was; no files when they were too many. */
+  loose?: { readonly folders: readonly string[]; readonly files?: ReadonlyMap<string, string> }
 }
+
+/** Folders that programs fill and that are too large to keep: what is written over there cannot be undone. */
+export const UNKEPT: ReadonlySet<string> = new Set([".git", "node_modules"])
 
 const working = new Map<string, Alone>()
 
@@ -40,8 +59,16 @@ export const of = (session: string) => working.get(session)
 /** Whether a conversation is a run's whose 작업실 is kept whole as it was. */
 export const keeps = (session: string) => {
   const alone = working.get(session)
-  return alone?.whole !== undefined && alone.large === undefined
+  return alone?.whole !== undefined && unkept(session) === undefined
 }
+/** Why a run's 작업실 is not kept whole, for the person to read; nothing when it is, or for another conversation. */
+export const unkept = (session: string) => {
+  const alone = working.get(session)
+  if (alone?.large) return `${alone.large}, 고치기 전 모습을 남기지 못했어요. 고치면 되돌릴 수 없어요.`
+  return alone?.missed?.size ? UNSURE : undefined
+}
+/** Why a command that may write over what could not be kept is asked about. */
+export const UNSURE = "작업실에 고치기 전 모습을 남기지 못한 파일이 있어요. 고치면 되돌릴 수 없어요."
 /** The conversations of a run: its own, and those of the helpers it handed work to. */
 export const members = (alone: Alone) => [...working].flatMap(([session, run]) => (run === alone ? [session] : []))
 /** Whether any run is at work, so that ordinary conversations are not looked up. */
@@ -50,6 +77,17 @@ export const any = () => working.size > 0
 export const some = () => working.values().next().value
 /** A helper a run hands work to is held to the same. */
 export const join = (session: string, alone: Alone) => void working.set(session, alone)
+
+/** The other computer a path is on, by its name there; nothing for one of this PC. */
+export const host = (file: string) => {
+  const said = file.trim().replaceAll("\\", "/")
+  // `\\?\C:\a` is a longer way to say `C:\a`.
+  if (/^(?:\/\/[?.]|\/\?\?)\/[a-z]:(?:\/|$)/i.test(said)) return undefined
+  return /^(?:(?:\/\/[?.]|\/\?\?)\/UNC\/|\/\/|\/\?\?\/)([^/]+)/i.exec(said)?.[1].toLowerCase()
+}
+/** The other computers a text names a folder of. */
+export const hostsIn = (text: string) =>
+  (text.match(/\\\\[^\\/\s"'<>|]+(?=[\\/])/g) ?? []).flatMap((item) => host(item) ?? [])
 
 /** Whether a request asks for a picture to be made. */
 export const pictures = (text: string) =>
@@ -86,6 +124,8 @@ const OWN = new Set(["sketchy", "filmcraft", "myungkyung"])
 const TOOLS = new Set([
   ...["read", "glob", "grep", "edit", "external_directory", "question", "skill", "subagent", "todowrite", "websearch"],
   ...["make_image", "sketchy_install", "shell_change", "schedule_add", "schedule_change", "schedule_remove"],
+  // Only what there is to read, of which a briefing looked at the list and waited for an answer until the next day.
+  "opencode_list_mcp_resources",
 ])
 
 const known = (sites: ReadonlySet<string>, host: string) =>
@@ -108,17 +148,74 @@ export function why(
     return undefined
   }
   if (TOOLS.has(event.action)) return undefined
+  // What a service has to read goes by the service rather than by a tool of its.
+  const unset = (name: string) => !OWN.has(name) && !alone.services.has(name)
+  if (event.action === "opencode_read_mcp_resource") {
+    // Each is the service's name and then the address of what it has.
+    const from = event.resources.map((item) => servers.find((name) => item.startsWith(`${name}:`)) ?? item)
+    const server = from.find(unset)
+    return server && `예약할 때 정하지 않은 「${server}」 서비스를 쓰려고 해요.`
+  }
   // A service's tools go by its name as the registry writes it, in which a space or 한글 is `_`.
   const named = servers.filter((name) => event.action.startsWith(`${McpTool.namespace(name)}_`))
-  const other = named.find((name) => !OWN.has(name) && !alone.services.has(name))
+  const other = named.find(unset)
   if (other) return `예약할 때 정하지 않은 「${other}」 서비스를 쓰려고 해요.`
   return named.length ? undefined : `예약에서 미리 알 수 없는 도구예요: ${event.action}`
 }
 
-/** A file of the 작업실 by its path in it; nothing for one outside, which is asked about anyway. */
+/** Whether a file is a folder or in it, by how both are written. */
+export const under = (folder: string, file: string) => {
+  const relative = path.relative(folder, file)
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/**
+ * Where a file really is, past folders joined to others, short names, and the stops at the end of a name that Windows
+ * leaves out; nothing when that cannot be told. One that is not there yet is where the folder it would be in is.
+ */
+export function real(file: string): string | undefined {
+  const { root } = path.parse(file)
+  const parts = file.slice(root.length).split(path.sep)
+  const plain =
+    process.platform === "win32" ? root + parts.map((part) => part.replace(/[. ]+$/, "")).join(path.sep) : file
+  try {
+    return realpathSync.native(plain)
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")))
+      return undefined
+    // What leads nowhere now is there all the same, and what is written to it goes where it leads.
+    if (linked(plain)) return undefined
+    const up = path.dirname(plain)
+    const folder = up === plain ? undefined : real(up)
+    return folder === undefined ? undefined : path.join(folder, path.basename(plain))
+  }
+}
+
+const linked = (file: string) => {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false }) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A file of the 작업실 by its path in it, as it really is; nothing for one outside, which is asked about anyway. One
+ * that only a joined folder leads to is outside, and is not looked for on another computer.
+ */
 export const within = (alone: Alone, file: string) => {
-  const relative = path.relative(alone.directory, path.resolve(alone.directory, file))
-  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : undefined
+  const whole = path.resolve(alone.directory, file)
+  if (!under(alone.directory, whole)) return undefined
+  const [room, at] = [real(alone.directory), real(whole)]
+  return room !== undefined && at !== undefined && under(room, at) ? path.relative(room, at) || undefined : undefined
+}
+
+/** Whether a file that is given by its path in the 작업실 could not be kept, itself or with the folder it is in. */
+export const lost = (alone: Alone, relative: string) => {
+  const key = relative.toLowerCase()
+  return [...(alone.missed?.keys() ?? [])].some(
+    (name) => name === "" || key === name || key.startsWith(name + path.sep),
+  )
 }
 
 /** What a run is told, since what it can do without asking differs from an ordinary conversation. */

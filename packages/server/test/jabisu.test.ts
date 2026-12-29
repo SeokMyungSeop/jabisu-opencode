@@ -274,6 +274,19 @@ it.live("indexes 자비수's work folder and the folders the user chooses, and r
 it.live("keeps schedules, shows a reminder once when it is due, and says why one cannot be kept", () =>
   Effect.gen(function* () {
     yield* withoutOpenRouterKey
+    // 자비수 leaves OpenCode's free models out, so that one who connected nothing has no model to start with.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const previous = process.env.OPENCODE_DISABLE_FREE_MODELS
+        process.env.OPENCODE_DISABLE_FREE_MODELS = "1"
+        return previous
+      }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.OPENCODE_DISABLE_FREE_MODELS
+          else process.env.OPENCODE_DISABLE_FREE_MODELS = previous
+        }),
+    )
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-schedule-")))
     const global = path.join(tmp.path, "global")
     const project = path.join(tmp.path, "project")

@@ -9,10 +9,11 @@ import path from "path"
 import type { SessionSchema } from "../../../session/schema.js"
 import { McpTool } from "../../../tool/mcp.js"
 import { JabisuCommand } from "../command.js"
+import { JabisuSafety } from "../safety.js"
 import { ScheduleAlone } from "./alone.js"
 import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
-import { CHANGES, unknown } from "./powershell.js"
+import { CHANGES, ELSEWHERE, unknown } from "./powershell.js"
 import { ScheduleRunner } from "./runner.js"
 
 // What holds for a conversation a schedule began, and for the helpers it hands work to: it is told that no one may be
@@ -27,20 +28,32 @@ export interface Dependencies {
   readonly temporary: string
   /** The folders 자비수's own scripts are in, and the names they are imported by. */
   readonly own: { readonly folders: readonly string[]; readonly modules: ReadonlySet<string> }
+  /** The folders the person chose for 자비수 to find files in, which may be on another computer. */
+  readonly folders: Effect.Effect<readonly string[]>
 }
 
 /** What a tool hands back that names pages it may read from then on. */
 const FINDS = new Set(["websearch", "webfetch"])
 /** What opens a site in the app or starts a program that stays, for which someone has to be there. */
 const ATTENDED = /^(?:browser|devserver)/i
+/** What reads files, and which of it names the folder beside what it looks for. */
+const READS = new Set(["read", "glob", "grep", "external_directory"])
+const SEARCHES = new Set(["glob", "grep"])
 /** What goes on after it has answered; a run waits for it, or it would work on once the run is over. */
 const LASTS = new Set(["shell", "subagent"])
 
-/** Whether two paths are in one folder. */
-const under = (folder: string, file: string) => {
-  const relative = path.relative(folder, file)
-  return !relative.startsWith("..") && !path.isAbsolute(relative)
-}
+// Why a file is not written to unasked.
+const OUTSIDE = "작업실 밖의 파일을 고치려고 해요."
+const JOINED = "작업실에서 다른 곳으로 이어진 폴더나 파일을 고치려고 해요."
+const UNTOLD = "어디에 있는지 확인할 수 없는 파일을 고치려고 해요."
+const SETTINGS = "AI가 어떻게 일할지 정하는 설정 파일을 고치려고 해요."
+const PROGRAMS = `프로그램이 쓰는 폴더(${[...ScheduleAlone.UNKEPT].join(", ")})의 파일을 고치려고 해요.`
+const LOST = "고치기 전 모습을 남기지 못한 파일을 고치려고 해요. 고치면 되돌릴 수 없어요."
+const LEADS = "작업실에 다른 곳으로 이어진 폴더가 있어서, 작업실 밖의 파일까지 고칠 수 있는 명령이에요."
+const REMOVES = "파일을 지우거나 옮기려고 해요."
+const REACHES = "다른 컴퓨터의 폴더를 열려고 해요."
+
+const { under } = ScheduleAlone
 
 export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: PluginContext, deps: Dependencies) {
   // A helper's conversation is the run's as well. One looked up and found to be ordinary is not looked up again.
@@ -70,27 +83,71 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     deps.temporary,
     yield* deps.fs.realPath(deps.temporary).pipe(Effect.orElseSucceed(() => deps.temporary)),
   ]
-  const inside = (file: string) => [deps.directory, ...temporary].some((folder) => under(folder, file))
-  const spare = (run: ScheduleAlone.Alone) => async (file: string) =>
-    under(deps.directory, file)
-      ? ScheduleRunner.made(run, file)
-      : temporary.some((folder) => under(folder, file) && path.relative(folder, file) !== "")
+  /** Why a file is not one to write to unasked; nothing when it is. What another computer may have is not looked for. */
+  const barred = (run: ScheduleAlone.Alone, file: string) => {
+    const [room, scratch] = [under(deps.directory, file), temporary.some((folder) => under(folder, file))]
+    if (!room && !scratch) return OUTSIDE
+    const [home, at] = [ScheduleAlone.real(deps.directory), ScheduleAlone.real(file)]
+    if (home === undefined || at === undefined) return UNTOLD
+    if (!under(home, at)) return temporary.some((folder) => under(folder, at)) ? undefined : JOINED
+    const relative = path.relative(home, at)
+    if (relative.split(path.sep).some((part) => ScheduleAlone.UNKEPT.has(part.toLowerCase()))) return PROGRAMS
+    if (JabisuSafety.steers(relative)) return SETTINGS
+    return ScheduleAlone.lost(run, relative) ? LOST : undefined
+  }
+  const spare = (run: ScheduleAlone.Alone) => async (file: string) => {
+    if (under(deps.directory, file)) return ScheduleRunner.made(run, file)
+    const at = ScheduleAlone.real(file)
+    return at !== undefined && temporary.some((folder) => under(folder, at) && path.relative(folder, at) !== "")
+  }
+
+  /** The other computers a run may read from: those the request names, and those a folder of the person's is on. */
+  const hosts = Effect.fnUntraced(function* (run: ScheduleAlone.Alone) {
+    // A drive's letter may stand for a folder of one.
+    const folders = [deps.directory, ScheduleAlone.real(deps.directory) ?? "", ...(yield* deps.folders)]
+    return new Set([...(run.hosts ?? []), ...folders.flatMap((folder) => ScheduleAlone.host(folder) ?? [])])
+  })
+  /** Whether a path leads to any other. */
+  const far = Effect.fnUntraced(function* (run: ScheduleAlone.Alone, file: string) {
+    const host = ScheduleAlone.host(file)
+    return host !== undefined && !(yield* hosts(run)).has(host)
+  })
 
   /** What is known of a command: why it has to be asked about, and the Pythons it starts, which have to be held. */
   const known = Effect.fnUntraced(function* (
     run: ScheduleAlone.Alone,
-    said: { readonly command: string; readonly directory: string; readonly shell: string },
+    said: {
+      readonly session: string
+      readonly command: string
+      readonly directory: string
+      readonly shell: string
+    },
   ) {
     const shell = /^(?:powershell|pwsh|cmd)$/i.exec(said.shell)?.[0].toLowerCase() as
       | "powershell"
       | "pwsh"
       | "cmd"
       | undefined
+    if (yield* far(run, said.directory)) return { reason: ELSEWHERE, pythons: [] }
+    // Why the last file asked after is not to be written to, which is why the command is asked about.
+    let last: string | undefined
+    const named = yield* hosts(run)
+    const inside = (file: string) => {
+      const why = barred(run, file)
+      last = why === PROGRAMS ? `${why} 고치기 전 모습은 남기지 않아요.` : why
+      return why === undefined
+    }
+    const reasoned = (reason: string) => (reason === CHANGES && last !== OUTSIDE ? (last ?? reason) : reason)
     const found = yield* Effect.promise(() =>
       ScheduleKnown.look(said.command, {
         shell: shell ?? "posix",
         directory: said.directory,
         inside,
+        near: (file) => named.has(ScheduleAlone.host(file) ?? ""),
+        loose: () => {
+          last = run.joined ? LEADS : ScheduleAlone.unkept(said.session)
+          return last !== undefined
+        },
         there: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false,
         spare: spare(run),
         ours: (file) => deps.own.folders.some((folder) => under(folder, file)),
@@ -98,7 +155,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
         read: (file) => Effect.runPromise(deps.fs.readFileStringSafe(file).pipe(Effect.orElseSucceed(() => undefined))),
       }),
     )
-    if (found.reason) return { reason: found.reason, pythons: found.pythons }
+    if (found.reason) return { reason: reasoned(found.reason), pythons: found.pythons }
     // Where a script writes outside by a plain name is asked about before it runs rather than stopped while it does.
     const away = JabisuCommand.changes("python -", {
       ...{ powershell: false, kept: true, held: true },
@@ -106,7 +163,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       inside,
       scripts: found.scripts,
     })
-    return { ...(away ? { reason: CHANGES } : {}), pythons: found.pythons }
+    return { ...(away ? { reason: reasoned(CHANGES) } : {}), pythons: found.pythons }
   })
   // How many of a command were started with a hold on their programs, which is put on before one is asked about.
   const held = new Map<string, number>()
@@ -121,6 +178,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       const directory = path.resolve(deps.directory, event.cwd)
       const key = mark(session, event.command, directory)
       const { reason, pythons } = yield* known(run, {
+        session,
         command: event.command,
         directory,
         shell: path.parse(event.shell).name,
@@ -130,7 +188,10 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       if (!pythons.length) return
       const folder = yield* Effect.promise(() => ScheduleHeld.prepare(deps.data))
       const rooms = [deps.directory, ...temporary]
-      ScheduleHeld.hold(event.env, folder, rooms, ScheduleRunner.before(run), deps.own.folders)
+      ScheduleHeld.hold(event.env, folder, rooms, ScheduleRunner.before(run), deps.own.folders, {
+        ...ScheduleRunner.since(run),
+        hosts: [...(yield* hosts(run))],
+      })
       const takes = yield* Effect.promise(() =>
         Promise.all(pythons.map((python) => ScheduleHeld.takes(python, event.env, folder))),
       )
@@ -149,6 +210,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
   ) {
     const { command, workdir, shell } = event.metadata ?? {}
     const said = {
+      session: event.sessionID,
       command: typeof command === "string" ? command : event.resources.join("\n"),
       directory: typeof workdir === "string" ? path.resolve(deps.directory, workdir) : deps.directory,
       shell: typeof shell === "string" ? shell : process.platform === "win32" ? "powershell" : "sh",
@@ -162,6 +224,22 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     return reason ?? (pythons.length && !count ? unknown(said.command) : undefined)
   })
 
+  /** Whether what a tool is to read is on a computer no one named. */
+  const reaches = Effect.fnUntraced(function* (
+    run: ScheduleAlone.Alone,
+    event: {
+      readonly action: string
+      readonly resources: readonly string[]
+      readonly metadata?: Readonly<Record<string, unknown>>
+    },
+  ) {
+    if (!READS.has(event.action)) return false
+    // What is looked for is no path, and stands where a folder's name does.
+    const said = SEARCHES.has(event.action) ? [event.metadata?.path] : event.resources
+    for (const file of said) if (typeof file === "string" && (yield* far(run, file))) return true
+    return false
+  })
+
   yield* ctx.permission.hook("evaluate", (event) =>
     Effect.gen(function* () {
       if (event.effect === "deny") return
@@ -169,14 +247,31 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       if (!run) return
       const named = yield* servers
       // A file is kept before it is changed, also when the person approves the change later.
-      if (event.action === "edit")
+      if (event.action === "edit") {
         yield* Effect.promise(() => Promise.all(event.resources.map((file) => ScheduleRunner.keep(run, file))))
+        const files = event.resources.map((file) => ({ file, why: barred(run, path.resolve(deps.directory, file)) }))
+        const { kind } = event.metadata ?? {}
+        // The rules of any conversation ask about what is named by its whole path, unless the person's own let it go.
+        const outside = files.some(({ file }) => path.isAbsolute(file))
+        const must = files.find(({ file, why }) => why !== undefined && !(why === OUTSIDE && path.isAbsolute(file)))
+        event.message =
+          must?.why ??
+          (typeof kind === "string" && JabisuSafety.REMOVES.includes(kind) ? REMOVES : outside ? OUTSIDE : undefined)
+        if (!must) return
+        event.effect = "ask"
+        event.attended = true
+        return
+      }
       if (event.action === "shell" || named.some((name) => event.action.startsWith(`${McpTool.namespace(name)}_`)))
         yield* Effect.promise(() => ScheduleRunner.keepAll(run))
+      const call = event.source?.type === "tool" ? event.source.id : undefined
       const reason =
         event.action === "shell"
           ? yield* doubt(run, event)
-          : ScheduleAlone.why(run, { action: event.action, resources: event.resources }, named)
+          : (ScheduleAlone.why(run, { action: event.action, resources: event.resources }, named) ??
+            ((call !== undefined && run.reached?.has(call)) || !(yield* reaches(run, event)) ? undefined : REACHES))
+      // One call may open a folder and then a file in it, and goes on only when it was let to.
+      if (reason === REACHES && call !== undefined) (run.reached ??= new Set()).add(call)
 
       if (reason) {
         event.effect = "ask"
@@ -190,14 +285,28 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
 
   yield* ctx.tool.hook("execute.before", (event) =>
     Effect.gen(function* () {
-      if (!ATTENDED.test(event.tool) && !LASTS.has(event.tool)) return
-      if (!(yield* alone(event.sessionID))) return
+      const run = yield* alone(event.sessionID)
+      if (!run) return
+      // A command is looked at as a whole, with the folders in it.
+      if (event.tool === "shell") (run.reached ??= new Set()).add(event.id)
+      else if (Predicate.isObject(event.input))
+        // Asking whether a file is there reaches the computer it is on, so the person is asked before the tool looks.
+        for (const file of [event.input.path, event.input.svg])
+          if (typeof file === "string" && (yield* far(run, file))) {
+            yield* ctx.permission.assert({
+              action: "external_directory",
+              resources: [file.replaceAll("\\", "/")],
+              sessionID: event.sessionID,
+              agent: event.agent,
+              source: { type: "tool", messageID: event.messageID, id: event.id },
+            })
+          }
       if (ATTENDED.test(event.tool))
         return yield* new ToolFailure({
           message:
             "예약된 일에서는 쓸 수 없는 도구다. 인터넷은 websearch와 webfetch로 읽는다. (Not while a schedule runs.)",
         })
-      if (Predicate.isObject(event.input) && "background" in event.input)
+      if (LASTS.has(event.tool) && Predicate.isObject(event.input) && "background" in event.input)
         event.input = { ...event.input, background: false }
     }),
   )

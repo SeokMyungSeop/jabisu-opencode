@@ -661,6 +661,12 @@ describe("ReadTool", () => {
 
       expect(read?.description).toContain(".xls")
       expect(read?.description).toContain("the comments on its cells")
+      expect(read?.description).toContain("hidden sheets are in it too")
+      expect(read?.description).toContain(
+        "So read on to the end of a long one instead of opening the file with a program",
+      )
+      expect(read?.description).toContain("Line numbers here are not a sheet's own")
+      expect(read?.description).toContain("go by the row that stands beside each comment")
       expect(read?.description).toContain(`begins with ${ReadToolFileSystem.CONTINUED}goes on from the one before it`)
       expect(
         yield* executeTool(registry, {

@@ -1280,7 +1280,12 @@ describe("JabisuPlugin work assistant", () => {
       expect(yield* Effect.promise(() => fs.readFile(source("schedule/tool.ts"), "utf8"))).toContain(
         "Closing the window ends 자비수",
       )
-      expect(skills.find((item) => String(item.id) === "jabisu-guide")?.description).toContain("먼저 읽는 설명서")
+      const guide = skills.find((item) => String(item.id) === "jabisu-guide")?.description
+      expect(guide).toContain("먼저 읽는 설명서")
+      // Asked in these words, a cheap model did not open the manual and answered of housekeeping or of handing work over.
+      for (const words of ["이번 달에 얼마 썼어?", "이 PC 후임한테 넘겨야 해", "방화벽이 막아", "잘못 보냈어, 취소돼?"])
+        expect(guide).toContain(words)
+      expect(answer?.content).toContain("이 컴퓨터 후임한테 넘겨야 돼")
       expect(skills.find((item) => String(item.id) === "opencode")?.description).toContain("that is in jabisu-guide")
       expect(skills.some((item) => String(item.id) === "report")).toBe(false)
     }),
