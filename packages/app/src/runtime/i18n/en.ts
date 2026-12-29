@@ -1125,6 +1125,15 @@ export const dict = {
   "jabisu.starter.press.label": "Press release",
   "jabisu.starter.press.frame":
     "Please write a press release.\n- Announcing: (e.g. the citizens' AI class opens)\n- Key dates and numbers: (e.g. opens 11/12, 30 places)\n- From: (drop the plan or other files into this box)\n- Shape: (e.g. Hangul file: title, subtitle, four paragraphs, contact)",
+  "jabisu.starter.tasks.label": "Pick out tasks",
+  "jabisu.starter.tasks.frame":
+    "Please pick out the tasks from these notices or minutes.\n- Documents: (drop the files into this box; several are fine)\n- Whose tasks: (e.g. our team, or mine)\n- Shape: (e.g. a table, earliest deadline first, with who does it and where it says so)",
+  "jabisu.starter.compare.label": "Compare documents",
+  "jabisu.starter.compare.frame":
+    "Please find what is different between two documents.\n- Earlier document: (drop the file into this box; Hangul, PDF, Word and Excel all work)\n- Later document: (drop the changed file in as well)\n- Shape: (e.g. changed numbers first, and a Hangul table of before and after)",
+  "jabisu.starter.match.label": "Match numbers",
+  "jabisu.starter.match.frame":
+    "Please find why the numbers in two files differ.\n- Files: (drop both files into this box)\n- Numbers that do not match: (e.g. the November total)\n- Shape: (e.g. a table with the amount for each reason, and any difference left unexplained)",
   "jabisu.starter.law.label": "Find a law",
   "jabisu.starter.law.frame":
     "Please find the law.\n- Question: (e.g. which rule covers domestic travel expenses for officials?)\n- For: (e.g. the basis for a travel expense memo)\n- Shape: (e.g. the article's text with a plain explanation, local ordinances too)",

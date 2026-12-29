@@ -7,7 +7,7 @@ import type { Prompt } from "@/composer/state"
  */
 export const STARTERS = {
   daily: ["read", "form", "write", "table", "plan", "draw"],
-  office: ["report", "minutes", "press", "law", "duties", "automation", "draw"],
+  office: ["report", "minutes", "press", "tasks", "compare", "match", "law", "duties", "automation", "draw"],
 } as const
 
 export type StarterKind = keyof typeof STARTERS
