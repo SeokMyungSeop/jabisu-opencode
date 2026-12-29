@@ -281,6 +281,7 @@ const layer = () =>
             TERM: "xterm-256color",
             OPENCODE_TERMINAL: "1",
           },
+          ...(typeof sessionID === "string" ? { sessionID } : {}),
         }
         yield* hooks.trigger("shell", "create.before", invocation)
         if (before) yield* before(invocation)

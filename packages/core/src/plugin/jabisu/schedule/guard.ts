@@ -8,7 +8,9 @@ import path from "path"
 import type { SessionSchema } from "../../../session/schema.js"
 import { JabisuCommand } from "../command.js"
 import { ScheduleAlone } from "./alone.js"
+import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
+import { CHANGES, unknown } from "./powershell.js"
 import { ScheduleRunner } from "./runner.js"
 
 // What holds for a conversation a schedule began, and for the helpers it hands work to: it is told that no one may be
@@ -18,6 +20,9 @@ import { ScheduleRunner } from "./runner.js"
 export interface Dependencies {
   readonly fs: FSUtil.Interface
   readonly directory: string
+  /** The folder 자비수 keeps its own files in, and the one for temporary files. */
+  readonly data: string
+  readonly temporary: string
   /** The folders 자비수's own scripts are in, and the names they are imported by. */
   readonly own: { readonly folders: readonly string[]; readonly modules: ReadonlySet<string> }
 }
@@ -58,37 +63,90 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     Effect.orElseSucceed(() => [] as string[]),
   )
 
-  /** Why a command has to be asked about: it is not known to keep to this PC, or a script of it deletes files. */
-  const doubt = Effect.fnUntraced(function* (
+  // Windows may say it with a short name, and Python then with the long one.
+  const temporary = [
+    deps.temporary,
+    yield* deps.fs.realPath(deps.temporary).pipe(Effect.orElseSucceed(() => deps.temporary)),
+  ]
+  const inside = (file: string) => [deps.directory, ...temporary].some((folder) => under(folder, file))
+  const spare = (run: ScheduleAlone.Alone) => async (file: string) =>
+    under(deps.directory, file)
+      ? ScheduleRunner.made(run, file)
+      : temporary.some((folder) => under(folder, file) && path.relative(folder, file) !== "")
+
+  /** What is known of a command: why it has to be asked about, and whether a program of its own has to be held. */
+  const known = Effect.fnUntraced(function* (
     run: ScheduleAlone.Alone,
-    event: { readonly metadata?: Readonly<Record<string, unknown>> },
-    text: string,
+    said: { readonly command: string; readonly directory: string; readonly shell: string },
   ) {
-    const { command, workdir, shell } = event.metadata ?? {}
-    const powershell = typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32"
-    const cmd = typeof shell === "string" && /^cmd$/i.test(shell)
-    const directory = typeof workdir === "string" ? path.resolve(deps.directory, workdir) : deps.directory
-    const said = typeof command === "string" ? command : text
+    const shell = /^(?:powershell|pwsh|cmd)$/i.exec(said.shell)?.[0].toLowerCase() as
+      | "powershell"
+      | "pwsh"
+      | "cmd"
+      | undefined
     const found = yield* Effect.promise(() =>
-      ScheduleKnown.look(said, {
-        shell: cmd ? "cmd" : powershell ? "powershell" : "posix",
-        directory,
+      ScheduleKnown.look(said.command, {
+        shell: shell ?? "posix",
+        directory: said.directory,
+        inside,
+        spare: spare(run),
         ours: (file) => deps.own.folders.some((folder) => under(folder, file)),
         modules: deps.own.modules,
         read: (file) => Effect.runPromise(deps.fs.readFileStringSafe(file).pipe(Effect.orElseSucceed(() => undefined))),
       }),
     )
-    if (found.reason) return found.reason
-    return JabisuCommand.changes(said, {
-      powershell: powershell || cmd,
-      cmd,
-      directory,
-      inside: (file) => under(deps.directory, file),
-      kept: run.large === undefined,
+    if (found.reason) return { reason: found.reason, python: found.python }
+    // Where a script writes outside by a plain name is asked about before it runs rather than stopped while it does.
+    const away = JabisuCommand.changes("python -", {
+      ...{ powershell: false, kept: true, held: true },
+      directory: said.directory,
+      inside,
       scripts: found.scripts,
     })
-      ? "파일을 지우거나 옮기거나, 작업실 밖의 파일을 고치는 명령이에요."
-      : undefined
+    return { ...(away ? { reason: CHANGES } : {}), python: found.python }
+  })
+  // The commands started with a hold on their programs, which is put on before one is asked about.
+  const held = new Set<string>()
+  const mark = (session: string, command: string, directory: string) => `${session}\n${directory}\n${command}`
+
+  yield* ctx.shell.hook("create.before", (event) =>
+    Effect.gen(function* () {
+      const session = event.sessionID as SessionSchema.ID | undefined
+      const run = session && (yield* alone(session))
+      if (!run) return
+      yield* Effect.promise(() => ScheduleRunner.keepAll(run))
+      const directory = path.resolve(deps.directory, event.cwd)
+      const { reason, python } = yield* known(run, {
+        command: event.command,
+        directory,
+        shell: path.parse(event.shell).name,
+      })
+      if (reason || !python) return
+      const folder = yield* Effect.promise(() => ScheduleHeld.prepare(deps.data))
+      ScheduleHeld.hold(event.env, folder, [deps.directory, ...temporary], ScheduleRunner.before(run))
+      held.add(mark(session, event.command, directory))
+    }),
+  )
+
+  /** Why a command has to be asked about, for the person to read. */
+  const doubt = Effect.fnUntraced(function* (
+    run: ScheduleAlone.Alone,
+    event: {
+      readonly sessionID: string
+      readonly resources: readonly string[]
+      readonly metadata?: Readonly<Record<string, unknown>>
+    },
+  ) {
+    const { command, workdir, shell } = event.metadata ?? {}
+    const said = {
+      command: typeof command === "string" ? command : event.resources.join("\n"),
+      directory: typeof workdir === "string" ? path.resolve(deps.directory, workdir) : deps.directory,
+      shell: typeof shell === "string" ? shell : process.platform === "win32" ? "powershell" : "sh",
+    }
+    const { reason, python } = yield* known(run, said)
+    const mine = held.delete(mark(event.sessionID, said.command, said.directory))
+    // A program that changed since the hold was put on, or on which there is none.
+    return reason ?? (python && !mine ? unknown(said.command) : undefined)
   })
 
   yield* ctx.permission.hook("evaluate", (event) =>
@@ -104,7 +162,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
         yield* Effect.promise(() => ScheduleRunner.keepAll(run))
       const reason =
         event.action === "shell"
-          ? yield* doubt(run, event, event.resources.join("\n"))
+          ? yield* doubt(run, event)
           : ScheduleAlone.why(run, { action: event.action, resources: event.resources }, named)
 
       if (reason) {

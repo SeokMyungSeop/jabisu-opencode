@@ -19,6 +19,8 @@ export type Options = {
   readonly cmd?: boolean
   /** Files in the 작업실 are kept as they were, so writing over one there is no loss; deleting and moving still are. */
   readonly kept?: boolean
+  /** What a script deletes or moves is held to what is its own while it runs, so only where it writes is looked at. */
+  readonly held?: boolean
   /** The texts of the scripts it runs, for one who has read them; without them, what a script does is not known here. */
   readonly scripts?: readonly string[]
 }
@@ -503,7 +505,8 @@ export function changes(source: string, options: Options, left = { readings: 200
       (all, [name, module]) => all.replace(new RegExp(`\\b${name}\\s*\\.`, "g"), `${module}.`),
       written.replaceAll(VALUE, ""),
     )
-    if (SCRIPT.some((pattern) => pattern.test(text)) || (plain && PLAIN_SCRIPT.test(text))) return true
+    if (!options.held && (SCRIPT.some((pattern) => pattern.test(text)) || (plain && PLAIN_SCRIPT.test(text))))
+      return true
     if (SCRIPT_RUNS.test(text) && loose(text)) return true
     const calls = (pattern: RegExp) =>
       Array.from(text.matchAll(pattern), (match) => ({
@@ -522,6 +525,7 @@ export function changes(source: string, options: Options, left = { readings: 200
     }
     // A text's `replace` takes two values and a table's `rename` takes names of columns; a file's takes one name.
     if (
+      !options.held &&
       PATHS.test(text) &&
       calls(SCRIPT_RENAME).some(({ args }) => args.length === 1 && !/^(?:$|\{|\w+\s*=|lambda\b)/.test(args[0]))
     )

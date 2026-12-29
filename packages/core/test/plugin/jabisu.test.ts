@@ -178,6 +178,7 @@ const run = (
               return { dispose: Effect.void }
             }),
         },
+        shell: { hook: () => Effect.succeed({ dispose: Effect.void }) },
         skill: { list: () => Effect.die("unused skill.list"), transform: skill.transform, reload: skill.reload },
         agent: {
           ...base.agent,

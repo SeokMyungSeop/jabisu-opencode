@@ -413,6 +413,18 @@ export function keepAll(alone: ScheduleAlone.Alone) {
   return alone.whole
 }
 
+/** Where the files are that were in the 작업실 before a run's first command; nothing when it is too large to keep. */
+export const before = (alone: ScheduleAlone.Alone) =>
+  alone.whole !== undefined && alone.large === undefined ? path.join(alone.folder, WAS) : undefined
+
+/** Whether a file or a folder of the 작업실 came about in the run, so that nothing is lost with it. */
+export async function made(alone: ScheduleAlone.Alone, file: string) {
+  await alone.whole
+  const [relative, was] = [ScheduleAlone.within(alone, file), before(alone)]
+  if (!relative || !was || relative.split(path.sep).some((part) => SKIPPED.has(part))) return false
+  return !(await there(path.join(was, relative)))
+}
+
 async function whole(alone: ScheduleAlone.Alone) {
   const files: string[] = []
   let bytes = 0

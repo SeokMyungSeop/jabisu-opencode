@@ -12,6 +12,7 @@ import { Hash } from "@opencode/util/hash"
 import { freeOpen } from "@opencode/util/jabisu-free"
 import { Effect, Option, Semaphore, Stream } from "effect"
 import { HttpClient } from "effect/http"
+import os from "os"
 import path from "path"
 import { Agent } from "../agent.js"
 import { SkillFile } from "../config/plugin/skill-file.js"
@@ -134,6 +135,8 @@ export const Plugin = define({
     yield* ScheduleGuard.install(ctx, {
       fs,
       directory: ctx.location.directory,
+      data: global.data,
+      temporary: os.tmpdir(),
       own: {
         folders: [root, path.join(global.data, "jabisu", "python")],
         modules: new Set(

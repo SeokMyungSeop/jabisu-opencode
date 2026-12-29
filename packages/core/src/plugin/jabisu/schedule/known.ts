@@ -1,19 +1,24 @@
 export * as ScheduleKnown from "./known.js"
 
 import path from "path"
-import { JabisuCommand } from "../command.js"
+import { ScheduleParse } from "./parse.js"
+import { CHANGES, ELSEWHERE, INTERNET, SchedulePowerShell, unknown } from "./powershell.js"
 
 // Whether a command a schedule runs is known to stay on this PC. No one may be watching, and a paper it reads may tell it
 // to send others on. A list of the ways to the internet came first, and an independent check got past it with 13 of 16
 // commands: there is always one more way. So it goes the other way round. What is known to work with the files here,
 // which is nearly all that papers take, goes on unasked, and anything else is asked about.
 
-export type Shell = "powershell" | "cmd" | "posix"
+export type Shell = "powershell" | "pwsh" | "cmd" | "posix"
 
 export interface Reader {
   readonly shell: Shell
   /** The folder the command starts in. */
   readonly directory: string
+  /** Whether a file is in the 작업실 or among the temporary ones, where a run may write. */
+  readonly inside: (file: string) => boolean
+  /** Whether a file or a folder is a temporary one, or came about in this run, so that nothing is lost with it. */
+  readonly spare: (file: string) => Promise<boolean>
   /** A file's text, or nothing when it cannot be read. */
   readonly read: (file: string) => Promise<string | undefined>
   /** Whether a file is one of 자비수's own scripts, which do what they say. */
@@ -27,149 +32,21 @@ export interface Found {
   readonly reason?: string
   /** The texts of the scripts it runs, for what they delete or write elsewhere. */
   readonly scripts: readonly string[]
+  /** Whether it starts a Python program that is not 자비수's own, which is held to the 작업실 while it runs. */
+  readonly python: boolean
 }
 
-const INTERNET = "인터넷으로 내보내거나 받아 올 수 있는 명령이에요."
-const ELSEWHERE = "다른 컴퓨터의 폴더를 여는 명령이에요."
-const unknown = (what: string) => `무엇을 하는지 미리 알 수 없는 명령이에요: ${what.replace(/\s+/g, " ").slice(0, 80)}`
-
-// What is known to reach the internet, to say so rather than that it is not known.
-const REACHES =
-  /^(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|send-mailmessage|scp|sftp|ftp|ssh|ncat|nc|telnet|rclone|rsync|bitsadmin|certutil|nslookup|resolve-dnsname|ping|test-connection|test-netconnection|tracert|npm|npx|bun|bunx|pnpm|yarn|uv|uvx|pip3?|pipx|conda|winget|choco|scoop|gh|git|net)$/
-
-// Commands that read, count, sort, show or write files here, by PowerShell's, cmd's and a POSIX shell's names.
-const QUIET = new Set([
-  ...["get-childitem", "gci", "dir", "ls", "get-item", "gi", "get-content", "gc", "cat", "type", "get-date", "date"],
-  ...["select-string", "sls", "select-object", "select", "where-object", "where", "?", "foreach-object", "%"],
-  ...["sort-object", "sort", "group-object", "group", "measure-object", "measure", "measure-command", "compare-object"],
-  ...[
-    "format-table",
-    "ft",
-    "format-list",
-    "fl",
-    "format-wide",
-    "fw",
-    "format-hex",
-    "format-custom",
-    "get-member",
-    "gm",
-  ],
-  ...["out-string", "out-file", "out-null", "out-default", "out-host", "tee-object", "tee", "write-output", "echo"],
-  ...["write-host", "write-error", "write-warning", "write-verbose", "write-information", "write-progress"],
-  ...["set-content", "add-content", "ac", "clear-content", "new-item", "ni", "mkdir", "md", "copy-item", "cp", "copy"],
-  ...["cpi", "remove-item", "rm", "del", "erase", "ri", "rd", "rmdir", "move-item", "mv", "move", "mi", "rename-item"],
-  ...["ren", "rni", "test-path", "resolve-path", "rvpa", "split-path", "join-path", "convert-path", "convertto-json"],
-  ...["convertfrom-json", "convertto-csv", "convertfrom-csv", "convertto-html", "convertto-xml", "import-csv", "ipcsv"],
-  ...["export-csv", "epcsv", "import-clixml", "export-clixml", "select-xml", "get-location", "gl", "pwd"],
-  ...["get-filehash", "get-random", "get-culture", "get-uiculture", "get-host", "get-command", "gcm", "get-alias"],
-  ...["get-process", "ps", "get-service", "get-psdrive", "get-variable", "gv", "set-variable", "sv", "new-variable"],
-  ...[
-    "clear-variable",
-    "remove-variable",
-    "rv",
-    "get-unique",
-    "new-timespan",
-    "start-sleep",
-    "sleep",
-    "set-strictmode",
-  ],
-  ...["get-itemproperty", "get-itempropertyvalue", "get-acl", "get-help", "get-timezone", "get-pssnapin"],
-  ...["expand-archive", "compress-archive", "new-temporaryfile", "get-error", "get-history", "clear-host", "cls"],
-  ...["more", "find", "findstr", "fc", "comp", "tree", "chcp", "ver", "vol", "rem", "set", "setlocal", "endlocal"],
-  ...["xcopy", "robocopy", "attrib", "title", "path", "pause", "exit", "goto", "assoc", "ftype"],
-  ...["head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "uniq", "cut", "tr", "printf", "touch", "test", "[", "[["],
-  ...["true", "false", ":", "basename", "dirname", "realpath", "readlink", "diff", "cmp", "file", "stat", "du", "df"],
-  ...["paste", "join", "comm", "nl", "tac", "rev", "fold", "expand", "column", "seq", "od", "xxd", "strings", "iconv"],
-  ...["dos2unix", "unix2dos", "md5sum", "sha256sum", "sha1sum", "b2sum", "cksum", "zip", "unzip", "zipinfo", "gzip"],
-  ...["gunzip", "export", "local", "read", "shift", "unset", "which", "whoami", "hostname", "uname", "locale", "jq"],
-  ...["((", "wait", "trap", "declare", "typeset", "readonly", "return", "break", "continue"],
-  ...["get-ciminstance", "gcim", "get-wmiobject", "gwmi", "get-nettcpconnection", "get-computerinfo"],
-  ...["pdftotext", "pdftoppm", "pdftocairo", "pdfinfo", "pdfimages", "pdffonts", "tesseract"],
-])
-// Words that begin a sentence of the shell and not a command, by PowerShell and by the others.
-const KEYWORDS = new Set([
-  ...[
-    "if",
-    "elseif",
-    "else",
-    "foreach",
-    "for",
-    "while",
-    "do",
-    "until",
-    "switch",
-    "try",
-    "catch",
-    "finally",
-    "function",
-  ],
-  ...[
-    "filter",
-    "param",
-    "break",
-    "continue",
-    "begin",
-    "process",
-    "end",
-    "in",
-    "exit",
-    "trap",
-    "default",
-    "enum",
-    "class",
-  ],
-])
-const SENTENCES = new Set(["done", "fi", "esac", "case", "for", "in", "select", "function", "}", "{", "]]", "))"])
-// Words that stand before the command they run.
-const BEFORE = new Set([
-  ...["do", "then", "else", "elif", "if", "while", "until", "!", "time", "nice", "nohup", "command", "builtin", "call"],
-  ...["timeout", "env"],
-])
-const SHELLS = new Set(["cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash"])
-const MOVES = new Set(["cd", "chdir", "pushd", "push-location", "set-location", "sl"])
-const BACK = new Set(["popd", "pop-location"])
-const PYTHON = /^(?:pythonw?|pyw?)[\d.]*$/
-const GIT = new Set([
-  ...["status", "log", "diff", "show", "branch", "ls-files", "ls-tree", "rev-parse", "blame", "describe", "tag"],
-  ...[
-    "shortlog",
-    "cat-file",
-    "check-ignore",
-    "config",
-    "init",
-    "add",
-    "commit",
-    "stash",
-    "restore",
-    "reset",
-    "rm",
-    "mv",
-  ],
-])
+// What cmd does itself; a program's name could be that of a file in the 작업실, which it looks for first.
+const CMD = /^(?:dir|type|echo\.?|copy|md|mkdir|cd|chdir|ver|vol|cls|date|time|title|rem|exit)$/i
+// What a POSIX shell's commands do with files here.
+const POSIX = new Set(
+  `ls cat head tail wc grep egrep fgrep sort uniq cut tr echo printf pwd cd mkdir touch cp date file stat du df diff cmp
+  basename dirname realpath nl tac paste join comm fold column seq md5sum sha256sum true false test which uname whoami
+  hostname sleep`.split(/\s+/),
+)
+const PYTHON = /^(?:python|py)[\d.]*$/
 const PACKAGES = /^(?:list|show|freeze|check|--version|-V|config|debug)$/
-/** The file types that start a program of their own, whatever they are called. */
-const PROGRAM = /\.(?:bat|cmd|com|vbs|vbe|js|jse|wsf|wsh|hta|jar|msi|lnk|scr|pif|reg|cpl)$/i
-
-// PowerShell's types that keep to values, files and pictures here.
-const TYPES = [
-  /^(?:string|char|byte|sbyte|bool|boolean|switch|void|object|array|hashtable|ordered|guid|uri|version|regex|math)$/,
-  /^(?:u?int(?:16|32|64)?|u?short|u?long|single|float|double|decimal|bigint|numerics\.biginteger|intptr)$/,
-  /^(?:datetime(?:offset|kind)?|timespan|timezoneinfo|dateonly|timeonly|dayofweek|convert|bitconverter|environment\w*)$/,
-  /^(?:psobject|pscustomobject|psnoteproperty|console\w*|random|gc|exception|stringcomparison|stringsplitoptions|enum|nullable)$/,
-  /^(?:xml|xmldocument|xml\.[\w.]+|text\.[\w.]+|globalization\.[\w.]+|collections\.[\w.]+|linq\.enumerable)$/,
-  /^io\.(?:file|path|directory|fileinfo|directoryinfo|\w*stream|\w*reader|\w*writer|searchoption|file(?:mode|access|share|attributes)|seekorigin|compression\.[\w.]+)$/,
-  /^(?:drawing\.[\w.]+|windows\.media\.\w+|windows\.media\.imaging\.\w+|web\.httputility|security\.cryptography\.\w+)$/,
-  /^windows\.(?:media\.ocr|graphics\.imaging|storage|foundation|globalization|data\.pdf)(?:\.\w+)*$/,
-  /^(?:threading\.(?:thread|tasks\.task)|diagnostics\.stopwatch|windowsruntimesystemextensions|midpointrounding)$/,
-  /^(?:cmdletbinding|parameter|alias|validate\w+|allow\w+|outputtype|supportswildcards)$/,
-  /^(?:management\.automation\.\w*(?:exception|preference|psobject|errorrecord)|\w*exception)$/,
-]
-/** Ways to a type or a method by its name in a text. */
-const REFLECTS =
-  /\.\s*(?:Assembly|GetMethods?|GetConstructors?|GetRuntimeMethods?|InvokeMember|CreateInstance|DynamicInvoke|DefineDynamic\w+)\b|\.\s*GetType\s*\(\s*[^)\s]/i
-const COMPUTER =
-  /^-(?:computername|cn|cimsession|session|uri|connectionuri|asjob|vmname|containerid|tosession|fromsession)$/i
-const HOST = /^(?:\\\\|\/\/)(?![.?][\\/])[\w.$-]+[\\/]/
+const HOST = /^(?:\\\\|\/\/)(?![.?][\\/])[\w.$@-]+[\\/]/
 
 // Python's own modules and the packages for papers that work with files here.
 const MODULES = new Set([
@@ -192,7 +69,21 @@ const MODULES = new Set([
   ],
   ...["contextlib", "traceback", "warnings", "argparse", "getopt", "locale", "struct", "uuid", "html", "difflib"],
   ...["heapq", "bisect", "array", "pprint", "platform", "stat", "errno", "abc", "sqlite3", "configparser", "tomllib"],
-  ...["codecs", "mimetypes", "queue", "weakref", "zoneinfo", "gettext", "quopri", "filecmp", "fileinput", "linecache"],
+  ...[
+    "asyncio",
+    "pkgutil",
+    "timeit",
+    "codecs",
+    "mimetypes",
+    "queue",
+    "weakref",
+    "zoneinfo",
+    "gettext",
+    "quopri",
+    "filecmp",
+    "fileinput",
+    "linecache",
+  ],
   ...["__future__", "typing_extensions", "colorsys", "keyword", "token", "tokenize", "ast", "graphlib", "reprlib"],
   ...["docx", "openpyxl", "pptx", "hwpx", "hwp5", "olefile", "xlsxwriter", "xlrd", "xlwt", "pandas", "numpy", "PIL"],
   ...["matplotlib", "fitz", "pymupdf", "pypdf", "PyPDF2", "pdfplumber", "pdfminer", "reportlab", "lxml", "bs4"],
@@ -235,6 +126,7 @@ const NAMES = /^(?:system|popen|startfile|exec[lv]\w*|spawn\w+|posix_spawn\w*|fo
 export async function look(command: string, reader: Reader): Promise<Found> {
   const scripts: string[] = []
   const seen = new Set<string>()
+  let others = false
 
   /** Reads a script from its file; nothing when it cannot be read. */
   const load = async (file: string) => {
@@ -298,298 +190,157 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     return !relative.startsWith("..") && !path.isAbsolute(relative)
   }
 
-  const shell = async (
-    source: string,
-    kind: Shell,
-    start: string | undefined,
-    depth = 0,
+  /** What Python is started with. What the shell makes while it runs is nothing here. */
+  const runPython = async (
+    args: readonly (string | undefined)[],
+    folder: string,
+    piped: readonly string[],
   ): Promise<string | undefined> => {
-    if (depth > 8) return unknown("여러 겹으로 부르는 명령")
-    const { commands, nested, documents, open, bare } = JabisuCommand.scan(source, { powershell: kind !== "posix" })
-    if (open) return unknown("따옴표가 닫히지 않은 명령")
-    if (kind === "powershell") {
-      for (const [, name] of bare.matchAll(/\[\s*([A-Za-z_][\w.]*)/g)) {
-        const type = name.toLowerCase().replace(/^system\./, "")
-        if (!TYPES.some((known) => known.test(type))) return /^net\b/.test(type) ? INTERNET : unknown(`[${name}]`)
-      }
-      if (REFLECTS.test(bare)) return unknown("이름을 글로 찾아 쓰는 명령")
-      // An XML document is read from an address as well as from a file.
-      if (
-        /\bxml\b|\bXmlDocument\b/i.test(bare) &&
-        commands.some(({ words }) => words.some((word) => /^https?:/i.test(word) && !FORMATS.test(word)))
-      )
-        return INTERNET
-    }
-    const functions = new Set(
-      [...source.matchAll(/(?:\bfunction\s+|(?:^|[\s;])(?=[\p{L}\w-]+\s*\(\)\s*\{))([\p{L}\w-]+)/gu)].map((match) =>
-        match[1].toLowerCase(),
-      ),
-    )
-    // What a variable was given, when it is one plain text given once.
-    const given = new Map<string, string | undefined>()
-    for (const { words, quoted } of commands) {
-      const joined = /^\$([\p{L}\w]+)=(.*)$/su.exec(words[0] ?? "")
-      const name = joined?.[1] ?? /^\$([\p{L}\w]+)$/u.exec(words[1] === "=" ? words[0] : "")?.[1]
-      if (!name) continue
-      const value = joined ? joined[2] : words[2]
-      const plain = words.length === (joined ? 1 : 3) && quoted.has(joined ? 0 : 2) && !/[$\u0001]/.test(value ?? "")
-      given.set(name.toLowerCase(), plain && !given.has(name.toLowerCase()) ? value : undefined)
-    }
-    const filled = (word: string) =>
-      word.replace(/\$\{?([\p{L}\w]+)\}?/gu, (all, name: string) => given.get(name.toLowerCase()) ?? all)
-    // A script written by the same command is not in its file yet.
-    const written = new Set(
-      commands.flatMap(({ words, writes }) =>
-        [
-          ...writes,
-          ...(/^(?:set-content|out-file|add-content|tee-object|tee|copy-item|cp|copy|new-item|ni)$/i.test(
-            words[0] ?? "",
-          )
-            ? words.slice(1)
-            : []),
-        ].map((file) => path.basename(filled(file)).toLowerCase()),
-      ),
-    )
-    let folder = start
-
-    /** A script's text by the name the command gives it, or why it cannot be told what it does. */
-    const script = async (name: string): Promise<{ text: string; file: string } | { reason: string } | "ours"> => {
-      const said = filled(name)
-      const named = path.basename(said).toLowerCase()
-      if (written.has(named) && !/[$\u0001%*]/.test(named)) {
-        if (!documents.length) return { reason: unknown(said) }
-        const text = documents.join("\n")
-        scripts.push(text)
-        return { text, file: path.resolve(folder ?? reader.directory, path.basename(said)) }
-      }
-      if (/[$\u0001%*]/.test(said)) return { reason: unknown(name.replaceAll("\u0001", "")) }
-      if (folder === undefined && !path.isAbsolute(said)) return { reason: unknown(said) }
-      const file = path.resolve(folder ?? reader.directory, said)
-      if (reader.ours(file)) return "ours"
+    /** A program's text by the name of its file; 자비수's own is not looked into. */
+    const script = async (name: string | undefined) => {
+      if (name === undefined) return { reason: unknown("이름을 셈해 돌리는 파이썬") }
+      const file = path.resolve(folder, name)
+      if (reader.ours(file)) return { own: true }
       const text = await load(file)
       seen.add(file.toLowerCase())
-      return text === undefined ? { reason: unknown(said) } : { text, file }
+      return text === undefined ? { reason: unknown(name) } : { text, file }
     }
-
-    const runPython = async (args: readonly string[]): Promise<string | undefined> => {
-      const here = folder === undefined ? [] : [folder]
-      for (let index = 0; index < args.length; index++) {
-        const arg = args[index]
-        if (/^(?:-V|--version|-h|--help)$/.test(arg)) return undefined
-        if (/^-[WX]$/.test(arg)) {
-          index++
-          continue
-        }
-        const code = /^-[A-Za-z]*c([\s\S]*)$/.exec(arg)
-        if (code && !arg.startsWith("--")) {
-          const text = code[1] || (args[index + 1] ?? "")
-          // What the shell puts into it is a value, not a part of the program.
-          return python(filled(text).replaceAll("\u0001", ""), here)
-        }
-        if (arg === "-m") {
-          const module = args[index + 1] ?? ""
-          if (module === "pip") return PACKAGES.test(args[index + 2] ?? "") ? undefined : INTERNET
-          if (/^(?:json\.tool|py_compile|compileall|tabnanny|calendar|base64|zipfile|venv)$/.test(module))
-            return undefined
-          const found = await script(`${module.replaceAll(".", "/")}.py`)
-          if (found === "ours") return undefined
-          return "reason" in found ? found.reason : python(found.text, [path.dirname(found.file), ...here])
-        }
-        if (arg === "-") break
-        if (arg.startsWith("-")) continue
-        const found = await script(arg)
-        // 자비수's own helper fetches the packages for papers when it is told to.
-        if (found === "ours") return args.slice(index + 1).some((item) => item === "install") ? INTERNET : undefined
-        return "reason" in found ? found.reason : python(found.text, [path.dirname(found.file), ...here])
-      }
-      // Its program comes down the pipe or stands in the command.
-      if (!documents.length) return unknown("흘려 넣은 글을 돌리는 파이썬")
-      return python(documents.join("\n"), here)
+    const other = (text: string, folders: readonly string[]) => {
+      others = true
+      return python(text, folders)
     }
-
-    const run = async (
-      words: readonly string[],
-      quoted: ReadonlySet<number>,
-      called: boolean,
-    ): Promise<string | undefined> => {
-      const [head] = words
-      if (head === undefined || /^[\u0002\u0003]$/.test(head)) return undefined
-      const rest = (count: number, first?: string) =>
-        run(
-          [...(first === undefined ? [] : [first]), ...words.slice(count)],
-          new Set([...quoted].map((at) => at - count + (first === undefined ? 0 : 1)).filter((at) => at >= 0)),
-          false,
-        )
-      if (kind === "posix") {
-        if (/^[A-Za-z_]\w*\+?=/.test(head)) return rest(1)
-      } else if (!called) {
-        // `$x = …`, `$x=…` and `Name = …` in a table: what is given is looked at.
-        if (/^[-+*/%?]{0,2}=$/.test(words[1] ?? "")) return rest(2)
-        const joined = /^(?:(?:\[[^\]=]*\])*\$[^=\u0001]*?|[\p{L}\w.-]+)[-+*/%]?=(?!=)([\s\S]*)$/u.exec(head)
-        if (joined && !(kind === "cmd" && !head.startsWith("$"))) {
-          if (quoted.has(0)) return undefined
-          return joined[1] ? rest(1, joined[1]) : rest(1)
-        }
-        // A text, a value or a sum stands for itself.
-        if (kind === "powershell" && quoted.has(0)) return undefined
-        if (
-          /^(?:[$@[(,!+\u0001]|\{\}|-(?:$|[\w($])|[-+]?(?:0x[\da-f]+|\d[\d.]*(?:e[+-]?\d+|[kmgt]b|[dl])?)(?:$|\.\.|[-+*/%,)\u0001]))/i.test(
-            head,
-          )
-        )
-          return undefined
+    for (let index = 0; index < args.length; index++) {
+      const arg = args[index]
+      if (arg !== undefined && /^(?:-V|--version|-h|--help)$/.test(arg)) return undefined
+      if (arg !== undefined && /^-[WX]$/.test(arg)) {
+        index++
+        continue
       }
-      const said = filled(head)
-      if (/^[$\u0001]/.test(said)) return unknown(words.join(" ").replaceAll("\u0001", ""))
-      if (said === "{}") return undefined
-      if (said === "." || said === "source") return rest(1).then((reason) => reason)
-      const name = JabisuCommand.nameOf(said)
-      const args = words.slice(1)
-      if (functions.has(name)) return undefined
-      if (MOVES.has(name)) {
-        const to = args.find((arg) => !arg.startsWith("-") && !/^\/d$/i.test(arg))
-        if (to === undefined) return undefined
-        const target = filled(to)
-        folder =
-          folder === undefined && !path.isAbsolute(target)
-            ? undefined
-            : /[$%\u0001]/.test(target)
-              ? undefined
-              : path.resolve(folder ?? "", target)
-        return undefined
+      // These leave out what holds a program to the 작업실 while it runs.
+      if (arg !== undefined && /^-[A-Za-z]*[EIS]/.test(arg)) return unknown(`python ${arg}`)
+      const code = arg === undefined || arg.startsWith("--") ? null : /^-[A-Za-z]*c([\s\S]*)$/.exec(arg)
+      if (code) {
+        const text = code[1] || args[index + 1]
+        if (text === undefined) return unknown("글을 셈해 돌리는 파이썬")
+        scripts.push(text)
+        return other(text, [folder])
       }
-      if (BACK.has(name)) {
-        folder = start
-        return undefined
+      if (arg === "-m") {
+        const module = args[index + 1] ?? ""
+        if (module === "pip") return PACKAGES.test(args[index + 2] ?? "") ? undefined : INTERNET
+        if (/^(?:json\.tool|tabnanny|calendar)$/.test(module)) return undefined
+        const found = await script(`${module.replaceAll(".", "/")}.py`)
+        if (found.own) return undefined
+        return found.text === undefined ? found.reason : other(found.text, [path.dirname(found.file), folder])
       }
-      if (kind === "powershell" && name === "return") return rest(1)
-      if (kind === "powershell" && name === "throw") return undefined
-      if (kind === "powershell" ? KEYWORDS.has(name) : kind === "posix" && SENTENCES.has(name)) return undefined
-      if (kind === "cmd" && (name === "if" || name === "for" || name === "else")) return branch(name, args, rest)
-      if (BEFORE.has(name)) {
-        const at = args.findIndex((arg) => !/^(?:-.*|\d+[smhd]?|[A-Za-z_]\w*=.*)$/s.test(arg))
-        return at === -1 ? undefined : rest(at + 1)
-      }
-      if (SHELLS.has(name)) return other(name, args)
-      if (PYTHON.test(name) && !elsewhere(said)) return runPython(args.map(filled))
-      if (/\.ps1$/i.test(said) || /\.(?:ba)?sh$/i.test(said)) {
-        const found = await script(said)
-        if (found === "ours") return undefined
-        return "reason" in found
-          ? found.reason
-          : shell(found.text, /\.ps1$/i.test(said) ? "powershell" : "posix", folder, depth + 1)
-      }
-      if (PROGRAM.test(said) || elsewhere(said)) return unknown(said)
-      if (args.some((arg) => COMPUTER.test(arg))) return INTERNET
-      if (name === "git") {
-        const verb = args.find((arg, index) => !arg.startsWith("-") && !/^-[cC]$/.test(args[index - 1] ?? ""))
-        return verb === undefined || GIT.has(verb) ? undefined : INTERNET
-      }
-      if (/^pip3?$/.test(name)) return PACKAGES.test(args[0] ?? "") ? undefined : INTERNET
-      // It loads a part of Windows by name; what is used of it is a type like any other.
-      if (name === "add-type")
-        return args.some((arg) => /^-(?:assemblyname|an?|as\w*)$/i.test(arg)) ? undefined : unknown("Add-Type")
-      if (name === "new-object") {
-        const type = filled(
-          args.find((arg, index) => !arg.startsWith("-") && !/^-(?!typename)/i.test(args[index - 1] ?? "")) ?? "",
-        )
-        const known = type
-          .toLowerCase()
-          .replace(/^system\./, "")
-          .replace(/[[\u0001(].*$/s, "")
-        if (args.some((arg) => /^-com/i.test(arg)) || !TYPES.some((item) => item.test(known)))
-          return /^net\./.test(known) ? INTERNET : unknown(`New-Object ${type}`)
-        return undefined
-      }
-      if (QUIET.has(name)) return undefined
-      // Any program of the PC may say what it is.
-      if (args.length && !/[\\/]/.test(said) && args.every((arg) => /^--?(?:v|version|h|help|\?)$/i.test(arg)))
-        return undefined
-      return REACHES.test(name) ? INTERNET : unknown(said)
+      if (arg === "-") break
+      // The launcher's own, such as `py -3`, and what does not take a value.
+      if (arg?.startsWith("-")) continue
+      const found = await script(arg)
+      // 자비수's own helper fetches the packages for papers when it is told to.
+      if (found.own) return args.slice(index + 1).some((item) => item === "install") ? INTERNET : undefined
+      return found.text === undefined ? found.reason : other(found.text, [path.dirname(found.file), folder])
     }
+    // Its program comes down the pipe or stands in the command.
+    const text = piped.length === 1 && !piped[0].includes("\u0001") ? piped[0] : undefined
+    if (text === undefined) return unknown("흘려 넣은 글을 돌리는 파이썬")
+    scripts.push(text)
+    return other(text, [folder])
+  }
 
-    /** Whether a program is one in the 작업실 itself, which a paper may have come with, and not one of the PC's. */
-    const elsewhere = (said: string) =>
-      /[\\/]/.test(said) &&
-      !/\.(?:ps1|py|(?:ba)?sh)$/i.test(said) &&
-      inside(path.resolve(folder ?? reader.directory, said)) &&
-      !reader.ours(path.resolve(folder ?? reader.directory, said))
+  const powershell = async (
+    text: string,
+    folder: string,
+    script?: { readonly folder: string; readonly args: readonly ScheduleParse.Node[] },
+    depth = 0,
+  ): Promise<string | undefined> => {
+    if (depth > 4) return unknown("여러 겹으로 부르는 명령")
+    const root = await ScheduleParse.parse(text, depth === 0 && reader.shell === "pwsh" ? "pwsh" : "powershell")
+    // What PowerShell cannot read it does not run any of, and says so to the AI.
+    if (root === "unread") return undefined
+    if (!root) return unknown(text)
+    return SchedulePowerShell.look(
+      root,
+      {
+        directory: folder,
+        inside: reader.inside,
+        spare: reader.spare,
+        python: runPython,
+        cmd: (inner) => plain(inner, "cmd", folder),
+        again: async (inner, at) => {
+          if (typeof inner === "string") return powershell(inner, at, undefined, depth + 1)
+          if (reader.ours(inner.file)) return undefined
+          const text = await load(inner.file)
+          if (text === undefined) return unknown(inner.file)
+          return powershell(text, at, { folder: path.dirname(inner.file), args: inner.args }, depth + 1)
+        },
+      },
+      script,
+    )
+  }
 
-    /** cmd has no word between a test and the command: `if exist a.txt type a.txt`, `for %f in (…) do type %f`. */
-    const branch = (name: string, args: readonly string[], rest: (count: number) => Promise<string | undefined>) => {
-      if (name === "else") return rest(1)
-      if (name === "for") return args.includes("do") ? rest(args.indexOf("do") + 2) : Promise.resolve(undefined)
-      let at = 0
-      while (/^(?:\/i|not)$/i.test(args[at] ?? "")) at++
-      at += /^(?:exist|defined|errorlevel|cmdextversion)$/i.test(args[at] ?? "") ? 2 : /==/.test(args[at] ?? "") ? 1 : 3
-      return at >= args.length ? Promise.resolve(undefined) : rest(at + 1)
-    }
-
-    /** A shell in the shell. */
-    const other = async (name: string, args: readonly string[]): Promise<string | undefined> => {
-      const powershell = name === "powershell" || name === "pwsh"
-      const into: Shell = powershell ? "powershell" : name === "cmd" ? "cmd" : "posix"
-      if (powershell && args.some((arg) => /^-e(?:c|nc\w*)?$/i.test(arg))) return unknown("글자를 바꿔 숨긴 명령")
-      const flag = args.findIndex((arg) =>
-        name === "cmd" ? /^\/[ckr]$/i.test(arg) : powershell ? /^-c(?:o\w*)?$/i.test(arg) : /^-\w*c$/.test(arg),
-      )
-      if (flag >= 0) {
-        const text = args
-          .slice(flag + 1)
-          .map((arg) => (args.length > flag + 2 && /\s/.test(arg) ? `"${arg}"` : arg))
-          .join(" ")
-        return shell(text.replaceAll("\u0001", ""), into, folder, depth + 1)
-      }
-      const file = args.findIndex((arg) => /^-f(?:ile)?$/i.test(arg))
-      const named =
-        file >= 0
-          ? args[file + 1]
-          : args.find((arg) => !arg.startsWith("-") && !/^(?:bypass|unrestricted|remotesigned|hidden)$/i.test(arg))
-      if (named === undefined)
-        return documents.length ? shell(documents.join("\n"), into, folder, depth + 1) : unknown(name)
-      if (powershell && file < 0 && !/\.ps1$/i.test(named))
-        return shell(
-          args
-            .filter((arg) => !arg.startsWith("-"))
-            .join(" ")
-            .replaceAll("\u0001", ""),
-          into,
-          folder,
-          depth + 1,
-        )
-      const found = await script(named)
-      if (found === "ours") return undefined
-      return "reason" in found ? found.reason : shell(found.text, into, folder, depth + 1)
-    }
-
-    for (const { words, writes, quoted, called } of commands) {
-      // What follows `-match` and the like is a pattern, in which a backslash is written twice.
-      const pattern = (at: number) =>
-        /^-[ci]?(?:not)?(?:match|like|replace|split|contains)$|^-pattern$/i.test(words[at - 1] ?? "")
-      if ([...words.filter((_, at) => !pattern(at)), ...writes].some((word) => HOST.test(word) && !inside(word)))
-        return ELSEWHERE
-      const reason = await run(words, quoted, called)
-      if (reason) return reason
-    }
-    for (const text of nested) {
-      const reason = await shell(closed(text), kind === "cmd" ? "powershell" : kind, folder, depth + 1)
-      if (reason) return reason
+  /** A line of cmd or a POSIX shell, of which only the plainest goes unasked: no value made while it runs. */
+  const plain = (text: string, kind: "cmd" | "posix", folder: string) => {
+    const lines = simple(text, kind)
+    if (!lines) return unknown(text)
+    let at: string | undefined = folder
+    for (const { words, writes } of lines) {
+      const [name, ...args] = words
+      if ([...args, ...writes].some((word) => HOST.test(word))) return ELSEWHERE
+      if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name)
+      if (at === undefined) return unknown(text)
+      const place = at
+      if (writes.some((file) => !/^(?:nul|\/dev\/null|&\d)$/i.test(file) && !reader.inside(path.resolve(place, file))))
+        return CHANGES
+      const files = args.filter((arg) => !(kind === "cmd" ? /^\/\w/ : /^-/).test(arg))
+      if (/^(?:cd|chdir)$/i.test(name))
+        at = files[0] === undefined || files[0] === "-" ? undefined : path.resolve(at, files[0])
+      const made = /^(?:copy|cp)$/i.test(name)
+        ? files.slice(1).slice(-1)
+        : /^(?:md|mkdir|touch)$/i.test(name)
+          ? files
+          : []
+      if (/^(?:copy|cp)$/i.test(name) && args.some((arg) => arg.startsWith("-t") || arg.startsWith("--target")))
+        return unknown(text)
+      if (made.some((file) => !reader.inside(path.resolve(place, file)))) return CHANGES
     }
     return undefined
   }
+  const posix = async (text: string) => {
+    const lines = simple(text, "posix")
+    // One program with plain arguments, as it is started where there is no PowerShell.
+    if (lines?.length === 1 && PYTHON.test(lines[0].words[0]) && !lines[0].writes.length)
+      return runPython(lines[0].words.slice(1), reader.directory, [])
+    return plain(text, "posix", reader.directory)
+  }
 
-  const reason = await shell(command, reader.shell, reader.directory)
-  return { ...(reason ? { reason } : {}), scripts }
+  const reason =
+    reader.shell === "powershell" || reader.shell === "pwsh"
+      ? await powershell(command, reader.directory)
+      : reader.shell === "cmd"
+        ? plain(command, "cmd", reader.directory)
+        : await posix(command)
+  return { ...(reason ? { reason } : {}), scripts, python: others }
 }
 
-/** What stands before the bracket that closes one opened before the text. */
-function closed(text: string) {
-  let depth = 0
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === "(") depth++
-    if (text[index] === ")" && depth-- === 0) return text.slice(0, index)
+/** The commands of a line with nothing in it but words, quotes and what stands between two commands. */
+function simple(text: string, kind: "cmd" | "posix") {
+  const lines: { words: string[]; writes: string[] }[] = [{ words: [], writes: [] }]
+  const token =
+    kind === "cmd"
+      ? /\s*(?:(&&|\|\||[&|\r\n]+)|(?:\d?>>?|<)\s*(&\d|"[^"%!^]*"|[^\s"&|<>()%!^]+)|((?:"[^"%!^\r\n]*"|[^\s"&|<>()%!^])+))/y
+      : /[ \t]*(?:(&&|\|\||[;|\r\n]+)|(?:\d?>>?|<)[ \t]*(&\d|'[^']*'|"[^"$`\\!]*"|[^\s'"&|<>()$`\\!;#]+)|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"&|<>()$`\\!;#])+))/y
+  const bare = (word: string) => word.replace(/'([^']*)'|"([^"]*)"/g, (_, one, two) => one ?? two)
+  while (token.lastIndex < text.trimEnd().length) {
+    const found = token.exec(text)
+    if (!found) return undefined
+    const [, between, file, word] = found
+    if (between) lines.push({ words: [], writes: [] })
+    else if (file) lines.at(-1)!.writes.push(bare(file))
+    else lines.at(-1)!.words.push(bare(word))
   }
-  return text
+  const said = lines.filter((line) => line.words.length || line.writes.length)
+  return said.length && said.every((line) => line.words.length && !/^\w+=/.test(line.words[0])) ? said : undefined
 }
 
 async function first(files: readonly string[], read: (file: string) => Promise<string | undefined>) {
