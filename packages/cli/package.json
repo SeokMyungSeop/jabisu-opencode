@@ -20,7 +20,7 @@
     "build": "bun run script/build.ts",
     "build:node": "bun run script/build-node.ts",
     "dev": "bun run src/index.ts",
-    "test": "bun test --timeout 30000 --only-failures",
+    "test": "bun run ../core/script/test.ts",
     "typecheck": "tsc -b"
   },
   "dependencies": {

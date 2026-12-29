@@ -1,4 +1,5 @@
 import fs from "fs/promises"
+import os from "os"
 import path from "path"
 import { tmpdir } from "../test/fixture/tmpdir"
 
@@ -30,6 +31,9 @@ const environment = {
   OPENCODE_CONFIG_DIR: path.join(home, ".config", "opencode"),
   OPENCODE_CONFIG: undefined,
   OPENCODE_CONFIG_CONTENT: undefined,
+  // Kept from one run to the next: a CLI that a test starts would otherwise transpile the whole source first, which
+  // takes longer than some of them wait.
+  OPENCODE_TEST_TRANSPILER_CACHE: path.join(os.tmpdir(), "opencode-test-transpiler-cache"),
   TMPDIR: temporary,
   ...(process.platform === "win32" ? { USERPROFILE: home, TMP: temporary, TEMP: temporary } : {}),
 }
