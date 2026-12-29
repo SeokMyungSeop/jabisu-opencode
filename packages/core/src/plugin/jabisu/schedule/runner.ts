@@ -593,9 +593,23 @@ async function survey(folders: readonly string[]) {
   return found
 }
 
+/** Looks anew at the folders nothing is kept of, after a command the person let go on. */
+export async function look(alone: ScheduleAlone.Alone) {
+  if ((await alone.whole) || !alone.loose) return
+  alone.loose = { folders: alone.loose.folders, files: await survey(alone.loose.folders) }
+  alone.looked = Date.now()
+}
+
 /** What a run may have changed that cannot be put back, for the person to read. */
 async function losses(alone: ScheduleAlone.Alone) {
-  const names = [...(alone.missed?.values() ?? [])].map(({ name }) => name || "작업실")
+  // One that could not be read but is as it was has lost nothing.
+  const names = (
+    await Promise.all(
+      [...(alone.missed?.values() ?? [])].map(async ({ name, stamp: then }) =>
+        then !== undefined && (await stamp(path.join(alone.directory, name))) === then ? [] : [name || "작업실"],
+      ),
+    )
+  ).flat()
   const said = [
     alone.large && `${alone.large}, 명령으로 바꾼 파일은 고치기 전 모습을 남기지 못했어요.`,
     names.length
@@ -612,7 +626,7 @@ async function losses(alone: ScheduleAlone.Alone) {
 /** Says when files changed meanwhile in the folders nothing is kept of. */
 async function strayed(alone: ScheduleAlone.Alone) {
   const { folders = [], files } = alone.loose ?? {}
-  const { began = Infinity } = alone
+  const began = alone.looked ?? alone.began ?? Infinity
   const gone = new Set(files?.keys())
   const found: string[] = []
   // Git writes this one anew when it is only asked how things are.

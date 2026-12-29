@@ -1125,7 +1125,13 @@ describe("JabisuPlugin work assistant", () => {
       const alone: ScheduleAlone.Alone = {
         ...{ run: 1, directory: room, sites: new Set(), found: new Set(), read: new Set(), pictures: false },
         ...{ services: new Set(), folder: path.join(room, "..", `${path.basename(room)}-kept`), kept: new Set() },
+        began: Date.now() + 200,
       }
+      // Another program's, beside the 작업실 in the folder for temporary files.
+      const others = yield* tmpdirScoped()
+      yield* Effect.promise(() => fs.writeFile(path.join(others.path, "남의 것.tmp"), "처음"))
+      yield* Effect.promise(() => Bun.sleep(400))
+      yield* Effect.promise(() => fs.writeFile(path.join(room, "원래.txt"), "처음"))
       ScheduleAlone.begin("ses_scheduled", alone)
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -1135,6 +1141,26 @@ describe("JabisuPlugin work assistant", () => {
       )
       expect(yield* decide("ses_scheduled", "shell", "node send.js")).toBe("ask a person")
       expect(yield* decide("ses_scheduled", "shell", "Get-ChildItem")).toBe("allow")
+      // It clears away what it made, which the rule for any conversation asked about once more; nothing else is let be.
+      yield* Effect.promise(() => fs.writeFile(path.join(room, "작업.py"), "print(1)"))
+      expect(yield* decide("ses_scheduled", "shell", "Remove-Item 작업.py")).toBe("allow")
+      expect(yield* decide("ses_scheduled", "shell", "Remove-Item 원래.txt")).toBe("ask a person")
+      expect(yield* decide("ses_scheduled", "shell", "Set-Content C:/Users/밖.txt x")).toBe("ask a person")
+      for (const command of ["Remove-Item", "Set-Content -Value x"])
+        expect(yield* decide("ses_scheduled", "shell", `${command} '${path.join(others.path, "남의 것.tmp")}'`)).toBe(
+          "ask a person",
+        )
+      expect(yield* decide("ses_scheduled", "shell", `Remove-Item '${others.path}\\*'`)).toBe("ask a person")
+      expect(yield* decide("ses_scheduled", "shell", `Remove-Item -Recurse '${others.path}'`)).toBe("ask a person")
+      yield* Effect.promise(() => fs.writeFile(path.join(others.path, "내 것.tmp"), "x"))
+      expect(yield* decide("ses_scheduled", "shell", `Remove-Item '${path.join(others.path, "내 것.tmp")}'`)).toBe(
+        "allow",
+      )
+      expect(yield* decide("ses_ordinary", "shell", "Remove-Item 작업.py")).toBe("ask a person")
+      // Where not all could be kept, it is asked about as any other.
+      alone.large = "작업실이 너무 커서"
+      expect(yield* decide("ses_scheduled", "shell", "Set-Content 원래.txt x")).toBe("ask a person")
+      alone.large = undefined
 
       // Scratch files go to the engine's folder; one beside it, or outside by way of it, is still asked about.
       const scratch = Global.make({}).tmp

@@ -45,6 +45,16 @@ test("execute rejects filesystem fetches", async () => {
   expect(result.output.output).toContain("fetch cannot be used for filesystem access.")
 })
 
+test("execute sends a model that looks for a tool of its own in here back to calling it directly", async () => {
+  const run = (code: string) => Effect.runPromise(createCodeMode(new Map()).execute({ code }, context))
+
+  const missing = (await run('return await tools.read({ path: "a.txt" })')).output
+  expect(missing.error).toBe(true)
+  expect(missing.output).toContain("Unknown tool 'read'")
+  expect(missing.output).toContain("call it directly, as a tool call of its own and not through `execute`")
+  expect((await run("return missing")).output.output).not.toContain("call it directly")
+})
+
 describe("fetch permissions", () => {
   const hits: Array<string> = []
   let server: ReturnType<typeof Bun.serve>

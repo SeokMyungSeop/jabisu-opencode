@@ -367,10 +367,19 @@ function displayInput(input: unknown): Record<string, typeof Schema.Json.Type> |
   return input as Record<string, typeof Schema.Json.Type>
 }
 
+// Told only to search, a cheap model looked for `read` and `write` in here dozens of times and gave the job up, though
+// it had both.
+const DIRECT =
+  "If it is one of your own tools, such as read, write or shell, it is not in here: call it directly, as a tool call of its own and not through `execute`."
+
 function formatResult(result: CodeMode.Result) {
   const output = result.ok
     ? formatValue(result.value)
-    : [result.error.message, ...(result.error.suggestions ?? []).filter((hint) => !result.error.message.includes(hint))]
+    : [
+        result.error.message,
+        ...(result.error.suggestions ?? []).filter((hint) => !result.error.message.includes(hint)),
+        ...(result.error.kind === "UnknownTool" ? [DIRECT] : []),
+      ]
         .join("\n")
         .trim()
   const warnings =

@@ -129,6 +129,8 @@ describe("CodeModeInstructions.render", () => {
     const partial = render([lookup], 0)
     expect(partial).toContain("## Available tools")
     expect(partial).toContain("- orders (1 tool, none shown)")
+    // One that took its own tools for such as these never called them, and gave up.
+    expect(partial).toContain("such as `read`, `write` or `shell`: call it directly")
     expect(partial).toContain("They cannot be called directly, and neither can `search`.")
     expect(partial).toContain(
       "The catalog is partial. Inside `execute`, use `search(...)` to find a tool, then call it by the `path` in the result. `search` is synchronous. Call it without `await`; it does not return a Promise.",

@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -1301,6 +1302,14 @@ describe("the runner", () => {
     })
     expect(note).toContain("「가.txt」의 고치기 전 모습을 남기지 못했어요.")
     expect(note).toContain("「node_modules」 폴더의 파일 2개도 바뀌었는데")
+    // One that could not be kept and is as it was lost nothing, and what a command the person let go on did they know.
+    const quiet = await run(async (alone) => {
+      const info = statSync(path.join(it.directory, "가.txt"))
+      alone.missed = new Map([["가.txt", { name: "가.txt", stamp: `${info.size}:${info.mtimeMs}` }]])
+      write("node_modules/b/c.txt", "허락한 것")
+      await ScheduleRunner.look(alone)
+    })
+    expect(quiet).toBeUndefined()
     // Of more files than can be looked at beforehand, each says itself when it came about and when it changed.
     await Bun.sleep(50)
     const many = await run((alone) => {
@@ -1566,13 +1575,14 @@ describe("the guard", () => {
         ),
       )
     }
-    const after = (tool: string, output: string) =>
+    const after = (tool: string, output: string, more: object = {}) =>
       Effect.runPromise(
         hooks.get("execute.after")!({
           tool,
           sessionID: "ses_run",
           status: "completed",
           result: { content: output },
+          ...more,
         } as never),
       )
     return {
@@ -1658,9 +1668,25 @@ describe("the guard", () => {
     // Nor can it be put back once it is written over; what is new there takes the place of nothing.
     mkdirSync(path.join(it.directory, "node_modules"))
     writeFileSync(path.join(it.directory, "node_modules", "b.txt"), "처음")
+    // Beside the 작업실, in the folder for temporary files, and in the engine's own in there.
+    const scratch = path.join(path.dirname(it.directory), "tmp")
+    mkdirSync(path.join(scratch, "opencode"), { recursive: true })
+    for (const name of ["old.txt", "opencode/old.txt"]) writeFileSync(path.join(scratch, name), "처음")
     await Bun.sleep(50)
     Object.assign(it.run, { began: Date.now() })
     await Bun.sleep(50)
+    const beside = (name: string) => `os.path.join(os.pardir, 'tmp', ${name})`
+    for (const [text, says] of [
+      [`import os\nopen(${beside("'old.txt'")}, 'w').write('x')`, "막음"],
+      [`import os\nos.remove(${beside("'old.txt'")})`, "막음"],
+      [`import os\nos.remove(${beside("'opencode', 'old.txt'")})`, "막음"],
+      [`import os\nopen(${beside("'opencode', 'old.txt'")}, 'w').write('x')\nprint('됨')`, "됨"],
+      [
+        `import os\np = ${beside("'new.txt'")}\nfor _ in 'ab': open(p, 'w').write('x')\nos.remove(p)\nprint('됨')`,
+        "됨",
+      ],
+    ] as const)
+      expect([text, await run(text)]).toEqual([text, says])
     expect(await run("open('node_'+'modules/b.txt', 'w').write('x')")).toBe("막음")
     const twice = "import os\nd = os.path.join('node_'+'modules', '')\nfor _ in 'ab': open(d+'c.txt', 'a').write('x')"
     expect(await run(`${twice}\nprint(open(d+'c.txt').read())`)).toBe("xx")
@@ -1811,9 +1837,17 @@ describe("the guard", () => {
     expect((await it.ask("edit", "둘.txt"))[0]).toBe("allow")
     expect((await it.ask("shell", "'x' > 둘.txt"))[0]).toBe("allow")
     it.run.missed = undefined
+    // Which folder these go to is told by none of them.
+    const swept = [
+      'Get-ChildItem -Directory | ForEach-Object { Set-Content -Path "$($_.Name)\\목차.txt" -Value x }',
+      "Set-Content -Path .\\*\\목차.txt -Value x",
+    ]
+    for (const command of swept) expect([command, (await it.ask("shell", command))[0]]).toEqual([command, "allow"])
     it.run.joined = true
-    expect(await it.ask("shell", all)).toEqual(person)
-    expect(it.why.last).toContain("이어진 폴더가 있어서")
+    for (const command of [all, ...swept]) {
+      expect([command, await it.ask("shell", command)]).toEqual([command, person])
+      expect(it.why.last).toContain("이어진 폴더가 있어서")
+    }
     it.end()
   }, 60_000)
 
@@ -1842,6 +1876,13 @@ describe("the guard", () => {
     expect(await it.before("read", { path: "명단.txt" })).toEqual({ path: "명단.txt" })
     expect(await it.before("read", input, "ses_other")).toEqual(input)
     expect(it.sent).toHaveLength(2)
+    // Once a tool was let read from there, others of the run are too.
+    await it.after("read", "글", { id: "call_2", input: { path: "명단.txt" } })
+    expect(await it.ask("read", `${far}/b.txt`)).toEqual(person)
+    await it.after("read", "글", { id: "call_1", input })
+    expect((await it.ask("read", `${far}/b.txt`))[0]).toBe("allow")
+    expect(await it.ask("read", "//third.example/share/b.txt")).toEqual(person)
+    it.run.hosts!.delete("else.example")
     // A command is asked about by itself, also one that only starts there.
     const there = { metadata: { command: "Get-ChildItem", shell: "powershell", workdir: "\\\\else.example\\share" } }
     expect(await it.ask("shell", "Get-ChildItem", "ses_run", there)).toEqual(person)

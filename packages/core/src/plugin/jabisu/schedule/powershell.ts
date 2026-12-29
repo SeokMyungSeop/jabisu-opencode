@@ -771,7 +771,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (seen.has(node)) return false
     const here = new Set([...seen, node])
     const said = says(node)
-    if (said !== undefined) return place(said, base)
+    if (said !== undefined) return place(said, base) && !(/[*?[]/.test(said) && tools.loose?.())
     const list = parts(node)
     if (list) {
       if (!composed(list, new Set())) return false
@@ -787,7 +787,9 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         else return false
         guessed ||= known === undefined
       }
-      return !(guessed && /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(whole)) && place(whole, base)
+      // Which folder it goes to is not known, and one of them may lead elsewhere.
+      if (guessed && (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(whole) || tools.loose?.())) return false
+      return place(whole, base)
     }
     const of = (inner: Node | undefined) => !!inner && writable(inner, base, here)
     switch (kind(node)) {

@@ -176,6 +176,9 @@ export const Plugin = define({
           return
         }
         if (event.action !== "shell") return
+        // A schedule's guard has looked at the command and knows what the run itself made. Asked about here as well, one
+        // that cleared its own files away waited a day for an answer.
+        if (ScheduleAlone.keeps(event.sessionID)) return
         // The whole text is named beside its parts when some of it is no part, such as a call. A rule for the command
         // it starts with, such as `git *`, was not written for the rest.
         const whole = (resource: string) => event.resources.length > 1 && resource === event.resources.at(-1)
@@ -188,7 +191,6 @@ export const Plugin = define({
         if (!guarded) return
         const { command, workdir, shell } = event.metadata ?? {}
         const change = JabisuCommand.changes(typeof command === "string" ? command : event.resources.join("\n"), {
-          kept: ScheduleAlone.keeps(event.sessionID),
           powershell: typeof shell === "string" ? /^(?:powershell|pwsh)$/i.test(shell) : process.platform === "win32",
           directory: typeof workdir === "string" ? workdir : ctx.location.directory,
           inside: (file) =>

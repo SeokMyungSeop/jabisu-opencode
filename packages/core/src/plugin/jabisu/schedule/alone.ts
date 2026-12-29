@@ -24,8 +24,8 @@ export interface Alone {
   /** Whether the request itself asks for a picture, so that one need not be asked for again. */
   readonly pictures: boolean
   readonly services: ReadonlySet<string>
-  /** The other computers the request names, whose folders it may read. */
-  readonly hosts?: ReadonlySet<string>
+  /** The other computers the request names, whose folders it may read, and those it was let to read from since. */
+  readonly hosts?: Set<string>
   /** Where files are kept as they were, and which are there already, by their path in small letters. */
   readonly folder: string
   readonly kept: Set<string>
@@ -38,6 +38,10 @@ export interface Alone {
   missed?: Map<string, { readonly name: string; readonly stamp?: string }>
   /** Set to the calls that need not be asked again whether they may reach another computer. */
   reached?: Set<string>
+  /** Set to the commands the person was asked about. */
+  asked?: Set<string>
+  /** Set when a command the person let go on was done: what changed until then in `loose` they know of. */
+  looked?: number
   /** Set at the first command: done when the whole 작업실 is kept, or why it is not. */
   whole?: Promise<string | undefined>
   /** Why the whole 작업실 was not kept before a command, for the person to read. */

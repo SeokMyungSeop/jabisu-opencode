@@ -109,10 +109,15 @@ def _hold():
             stop("작업실 밖의 파일을 고칠")
         return whole, next((whole[len(own):].lstrip(sep) for own in room if within(whole, (own,))), None)
 
+    # The folder for temporary files is every program's, but for the one in it that the engine's own go to.
+    def others(whole, what):
+        if whole and older(whole) and not (what == "고칠" and within(whole, [own.rstrip(sep) + sep + "opencode" for own in home])):
+            stop("전부터 있던 임시 파일을 " + what, ask)
+
     def writes(name):
         whole, rest = placed(name)
         if rest is None:
-            return
+            return others(whole, "고칠")
         if steers.search(rest.replace(sep, "/")):
             stop("AI나 프로그램이 할 일을 정하는 설정 파일을 고칠", ask)
         loose = not_kept.intersection(rest.split(sep)) or (was and not there(os.path.join(was, rest)))
@@ -123,7 +128,7 @@ def _hold():
     def gone(name):
         whole, rest = placed(name)
         if rest is None:
-            return
+            return others(whole, "지우거나 옮길")
         if not kept or not rest or there(os.path.join(kept, rest)) or not_kept.intersection(rest.split(sep)):
             stop("처음부터 있던 파일을 지우거나 옮길", " 꼭 필요하면 Remove-Item이나 Move-Item 명령만 따로 실행하면 사람에게 허락을 물어요.")
 

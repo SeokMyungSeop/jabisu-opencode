@@ -51,6 +51,7 @@ const PROGRAMS = `프로그램이 쓰는 폴더(${[...ScheduleAlone.UNKEPT].join
 const LOST = "고치기 전 모습을 남기지 못한 파일을 고치려고 해요. 고치면 되돌릴 수 없어요."
 const LEADS = "작업실에 다른 곳으로 이어진 폴더가 있어서, 작업실 밖의 파일까지 고칠 수 있는 명령이에요."
 const REMOVES = "파일을 지우거나 옮기려고 해요."
+const OTHERS = "임시 폴더에 전부터 있던 파일을 고치려고 해요."
 const REACHES = "다른 컴퓨터의 폴더를 열려고 해요."
 
 const { under } = ScheduleAlone
@@ -83,13 +84,24 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     deps.temporary,
     yield* deps.fs.realPath(deps.temporary).pipe(Effect.orElseSucceed(() => deps.temporary)),
   ]
+  /** Whether a file was there before the run, in the folder for temporary files, which is every program's. */
+  const older = (run: ScheduleAlone.Alone, file: string) => {
+    const info = statSync(file, { throwIfNoEntry: false })
+    return info !== undefined && info.birthtimeMs < (run.began ?? Infinity)
+  }
   /** Why a file is not one to write to unasked; nothing when it is. What another computer may have is not looked for. */
   const barred = (run: ScheduleAlone.Alone, file: string) => {
     const [room, scratch] = [under(deps.directory, file), temporary.some((folder) => under(folder, file))]
     if (!room && !scratch) return OUTSIDE
     const [home, at] = [ScheduleAlone.real(deps.directory), ScheduleAlone.real(file)]
     if (home === undefined || at === undefined) return UNTOLD
-    if (!under(home, at)) return temporary.some((folder) => under(folder, at)) ? undefined : JOINED
+    if (!under(home, at)) {
+      if (!temporary.some((folder) => under(folder, at))) return JOINED
+      // The engine's own scratch files go to a folder in there.
+      return older(run, at) && !temporary.some((folder) => under(path.join(folder, "opencode"), at))
+        ? OTHERS
+        : undefined
+    }
     const relative = path.relative(home, at)
     if (relative.split(path.sep).some((part) => ScheduleAlone.UNKEPT.has(part.toLowerCase()))) return PROGRAMS
     if (JabisuSafety.steers(relative)) return SETTINGS
@@ -98,7 +110,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
   const spare = (run: ScheduleAlone.Alone) => async (file: string) => {
     if (under(deps.directory, file)) return ScheduleRunner.made(run, file)
     const at = ScheduleAlone.real(file)
-    return at !== undefined && temporary.some((folder) => under(folder, at) && path.relative(folder, at) !== "")
+    return at !== undefined && temporary.some((folder) => under(folder, at) && folder !== at) && !older(run, at)
   }
 
   /** The other computers a run may read from: those the request names, and those a folder of the person's is on. */
@@ -272,6 +284,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
             ((call !== undefined && run.reached?.has(call)) || !(yield* reaches(run, event)) ? undefined : REACHES))
       // One call may open a folder and then a file in it, and goes on only when it was let to.
       if (reason === REACHES && call !== undefined) (run.reached ??= new Set()).add(call)
+      if (reason && event.action === "shell" && call !== undefined) (run.asked ??= new Set()).add(call)
 
       if (reason) {
         event.effect = "ask"
@@ -317,6 +330,12 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       if (event.status !== "completed") return
       const run = yield* alone(event.sessionID)
       if (!run) return
+      // What a command the person let go on did to a folder nothing is kept of, they know of.
+      if (run.asked?.has(event.id)) yield* Effect.promise(() => ScheduleRunner.look(run))
+      // A tool that read from another computer was let to, and is not asked about that one again.
+      if (event.tool !== "shell" && Predicate.isObject(event.input))
+        for (const file of [event.input.path, event.input.svg])
+          if (typeof file === "string" && (yield* far(run, file))) run.hosts?.add(ScheduleAlone.host(file)!)
       const said = JSON.stringify([event.result.content, event.result.output ?? ""]).replaceAll("\\n", "\n")
       if (FINDS.has(event.tool)) for (const url of ScheduleAlone.addresses(said)) run.found.add(ScheduleAlone.same(url))
       else for (const site of ScheduleAlone.sitesIn(said)) run.read.add(site)
