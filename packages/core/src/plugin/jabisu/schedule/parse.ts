@@ -13,6 +13,10 @@ export interface Node {
   readonly value: string
   readonly parent: Node | undefined
   readonly children: Node[]
+  /** The piece as it is written. */
+  readonly text: string
+  /** Where it is written in the command. */
+  readonly start: number
 }
 
 const SCRIPT = String.raw`
@@ -23,9 +27,9 @@ $errors=$null
 $root=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 $at=New-Object 'Collections.Generic.Dictionary[object,int]'
 $out=New-Object Text.StringBuilder
-function put($type,$parent,$how,$value){[void]$out.Append($type).Append(' ').Append($parent).Append(' ').Append($how).Append(' ').Append([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))).Append([char]10)}
-if($errors.Count){put 'Unread' -1 '-' ''}
-if($root.ScriptRequirements){put 'Requires' -1 '-' ''}
+function put($type,$parent,$how,$value,$from,$to){[void]$out.Append($type).Append(' ').Append($parent).Append(' ').Append($how).Append(' ').Append($from).Append(' ').Append($to).Append(' ').Append([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$value))).Append([char]10)}
+if($errors.Count){put 'Unread' -1 '-' '' 0 0}
+if($root.ScriptRequirements){put 'Requires' -1 '-' '' 0 0}
 $count=0
 foreach($node in $root.FindAll({$true},$true)){
 $at[$node]=$count
@@ -39,7 +43,7 @@ switch($type){
 'CommandAst'{$how=[string]$node.InvocationOperator;if($node.DefiningKeyword){$how='Keyword'};$value=$node.Extent.Text;if($value.Length -gt 200){$value=$value.Substring(0,200)}}
 'CommandParameterAst'{$value=$node.ParameterName}
 'StringConstantExpressionAst'{$how=[string]$node.StringConstantType;$value=$node.Value}
-'ExpandableStringExpressionAst'{$value=$node.Value}
+'ExpandableStringExpressionAst'{$how=[string]$node.StringConstantType;$value=$node.Value}
 'ConstantExpressionAst'{$value=$node.Value}
 'VariableExpressionAst'{$value=$node.VariablePath.UserPath;if($node.VariablePath.IsDriveQualified){$how='Drive'}elseif($node.Splatted){$how='Splat'}}
 'InvokeMemberExpressionAst'{if($node.Static){$how='Static'}}
@@ -53,8 +57,9 @@ switch($type){
 'FunctionDefinitionAst'{$value=$node.Name}
 'ParameterAst'{$value=$node.Name.VariablePath.UserPath}
 'UsingStatementAst'{$how=[string]$node.UsingStatementKind}
+'SwitchStatementAst'{$how=([string]$node.Flags).Replace(' ','')}
 }
-put $type $parent $how $value
+put $type $parent $how $value $node.Extent.StartOffset $node.Extent.EndOffset
 }
 [Console]::Out.Write($out.ToString())
 `
@@ -94,11 +99,14 @@ async function run(text: string, shell: string): Promise<Node | "unread" | undef
   const nodes: Node[] = []
   for (const line of said.split("\n")) {
     if (!line) continue
-    const [type, at, how, value] = line.split(" ")
+    const [type, at, how, from, to, value] = line.split(" ")
     if (type === "Unread") return "unread"
     if (type === "Requires") return undefined
     const parent = nodes[Number(at)]
-    const node: Node = { type, how, value: Buffer.from(value, "base64").toString("utf8"), parent, children: [] }
+    const node: Node = {
+      ...{ type, how, value: Buffer.from(value, "base64").toString("utf8"), parent, children: [] },
+      ...{ text: text.slice(Number(from), Number(to)), start: Number(from) },
+    }
     parent?.children.push(node)
     nodes.push(node)
   }

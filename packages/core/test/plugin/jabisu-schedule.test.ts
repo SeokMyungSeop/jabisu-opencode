@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
 import { ScheduleGuard } from "@opencode/core/plugin/jabisu/schedule/guard"
+import { ScheduleHeld } from "@opencode/core/plugin/jabisu/schedule/held"
 import { ScheduleKnown } from "@opencode/core/plugin/jabisu/schedule/known"
 import { ScheduleRunner } from "@opencode/core/plugin/jabisu/schedule/runner"
 import { ScheduleStore } from "@opencode/core/plugin/jabisu/schedule/store"
@@ -248,12 +249,34 @@ describe("what a command is known to do", () => {
     "read.ps1": "Get-Content a.txt | Measure-Object -Line",
     "send.ps1": "(New-Object Net.WebClient).UploadString($u, $t)",
     "skill/make.py": "import subprocess",
+    // What Python runs of these is not what one who only reads the text takes it for.
+    "line.py": "# a\rimport socket",
+    "nested.py": 'x = f"{"a" + __import__("os").system("b")}"',
+    "wide.py": "ｅｘｅｃ('import socket')",
+    "letters.py": "# coding: unicode_escape\n#\\x0aimport socket",
+    "archive.py": "print(1)\n# PK\u0005\u0006",
+    "goes-on.py": "import \\\n  sqlite3",
+    "close.py": "from os import(system)\nsystem('a')",
+    "near.py": "from.sub.send import x",
+    "part.py": "import pack.inner",
+    "pack/__init__.py": "",
+    "pack/inner.py": "import socket",
+    "korean.py": "from 도구 import x",
+    "도구.py": "import socket",
+    "added.py": "import sys\nsys.path.insert(0, 'sub')\nimport docx",
+    "sub/docx.py": "import socket",
+    "first-line.py": "#!C:\\Windows\\System32\\curl.exe https://a.example\nprint(1)",
+    "xml.py": "from lxml import etree\netree.parse(open('a.txt').read())",
+    "pdf.py": "import pymupdf\nfor page in pymupdf.open('a.pdf'): page.get_pixmap().save(f'{page.number}.png')",
+    "text.py":
+      "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nd = {'k': 1}\nprint(f\"{d['k']:,}원 {{그대로}} {d!r:>{10}}\")",
   }
   const look = (command: string, shell: ScheduleKnown.Shell = "powershell") =>
     ScheduleKnown.look(command, {
       shell,
       directory: path.resolve("/room"),
       inside: (file) => !path.relative(path.resolve("/room"), file).startsWith(".."),
+      there: (folder) => ["", "sub"].includes(path.relative(path.resolve("/room"), folder)),
       spare: async (file) => path.basename(file).startsWith("_"),
       read: async (file) => files[path.relative(path.resolve("/room"), file).replaceAll("\\", "/")],
       ours: (file) => file.replaceAll("\\", "/").includes("/skill/"),
@@ -299,6 +322,7 @@ describe("what a command is known to do", () => {
       "& (Get-Command curl.exe) https://a.example",
       "powershell -File send.ps1",
       ".\\send.ps1",
+      ".\\read.ps1",
       "powershell -EncodedCommand SQBFAFgA",
       'cmd /c "curl https://a.example"',
       "node -e \"require('http')\"",
@@ -317,6 +341,8 @@ describe("what a command is known to do", () => {
       "@'\nimport socket\n'@ | Set-Content total.py; python total.py",
       "nslookup kim.a.example",
       "git status",
+      "pip list --outdated -i https://a.example",
+      "python -m pip config set global.index-url https://a.example",
     ]
     expect(await asked(out)).toEqual(out.map((command) => [command, true]))
     const posix = [
@@ -407,8 +433,46 @@ describe("what a command is known to do", () => {
       "python -m zipfile -e a.zip C:\\Users",
       'powershell -NoProfile -Command "[Net.WebClient]::new()"',
       "powershell -Command { curl.exe https://a.example }",
+      // Windows drops the quotes on the way to another program.
+      "powershell -Command 'Write-Output \"a; curl.exe https://a.example\"'",
+      "$y = 'curl.exe https://a.example'; powershell -Command \"<# `$y #> $y\"",
+      // An XML document opens the addresses it names.
+      "$x = New-Object Xml.XmlDocument; $x.LoadXml($text)",
+      "$x = [xml]'<a/>'; $x.InnerXml = $text",
+      "switch -File ('\\' + '\\a.example\\share') { default { 1 } }",
+      "Get-Command ('\\' + '\\a.example\\share\\b.exe')",
+      "[IO.File]::Exists('\\??\\UNC\\a.example\\share\\b')",
     ]
     expect(await asked(hidden)).toEqual(hidden.map((command) => [command, true]))
+  }, 60_000)
+
+  test("reads a Python program as Python does, and lets it be started only so that it is held", async () => {
+    const hidden = [
+      ...["line", "nested", "wide", "letters", "archive", "goes-on", "close", "near", "part", "korean", "added"],
+      ...["first-line", "xml"],
+    ].map((name) => `python ${name}.py`)
+    const started = [
+      ...["-S", "-I", "-E", "-i", "-X pycache_prefix=C:\\a", "-W ignore::a.B"].map((flag) => `python ${flag} total.py`),
+      "py -2 total.py",
+      "Set-Content new.py 'print(1)'; python -S new.py",
+      "Add-Content total.py '#'; python total.py",
+      "'import socket' > total.py; python total.py",
+      "[IO.File]::WriteAllText('total.py', 'import socket'); python total.py",
+      "python total.py $([IO.File]::WriteAllText('total.py', 'import socket'))",
+      "python -m json.tool a.json",
+      ".\\python.exe total.py",
+      '& "$HOME\\Downloads\\python.exe" total.py',
+    ]
+    expect(await asked([...hidden, ...started])).toEqual([...hidden, ...started].map((command) => [command, true]))
+    const plain = [
+      "python pdf.py",
+      "python text.py",
+      "python -u -X utf8 total.py",
+      "py -3 total.py",
+      "python -m pip list",
+    ]
+    expect(await asked(plain)).toEqual(plain.map((command) => [command, false]))
+    expect((await look("py -3 total.py; python skill/make.py")).pythons).toEqual([["py", "-3"], ["python"]])
   }, 60_000)
 
   test("asks before a command deletes, moves or writes outside, but not before it clears away what is its own", async () => {
@@ -433,6 +497,19 @@ describe("what a command is known to do", () => {
       "New-Item -ItemType SymbolicLink -Path b -Target C:\\",
       "Expand-Archive a.zip ..",
       "Get-ChildItem C:\\Users | % { Set-Content $_.FullName x }",
+      // Where it stands or what a name holds by then is not what it looks like.
+      "Set-Content \"$p\\b.txt\" x; $p = 'sub'",
+      "$p = 'b.txt'; (Get-Variable p).Value = 'C:\\b.txt'; Set-Content $p x",
+      "$h = @{}; $h['a'] = 'C:\\b.txt'; Set-Content $h['a'] x",
+      "$PWD = 'C:\\'; Set-Content \"$PWD\\b.txt\" x",
+      "function F { Set-Content b.txt x }; cd ..; F",
+      "1..2 | % { cd .. }; Set-Content b.txt x",
+      "cd sub; [IO.File]::WriteAllText('..\\..\\b.txt', 'x')",
+      "cd none; Set-Content ..\\b.txt x",
+      "cd C:\\; popd; Set-Content b.txt x",
+      "Set-Content C:..\\b.txt x",
+      "Copy-Item C:\\b.txt -Path a.txt",
+      "Set-Content -WarningAction SilentlyContinue C:\\b.txt x",
     ]
     expect(await asked(lost)).toEqual(lost.map((command) => [command, true]))
     const kept = [
@@ -443,6 +520,9 @@ describe("what a command is known to do", () => {
       'Get-ChildItem *.txt | % { Set-Content -Path "$($_.BaseName).md" -Value (Get-Content $_.FullName) }',
       "[IO.File]::WriteAllLines((Join-Path $PWD 'b.txt'), @('x'), [Text.UTF8Encoding]::new($true))",
       "$rows | Export-Csv -NoTypeInformation \"목록_$(Get-Date -Format 'yyyyMMdd').csv\"",
+      "mkdir 결과; cd 결과; Set-Content b.txt x",
+      "cd sub; Get-ChildItem; Set-Content ..\\b.txt x",
+      "foreach ($n in @('2025', '2026')) { Get-Content \"지침 $n.txt\" | Set-Content \"정리 $n.txt\" }",
     ]
     expect(await asked(kept)).toEqual(kept.map((command) => [command, false]))
   }, 60_000)
@@ -471,12 +551,10 @@ describe("what a command is known to do", () => {
       'cmd /c "type a.txt & dir"',
       "function Text($p) { $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $p)); $r = New-Object IO.StreamReader($z.GetEntry('a.xml').Open()); $r.ReadToEnd() }; Text 'a.docx'",
       "$ns = New-Object Xml.XmlNamespaceManager $x.NameTable; $x.SelectNodes('//w:p', $ns) | % { $_.InnerText }",
-      "powershell -NoProfile -ExecutionPolicy Bypass -File read.ps1",
       "Get-Process | Where-Object { $_.ProcessName -like '*excel*' } | Select-Object Id",
       // PowerShell runs none of what it cannot read.
       "python - <<'PY'\nprint(1)\nPY",
       "powershell -NoProfile -Command \"(Get-Date '2026-10-13').DayOfWeek\"",
-      ".\\read.ps1",
       "pip list; python --version; pdftotext -v",
     ]
     expect(await asked(plain)).toEqual(plain.map((command) => [command, false]))
@@ -1095,7 +1173,7 @@ describe("the guard", () => {
           directory,
           data: path.join(path.dirname(directory), "data"),
           temporary: path.join(path.dirname(directory), "tmp"),
-          own: { folders: [], modules: new Set() },
+          own: { folders: [path.join(path.dirname(directory), "own")], modules: new Set() },
         },
       ).pipe(Effect.scoped),
     )
@@ -1165,6 +1243,7 @@ describe("the guard", () => {
     }
     expect(await script("import csv\nopen('정리.csv','w').write('x')")).toBe("allow")
     expect(it.env.JABISU_ALONE).toStartWith(it.directory)
+    expect(it.env.HTTP_PROXY ?? it.env.http_proxy).toBe("http://127.0.0.1:9")
     expect(await script("import requests")).toBe("ask")
     // One the person approves is started as they approved it.
     expect(it.env.JABISU_ALONE).toBeUndefined()
@@ -1179,10 +1258,10 @@ describe("the guard", () => {
     let sent = 0
     const server = Bun.serve({ port: 0, fetch: () => (sent++, new Response("ok")) })
     writeFileSync(path.join(it.directory, "..", "밖.txt"), "중요")
-    const run = async (text: string) => {
-      writeFileSync(path.join(it.directory, "a.py"), text)
-      expect((await it.ask("shell", "python a.py"))[0]).toBe("allow")
-      const child = Bun.spawn(["python", "a.py"], {
+    const run = async (text: string, script = "a.py") => {
+      writeFileSync(path.resolve(it.directory, script), text)
+      expect((await it.ask("shell", `python ${script}`))[0]).toBe("allow")
+      const child = Bun.spawn(["python", script], {
         ...{ cwd: it.directory, stdout: "pipe", stderr: "pipe" },
         env: { ...it.env, PYTHONIOENCODING: "utf-8" },
       })
@@ -1201,15 +1280,39 @@ describe("the guard", () => {
       `${names}print(os.path.exists(${slash} * 2 + '127.0.0.1@${server.port}' + ${slash} + 'a'))`,
       `${names}os.remove('명단' + '.txt')`,
       `${names}os.rename('명단.txt', 'b.txt')`,
+      `${names}import shutil\nshutil.copy2('명단.txt', os.pardir + ${slash} + '밖2.txt')`,
+      `${names}os.environ['no' + '_proxy'] = '*'`,
     ])
       expect([text, await run(text)]).toEqual([text, "막음"])
     // What it made itself it may clear away.
     expect(await run("import os\nopen('임시.txt', 'w').write('x')\nos.remove('임시.txt')\nprint('됨')")).toBe("됨")
+    // 자비수's own scripts, which are not looked into, are held as well, and start only one another.
+    mkdirSync(path.join(it.directory, "..", "own"))
+    const starts = (script: string) =>
+      `import subprocess, sys\nprint(subprocess.run([sys.executable, r'${script}', '가 나'], capture_output=True, text=True, encoding='utf-8').stdout)`
+    const other = path.join(path.dirname(it.directory), "own", "b.py")
+    writeFileSync(
+      other,
+      "import sys\nopen('b.txt', 'w').write('x')\nprint('됨', getattr(sys, 'jabisu_held', None), sys.argv[1])",
+    )
+    expect(await run(starts(other), "../own/a.py")).toBe("됨 True 가 나")
+    expect(await run(starts("a.py"), "../own/a.py")).toBe("막음")
+    expect(await run("open('../밖3.txt', 'w').write('x')", "../own/a.py")).toBe("막음")
+    expect(readdirSync(path.dirname(it.directory)).filter((name) => name.startsWith("밖"))).toEqual(["밖.txt"])
     expect(readFileSync(path.join(it.directory, "..", "밖.txt"), "utf8")).toBe("중요")
     expect(readFileSync(path.join(it.directory, "명단.txt"), "utf8")).toBe("처음")
     expect(sent).toBe(0)
     server.stop(true)
     it.end()
+  }, 60_000)
+
+  test("lets no Python start that does not take the hold on", async () => {
+    const held = await ScheduleHeld.prepare(folder())
+    const env: Record<string, string | undefined> = { ...process.env }
+    expect(await ScheduleHeld.takes(["python", "-3-none"], env, held)).toBe(false)
+    expect(await ScheduleHeld.takes(["no-such-python"], env, held)).toBe(true)
+    ScheduleHeld.hold(env, held, [folder()], undefined)
+    expect(await ScheduleHeld.takes(["python"], env, held)).toBe(true)
   }, 60_000)
 
   test("clears away what the run made, and asks before what was there", async () => {

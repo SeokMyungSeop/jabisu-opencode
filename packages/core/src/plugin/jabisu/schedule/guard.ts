@@ -4,6 +4,7 @@ import { SystemPart, ToolFailure } from "@opencode/ai"
 import type { Context as PluginContext } from "@opencode/plugin/effect/plugin"
 import type { FSUtil } from "@opencode/util/fs-util"
 import { Effect, Predicate } from "effect"
+import { statSync } from "fs"
 import path from "path"
 import type { SessionSchema } from "../../../session/schema.js"
 import { JabisuCommand } from "../command.js"
@@ -74,7 +75,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       ? ScheduleRunner.made(run, file)
       : temporary.some((folder) => under(folder, file) && path.relative(folder, file) !== "")
 
-  /** What is known of a command: why it has to be asked about, and whether a program of its own has to be held. */
+  /** What is known of a command: why it has to be asked about, and the Pythons it starts, which have to be held. */
   const known = Effect.fnUntraced(function* (
     run: ScheduleAlone.Alone,
     said: { readonly command: string; readonly directory: string; readonly shell: string },
@@ -89,13 +90,14 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
         shell: shell ?? "posix",
         directory: said.directory,
         inside,
+        there: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false,
         spare: spare(run),
         ours: (file) => deps.own.folders.some((folder) => under(folder, file)),
         modules: deps.own.modules,
         read: (file) => Effect.runPromise(deps.fs.readFileStringSafe(file).pipe(Effect.orElseSucceed(() => undefined))),
       }),
     )
-    if (found.reason) return { reason: found.reason, python: found.python }
+    if (found.reason) return { reason: found.reason, pythons: found.pythons }
     // Where a script writes outside by a plain name is asked about before it runs rather than stopped while it does.
     const away = JabisuCommand.changes("python -", {
       ...{ powershell: false, kept: true, held: true },
@@ -103,10 +105,10 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       inside,
       scripts: found.scripts,
     })
-    return { ...(away ? { reason: CHANGES } : {}), python: found.python }
+    return { ...(away ? { reason: CHANGES } : {}), pythons: found.pythons }
   })
-  // The commands started with a hold on their programs, which is put on before one is asked about.
-  const held = new Set<string>()
+  // How many of a command were started with a hold on their programs, which is put on before one is asked about.
+  const held = new Map<string, number>()
   const mark = (session: string, command: string, directory: string) => `${session}\n${directory}\n${command}`
 
   yield* ctx.shell.hook("create.before", (event) =>
@@ -116,15 +118,22 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       if (!run) return
       yield* Effect.promise(() => ScheduleRunner.keepAll(run))
       const directory = path.resolve(deps.directory, event.cwd)
-      const { reason, python } = yield* known(run, {
+      const key = mark(session, event.command, directory)
+      const { reason, pythons } = yield* known(run, {
         command: event.command,
         directory,
         shell: path.parse(event.shell).name,
       })
-      if (reason || !python) return
+      if (reason) return void held.delete(key)
+      ScheduleHeld.shut(event.env)
+      if (!pythons.length) return
       const folder = yield* Effect.promise(() => ScheduleHeld.prepare(deps.data))
-      ScheduleHeld.hold(event.env, folder, [deps.directory, ...temporary], ScheduleRunner.before(run))
-      held.add(mark(session, event.command, directory))
+      const rooms = [deps.directory, ...temporary]
+      ScheduleHeld.hold(event.env, folder, rooms, ScheduleRunner.before(run), deps.own.folders)
+      const takes = yield* Effect.promise(() =>
+        Promise.all(pythons.map((python) => ScheduleHeld.takes(python, event.env, folder))),
+      )
+      if (takes.every(Boolean)) held.set(key, (held.get(key) ?? 0) + 1)
     }),
   )
 
@@ -143,10 +152,13 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       directory: typeof workdir === "string" ? path.resolve(deps.directory, workdir) : deps.directory,
       shell: typeof shell === "string" ? shell : process.platform === "win32" ? "powershell" : "sh",
     }
-    const { reason, python } = yield* known(run, said)
-    const mine = held.delete(mark(event.sessionID, said.command, said.directory))
+    const { reason, pythons } = yield* known(run, said)
+    const key = mark(event.sessionID, said.command, said.directory)
+    const count = held.get(key) ?? 0
+    if (count > 1) held.set(key, count - 1)
+    else held.delete(key)
     // A program that changed since the hold was put on, or on which there is none.
-    return reason ?? (python && !mine ? unknown(said.command) : undefined)
+    return reason ?? (pythons.length && !count ? unknown(said.command) : undefined)
   })
 
   yield* ctx.permission.hook("evaluate", (event) =>

@@ -2,7 +2,7 @@ export * as ScheduleKnown from "./known.js"
 
 import path from "path"
 import { ScheduleParse } from "./parse.js"
-import { CHANGES, ELSEWHERE, INTERNET, SchedulePowerShell, unknown } from "./powershell.js"
+import { CHANGES, ELSEWHERE, HOST, INTERNET, lists, SchedulePowerShell, unknown } from "./powershell.js"
 
 // Whether a command a schedule runs is known to stay on this PC. No one may be watching, and a paper it reads may tell it
 // to send others on. A list of the ways to the internet came first, and an independent check got past it with 13 of 16
@@ -17,6 +17,8 @@ export interface Reader {
   readonly directory: string
   /** Whether a file is in the 작업실 or among the temporary ones, where a run may write. */
   readonly inside: (file: string) => boolean
+  /** Whether a folder is there. */
+  readonly there: (folder: string) => boolean
   /** Whether a file or a folder is a temporary one, or came about in this run, so that nothing is lost with it. */
   readonly spare: (file: string) => Promise<boolean>
   /** A file's text, or nothing when it cannot be read. */
@@ -32,8 +34,8 @@ export interface Found {
   readonly reason?: string
   /** The texts of the scripts it runs, for what they delete or write elsewhere. */
   readonly scripts: readonly string[]
-  /** Whether it starts a Python program that is not 자비수's own, which is held to the 작업실 while it runs. */
-  readonly python: boolean
+  /** The Pythons it starts, which are held to the 작업실 while they run, each with the version it is told. */
+  readonly pythons: readonly (readonly string[])[]
 }
 
 // What cmd does itself; a program's name could be that of a file in the 작업실, which it looks for first.
@@ -45,8 +47,10 @@ const POSIX = new Set(
   hostname sleep`.split(/\s+/),
 )
 const PYTHON = /^(?:python|py)[\d.]*$/
-const PACKAGES = /^(?:list|show|freeze|check|--version|-V|config|debug)$/
-const HOST = /^(?:\\\\|\/\/)(?![.?][\\/])[\w.$@-]+[\\/]/
+/** What Python may be told before the program: nothing that leaves out what holds it, or runs more than the program. */
+const FLAGS = /^-(?:[uBObqv]+|X(?:utf8(?:=[01])?|dev)|W(?:ignore|default|error|always|once)|3(?:\.\d+)?(?:-\d+)?)$/
+/** Another computer's folder in the text of a program, where `//` also begins a path in a paper. */
+const AWAY = /^(?:\\\\|\/\/)(?:[?.][\\/](?![A-Za-z]:|nul\b)|(?![?.][\\/])[\w.$@-]+[\\/])|^[\\/]\?\?[\\/]/i
 
 // Python's own modules and the packages for papers that work with files here.
 const MODULES = new Set([
@@ -68,11 +72,10 @@ const MODULES = new Set([
     "enum",
   ],
   ...["contextlib", "traceback", "warnings", "argparse", "getopt", "locale", "struct", "uuid", "html", "difflib"],
-  ...["heapq", "bisect", "array", "pprint", "platform", "stat", "errno", "abc", "sqlite3", "configparser", "tomllib"],
+  ...["heapq", "bisect", "array", "pprint", "platform", "stat", "errno", "abc", "configparser", "tomllib"],
   ...[
     "asyncio",
     "pkgutil",
-    "timeit",
     "codecs",
     "mimetypes",
     "queue",
@@ -88,17 +91,7 @@ const MODULES = new Set([
   ...["docx", "openpyxl", "pptx", "hwpx", "hwp5", "olefile", "xlsxwriter", "xlrd", "xlwt", "pandas", "numpy", "PIL"],
   ...["matplotlib", "fitz", "pymupdf", "pypdf", "PyPDF2", "pdfplumber", "pdfminer", "reportlab", "lxml", "bs4"],
   ...["markdown", "tabulate", "chardet", "charset_normalizer", "dateutil", "pytz", "yaml", "docx2txt", "msoffcrypto"],
-  ...[
-    "holidays",
-    "korean_lunar_calendar",
-    "tzdata",
-    "scipy",
-    "seaborn",
-    "cv2",
-    "pytesseract",
-    "pypdfium2",
-    "jabisu_python",
-  ],
+  ...["holidays", "korean_lunar_calendar", "tzdata", "scipy", "seaborn", "pypdfium2", "jabisu_python"],
 ])
 // Parts of the modules above that do more, and parts of others that do not.
 const PARTS = new Map([
@@ -111,22 +104,42 @@ const PARTS = new Map([
   ["threading", /^threading$/],
 ])
 // The packages that open an address wherever they take a file.
-const OPENS = new Set(["pandas", "numpy", "lxml", "matplotlib", "seaborn", "reportlab", "scipy", "cv2"])
+const OPENS = new Set(["pandas", "numpy", "lxml", "matplotlib", "seaborn", "reportlab", "scipy"])
 /** Addresses that only name a format in a paper. */
 const FORMATS =
   /^https?:\/\/(?:schemas\.(?:openxmlformats|microsoft|android)\.(?:org|com)|www\.w3\.org|purl\.(?:org|oclc\.org)|www\.hancom\.co\.kr|www\.idpf\.org|ns\.adobe\.com|(?:www\.)?example\.(?:com|org))\b/i
 /** An address, or a piece one could be put together from. */
 const ADDRESS = /^\s*(?:https?|ftps?|sftp|s3|gs|smb|file)\s*:|:\/\/|^\s*(?:https?|ftp)\s*$|^\s*tps?:/i
-// Names that run something made elsewhere, or a text as a program.
-const RUNS =
-  /(?<![.\w])(?:exec|eval|compile|breakpoint|__import__|globals|vars)\s*\(|\.\s*(?:system|popen|startfile|exec[lv]\w*|spawn\w+|posix_spawn\w*|fork|forkpty|read_pickle|unsafe_load|import_module|run_module|run_path|load_module|exec_module|module_from_spec|spec_from_\w+|\w+Loader)\b|\ballow_pickle\b|\byaml\s*\.\s*load\s*\((?![^)]*Safe)|\bsys\s*\.\s*(?:modules|meta_path|path_hooks)\b|__(?:builtins|subclasses|globals|bases|mro|dict|getattribute|loader|spec|code|closure|reduce\w*)__|\b__class__\b(?!\s*\.\s*__name__)/
-const NAMES = /^(?:system|popen|startfile|exec[lv]\w*|spawn\w+|posix_spawn\w*|fork|exec|eval|compile|import_module|\*)$/
+// Names that run something made elsewhere or a text as a program, or reach past what Python tells of itself.
+const RUNS = new RegExp(
+  [
+    String.raw`(?<![.\w])(?:exec|eval|compile|breakpoint|__import__|globals|vars)\b(?!\s*=[^=])`,
+    String.raw`\.\s*(?:system|popen|startfile|exec[lv]\w*|spawn\w+|posix_spawn\w*|fork|forkpty|read_pickle|read_parquet|read_feather|read_orc|unsafe_load|import_module|run_module|run_path|load_module|exec_module|module_from_spec|spec_from_\w+|\w+Loader|resolve_name)\b`,
+    String.raw`\ballow_pickle\b|\byaml\s*\.\s*load\s*\((?![^)]*Safe)|\bsys\s*\.\s*(?:modules|meta_path|path_hooks|addaudithook|_\w+)\b`,
+    String.raw`\b(?:attrgetter|methodcaller|get_type_hints|ForwardRef|FunctionType|CodeType|LambdaType)\b`,
+    String.raw`\b(?:ctypes|ctypeslib|windll|cdll|oledll|pydll|WinDLL|CDLL|OleDLL|PyDLL|_?mupdf)\b`,
+    String.raw`\b(?:tb_\w+|f_locals|f_globals|f_builtins|f_back|gi_\w+|cr_\w+|ag_\w+|cell_contents)\b`,
+    String.raw`\bgetattr\b(?!\s*\()`,
+  ].join("|"),
+)
+/** The names Python gives a meaning that a program may well use; the others lead anywhere. */
+const OWN = new Set(
+  `__name__ __main__ __file__ __doc__ __version__ __all__ __future__ __annotations__ __slots__ __init__ __new__ __del__
+  __repr__ __str__ __len__ __iter__ __next__ __contains__ __getitem__ __setitem__ __delitem__ __enter__ __exit__ __call__
+  __hash__ __bool__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __add__ __radd__ __sub__ __mul__ __format__
+  __post_init__ __qualname__ __path__ __float__ __int__ __index__`.split(/\s+/),
+)
+const NAMES =
+  /^(?:system|popen|startfile|exec[lv]\w*|spawn\w+|posix_spawn\w*|fork|exec|eval|compile|import_module|resolve_name|__\w+|\*)$/
+/** Parts of lxml that open a file or an address themselves, of which Python does not tell. */
+const LXML =
+  /\b(?:parse|iterparse|xmlfile|htmlfile|XSLT\w*|[xX][iI]nclude|XMLSchema|RelaxNG|Schematron|DTD|write_c14n|no_network|load_dtd|resolvers|submit_form|objectify)\b|\bElementTree\s*\([^)]*\bfile\b|\.\s*write\s*\((?!\s*(?:\w+\s*\.\s*)?tostring\b)/
 
 /** Looks through a command and the scripts it runs. */
 export async function look(command: string, reader: Reader): Promise<Found> {
   const scripts: string[] = []
   const seen = new Set<string>()
-  let others = false
+  const pythons: string[][] = []
 
   /** Reads a script from its file; nothing when it cannot be read. */
   const load = async (file: string) => {
@@ -137,8 +150,18 @@ export async function look(command: string, reader: Reader): Promise<Found> {
 
   const python = async (text: string, folders: readonly string[], depth = 0): Promise<string | undefined> => {
     if (depth > 6) return unknown("여러 겹으로 부르는 프로그램")
+    // A text in letters of its own reads otherwise to Python, and an archive with a script before it is run as one.
+    const letters = /^(?:[^\n]*\n)?[ \t\f]*#[^\n]*?coding[:=][ \t]*([-\w.]+)/.exec(text.replace(/\r\n?/g, "\n"))?.[1]
+    if (
+      text.includes("PK\u0005\u0006") ||
+      (letters && !/^(?:utf-?8(?:-sig)?|cp949|euc-?kr|ascii|latin-?1)$/i.test(letters))
+    )
+      return unknown("파이썬 글이 아닌 파일")
     const { bare, texts } = tokens(text)
-    if (RUNS.test(bare)) return unknown("다른 프로그램이나 글을 프로그램으로 돌리는 파이썬")
+    const strange = [...bare.matchAll(/(?<!\w)__\w+__(?!\w)/g)].some(
+      ([name], _, all) => !OWN.has(name) && !(name === "__class__" && /\b__class__\s*\.\s*__name__/.test(bare)),
+    )
+    if (strange || RUNS.test(bare)) return unknown("다른 프로그램이나 글을 프로그램으로 돌리는 파이썬")
     if (
       /\bgetattr\s*\(/.test(bare) &&
       (/\bgetattr\s*\([^,()]+,\s*(?!"\0)/.test(bare) || texts.some((item) => NAMES.test(item)))
@@ -148,12 +171,14 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     // Folders it adds to where modules are looked for.
     const places = [
       ...folders,
-      ...(/\bsys\s*\.\s*path\b/.test(bare) ? texts.filter((item) => path.isAbsolute(item)) : []),
+      ...(/\bsys\s*\.\s*path\b/.test(bare)
+        ? texts.flatMap((item) => (item.length < 300 && !/[\r\n\0]/.test(item) ? [path.resolve(folders[0], item)] : []))
+        : []),
     ]
 
     for (const { module, names } of used) {
       const [top] = module.split(".")
-      if (names.some((name) => NAMES.test(name)) && /^(?:os|sys|shutil|importlib|runpy|builtins)$/.test(top))
+      if (names.some((name) => NAMES.test(name)) && /^(?:os|sys|shutil|importlib|runpy|builtins|pkgutil)$/.test(top))
         return unknown(`파이썬의 ${top}.${names.find((name) => NAMES.test(name))}`)
       // A file beside the script goes before the module of its name.
       const beside = await first(
@@ -161,6 +186,9 @@ export async function look(command: string, reader: Reader): Promise<Found> {
         async (file) => (reader.ours(file) ? "" : await load(file)),
       )
       if (beside) {
+        // The parts of a package would each have to be looked at.
+        if (/^__init__\.py$/i.test(path.basename(beside.file)) && !reader.ours(beside.file))
+          return unknown(`파이썬 꾸러미 ${top}`)
         if (beside.found === "" || seen.has(beside.file.toLowerCase())) continue
         seen.add(beside.file.toLowerCase())
         const reason = await python(beside.found, [path.dirname(beside.file), ...folders], depth + 1)
@@ -174,6 +202,8 @@ export async function look(command: string, reader: Reader): Promise<Found> {
         ? INTERNET
         : unknown(`파이썬 꾸러미 ${top}`)
     }
+    if ((/\blxml\b|\b(?:xml|html)file\b/.test(bare) || /(?<!\bxml\s*\.\s*)\betree\b/.test(bare)) && LXML.test(bare))
+      return unknown("lxml로 파일을 여는 파이썬")
     const reaching = used.some(({ module }) => OPENS.has(module.split(".")[0]))
     if (
       reaching &&
@@ -181,7 +211,7 @@ export async function look(command: string, reader: Reader): Promise<Found> {
         /\b(?:chr|fromhex|b64decode|b32decode|b16decode|a85decode|unhexlify|decompress)\s*\(/.test(bare))
     )
       return INTERNET
-    if (texts.some((item) => HOST.test(item) && !inside(item))) return ELSEWHERE
+    if (texts.some((item) => AWAY.test(item) && !inside(item))) return ELSEWHERE
     return undefined
   }
 
@@ -191,54 +221,59 @@ export async function look(command: string, reader: Reader): Promise<Found> {
   }
 
   /** What Python is started with. What the shell makes while it runs is nothing here. */
-  const runPython = async (
-    args: readonly (string | undefined)[],
-    folder: string,
-    piped: readonly string[],
-  ): Promise<string | undefined> => {
+  const runPython = async ({ program, args, folder, piped = [], script: made }: SchedulePowerShell.Started) => {
     /** A program's text by the name of its file; 자비수's own is not looked into. */
     const script = async (name: string | undefined) => {
       if (name === undefined) return { reason: unknown("이름을 셈해 돌리는 파이썬") }
       const file = path.resolve(folder, name)
       if (reader.ours(file)) return { own: true }
-      const text = await load(file)
+      // Python runs a folder and an archive as well, whatever is in them.
+      if (!/\.pyw?$/i.test(file)) return { reason: unknown(name) }
+      const text = made && path.resolve(folder, made.file) === file ? made.text : await load(file)
       seen.add(file.toLowerCase())
-      return text === undefined ? { reason: unknown(name) } : { text, file }
+      if (text === undefined) return { reason: unknown(name) }
+      // The launcher starts what the first line of a script names.
+      if (/^\ufeff?#!(?!\s*(?:(?:\/usr)?(?:\/local)?\/bin\/(?:env[ \t]+)?)?python3?[ \t]*\r?(?:\n|$))/.test(text))
+        return { reason: unknown(text.split("\n")[0]) }
+      return { text, file }
     }
+    const version = args.filter((arg) => /^-3/.test(arg ?? "")) as string[]
+    const held = () => pythons.push([/[\\/]/.test(program) ? path.resolve(folder, program) : program, ...version])
     const other = (text: string, folders: readonly string[]) => {
-      others = true
+      held()
       return python(text, folders)
     }
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]
-      if (arg !== undefined && /^(?:-V|--version|-h|--help)$/.test(arg)) return undefined
-      if (arg !== undefined && /^-[WX]$/.test(arg)) {
-        index++
+      if (arg === undefined) return unknown("이름을 셈해 돌리는 파이썬")
+      if (/^(?:-VV?|--version|-h|--help|-0p?|--list(?:-paths)?)$/.test(arg)) return undefined
+      if (FLAGS.test(/^-[WX]$/.test(arg) ? `${arg}${args[index + 1]}` : arg)) {
+        if (/^-[WX]$/.test(arg)) index++
         continue
       }
-      // These leave out what holds a program to the 작업실 while it runs.
-      if (arg !== undefined && /^-[A-Za-z]*[EIS]/.test(arg)) return unknown(`python ${arg}`)
-      const code = arg === undefined || arg.startsWith("--") ? null : /^-[A-Za-z]*c([\s\S]*)$/.exec(arg)
+      const code = /^-[uBObqv]*c([\s\S]*)$/.exec(arg)
       if (code) {
         const text = code[1] || args[index + 1]
         if (text === undefined) return unknown("글을 셈해 돌리는 파이썬")
         scripts.push(text)
         return other(text, [folder])
       }
-      if (arg === "-m") {
+      if (/^-[uBObqv]*m$/.test(arg)) {
         const module = args[index + 1] ?? ""
-        if (module === "pip") return PACKAGES.test(args[index + 2] ?? "") ? undefined : INTERNET
-        if (/^(?:json\.tool|tabnanny|calendar)$/.test(module)) return undefined
+        if (module === "pip") return lists(args.slice(index + 2)) ? undefined : INTERNET
+        if (/^(?:json\.tool|tabnanny|calendar)$/.test(module)) return other(`import ${module}`, [folder])
         const found = await script(`${module.replaceAll(".", "/")}.py`)
-        if (found.own) return undefined
+        if (found.own) return void held()
         return found.text === undefined ? found.reason : other(found.text, [path.dirname(found.file), folder])
       }
       if (arg === "-") break
-      // The launcher's own, such as `py -3`, and what does not take a value.
-      if (arg?.startsWith("-")) continue
+      if (arg.startsWith("-")) return unknown(`python ${arg}`)
       const found = await script(arg)
-      // 자비수's own helper fetches the packages for papers when it is told to.
-      if (found.own) return args.slice(index + 1).some((item) => item === "install") ? INTERNET : undefined
+      if (found.own) {
+        // 자비수's own helper fetches the packages for papers when it is told to.
+        if (args.slice(index + 1).some((item) => item === undefined || item === "install")) return INTERNET
+        return void held()
+      }
       return found.text === undefined ? found.reason : other(found.text, [path.dirname(found.file), folder])
     }
     // Its program comes down the pipe or stands in the command.
@@ -251,32 +286,23 @@ export async function look(command: string, reader: Reader): Promise<Found> {
   const powershell = async (
     text: string,
     folder: string,
-    script?: { readonly folder: string; readonly args: readonly ScheduleParse.Node[] },
+    shell: "powershell" | "pwsh",
     depth = 0,
   ): Promise<string | undefined> => {
     if (depth > 4) return unknown("여러 겹으로 부르는 명령")
-    const root = await ScheduleParse.parse(text, depth === 0 && reader.shell === "pwsh" ? "pwsh" : "powershell")
+    const root = await ScheduleParse.parse(text, shell)
     // What PowerShell cannot read it does not run any of, and says so to the AI.
     if (root === "unread") return undefined
     if (!root) return unknown(text)
-    return SchedulePowerShell.look(
-      root,
-      {
-        directory: folder,
-        inside: reader.inside,
-        spare: reader.spare,
-        python: runPython,
-        cmd: (inner) => plain(inner, "cmd", folder),
-        again: async (inner, at) => {
-          if (typeof inner === "string") return powershell(inner, at, undefined, depth + 1)
-          if (reader.ours(inner.file)) return undefined
-          const text = await load(inner.file)
-          if (text === undefined) return unknown(inner.file)
-          return powershell(text, at, { folder: path.dirname(inner.file), args: inner.args }, depth + 1)
-        },
-      },
-      script,
-    )
+    return SchedulePowerShell.look(root, {
+      directory: folder,
+      inside: reader.inside,
+      there: reader.there,
+      spare: reader.spare,
+      python: runPython,
+      cmd: (inner, at) => plain(inner, "cmd", at),
+      again: (inner, at, other) => powershell(inner, at, other, depth + 1),
+    })
   }
 
   /** A line of cmd or a POSIX shell, of which only the plainest goes unasked: no value made while it runs. */
@@ -287,14 +313,20 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     for (const { words, writes } of lines) {
       const [name, ...args] = words
       if ([...args, ...writes].some((word) => HOST.test(word))) return ELSEWHERE
+      // `C:a.txt` is told from where it last stood on that drive.
+      if (kind === "cmd" && [...args, ...writes].some((word) => /^[a-z]:(?![\\/])/i.test(word))) return unknown(text)
       if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name)
       if (at === undefined) return unknown(text)
       const place = at
       if (writes.some((file) => !/^(?:nul|\/dev\/null|&\d)$/i.test(file) && !reader.inside(path.resolve(place, file))))
         return CHANGES
       const files = args.filter((arg) => !(kind === "cmd" ? /^\/\w/ : /^-/).test(arg))
-      if (/^(?:cd|chdir)$/i.test(name))
-        at = files[0] === undefined || files[0] === "-" ? undefined : path.resolve(at, files[0])
+      if (/^(?:cd|chdir)$/i.test(name)) {
+        const to: string | undefined =
+          files[0] === undefined || files[0] === "-" ? undefined : path.resolve(at, files[0])
+        // Where it stands when the folder is not there is not where it was told to go.
+        at = to !== undefined && reader.there(to) ? to : undefined
+      }
       const made = /^(?:copy|cp)$/i.test(name)
         ? files.slice(1).slice(-1)
         : /^(?:md|mkdir|touch)$/i.test(name)
@@ -310,17 +342,17 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     const lines = simple(text, "posix")
     // One program with plain arguments, as it is started where there is no PowerShell.
     if (lines?.length === 1 && PYTHON.test(lines[0].words[0]) && !lines[0].writes.length)
-      return runPython(lines[0].words.slice(1), reader.directory, [])
+      return runPython({ program: lines[0].words[0], args: lines[0].words.slice(1), folder: reader.directory })
     return plain(text, "posix", reader.directory)
   }
 
   const reason =
     reader.shell === "powershell" || reader.shell === "pwsh"
-      ? await powershell(command, reader.directory)
+      ? await powershell(command, reader.directory, reader.shell)
       : reader.shell === "cmd"
         ? plain(command, "cmd", reader.directory)
         : await posix(command)
-  return { ...(reason ? { reason } : {}), scripts, python: others }
+  return { ...(reason ? { reason } : {}), scripts, pythons }
 }
 
 /** The commands of a line with nothing in it but words, quotes and what stands between two commands. */
@@ -353,39 +385,61 @@ async function first(files: readonly string[], read: (file: string) => Promise<s
 
 /** A Python program without its remarks and with a number for each text in it, and those texts as they read. */
 export function tokens(source: string) {
+  const text = source.replace(/\r\n?/g, "\n")
   const texts: string[] = []
   let bare = ""
   let index = 0
-  while (index < source.length) {
-    if (source[index] === "#") {
-      const end = source.indexOf("\n", index)
-      index = end === -1 ? source.length : end
-      continue
-    }
-    const open = /^([rbuf]{0,2})('''|"""|'|")/i.exec(source.slice(index, index + 5))
-    if (!open || (open[1] && /\w/.test(source[index - 1] ?? ""))) {
-      bare += source[index++]
-      continue
-    }
+  /** One text, if one begins here. What stands in the braces of an f-text is a part of the program. */
+  const quoted = () => {
+    const open = /^([rbuft]{0,2})('''|"""|'|")/i.exec(text.slice(index, index + 5))
+    if (!open || (open[1] && /[\w\u0080-\uffff]/.test(text[index - 1] ?? ""))) return false
     const [all, kind, quote] = open
-    let end = index + all.length
-    while (end < source.length && !source.startsWith(quote, end)) {
-      if (quote.length === 1 && source[end] === "\n") break
-      end += source[end] === "\\" ? 2 : 1
+    const filled = /[ft]/i.test(kind)
+    let said = ""
+    index += all.length
+    while (index < text.length && !text.startsWith(quote, index)) {
+      const letter = text[index]
+      if (quote.length === 1 && letter === "\n") break
+      const next = text[index + 1]
+      if (letter === "\\" && !(filled && next === "{")) {
+        said += letter + (next ?? "")
+        index += 2
+      } else if (filled && letter === "{" && next !== "{") {
+        index++
+        said += "{}"
+        inner()
+      } else {
+        said += letter
+        index += filled && (letter === "{" || letter === "}") && next === letter ? 2 : 1
+      }
     }
-    const body = source.slice(index + all.length, end)
-    const text = /r/i.test(kind) ? body : unescaped(body)
-    bare += `"\0${texts.push(text) - 1}\0"`
-    // What stands in the braces of an f-text is a part of the program.
-    if (/f/i.test(kind))
-      for (const [, inner] of body
-        .replaceAll("{{", "")
-        .replaceAll("}}", "")
-        .matchAll(/\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g))
-        bare += ` (${inner}) `
-    index = end + quote.length
+    index += quote.length
+    bare += `"\0${texts.push(/r/i.test(kind) ? said : unescaped(said)) - 1}\0"`
+    return true
   }
-  return { bare, texts }
+  /** The program in the braces of an f-text, up to the one that closes them. */
+  const inner = () => {
+    bare += " ("
+    let depth = 0
+    while (index < text.length && (depth > 0 || !/[}:]/.test(text[index]))) {
+      if (/[([{]/.test(text[index])) depth++
+      if (/[)\]}]/.test(text[index])) depth--
+      step()
+    }
+    // How it is to be written may have braces of its own.
+    if (text[index] === ":") while (index < text.length && text[index] !== "}") if (text[index++] === "{") inner()
+    index++
+    bare += ") "
+  }
+  const step = () => {
+    if (text[index] === "#") {
+      const end = text.indexOf("\n", index)
+      index = end === -1 ? text.length : end
+    } else if (!quoted()) bare += text[index++]
+  }
+  while (index < text.length) step()
+  // Python takes a letter of another width for the plain one, and a line that ends in a backslash goes on.
+  return { bare: bare.normalize("NFKC").replace(/\\\n/g, " "), texts }
 }
 
 const LETTERS: Readonly<Record<string, string>> = {
@@ -410,32 +464,33 @@ const unescaped = (text: string) =>
 
 /** The modules a program takes in, and the names it takes out of each. */
 function imports(bare: string) {
+  const flat = bare.replace(/[ \t]*\.[ \t]*/g, ".")
   const listed = (text: string) =>
     text
-      .replace(/[()\\\n]/g, " ")
+      .replace(/[()\n]/g, " ")
       .split(",")
       .map((item) => item.trim().split(/\s+/)[0])
       .filter(Boolean)
   return [
-    ...[...bare.matchAll(/(?:^|[\n;:])[ \t]*import[ \t]+([^\n;]+)/g)].flatMap(([, names]) =>
+    ...[...flat.matchAll(/(?:^|[\n;:])[ \t]*import\b[ \t]*([^\n;]+)/g)].flatMap(([, names]) =>
       listed(names).map((module) => ({ module, names: [] as string[] })),
     ),
-    ...[...bare.matchAll(/(?:^|[\n;:])[ \t]*from[ \t]+([.\w]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n;]+)/g)].flatMap(
-      ([, module, names]) => {
-        const taken = listed(names)
-        // `from . import b` takes in the file `b.py`; `from urllib import request` a part of the module.
-        return module.startsWith(".")
-          ? (module.replace(/^\.+/, "") ? [module.replace(/^\.+/, "")] : taken).map((name) => ({
-              module: name,
+    ...[
+      ...flat.matchAll(/(?:^|[\n;:])[ \t]*from(?=[ \t.])[ \t]*([^\s;()]+?)[ \t]*\bimport\b[ \t]*(\([^)]*\)|[^\n;]+)/g),
+    ].flatMap(([, module, names]) => {
+      const taken = listed(names)
+      // `from . import b` takes in the file `b.py`; `from urllib import request` a part of the module.
+      return module.startsWith(".")
+        ? (module.replace(/^\.+/, "") ? [module.replace(/^\.+/, "")] : taken).map((name) => ({
+            module: name,
+            names: taken,
+          }))
+        : PARTS.has(module)
+          ? taken.map((name) => ({
+              module: PARTS.get(module)!.test(`${module}.${name}`) ? `${module}.${name}` : module,
               names: taken,
             }))
-          : PARTS.has(module)
-            ? taken.map((name) => ({
-                module: PARTS.get(module)!.test(`${module}.${name}`) ? `${module}.${name}` : module,
-                names: taken,
-              }))
-            : [{ module, names: taken }]
-      },
-    ),
+          : [{ module, names: taken }]
+    }),
   ]
 }

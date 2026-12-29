@@ -1,5 +1,6 @@
 export * as ScheduleHeld from "./held.js"
 
+import { spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "path"
 
@@ -18,6 +19,10 @@ import sys
 
 
 def _hold():
+    def bound(key):
+        key = key.upper()
+        return key.startswith(("JABISU_", "PYTHONPATH", "PYTHONHOME", "PYTHONNOUSERSITE")) or key.endswith("_PROXY")
+
     rooms = [part for part in os.environ.get("JABISU_ALONE", "").split(os.pathsep) if part]
     if not rooms:
         return
@@ -25,6 +30,8 @@ def _hold():
     home = tuple(dict.fromkeys(known))
     room = known[:2]
     kept = os.environ.get("JABISU_KEPT", "")
+    own = tuple(os.path.normcase(part) for part in os.environ.get("JABISU_OWN", "").split(os.pathsep) if part)
+    fixed = {key: value for key, value in os.environ.items() if bound(key)}
     sep = os.sep
     stopped = "예약이 혼자 일할 때는 %s 수 없어요. 자비수가 막았어요."
     real = os.fspath, os.path.abspath, os.path.normcase, os.fsdecode
@@ -42,9 +49,9 @@ def _hold():
         if said is None:
             return False
         said = said.replace("/", "\\") if os.name == "nt" else said
-        if os.name != "nt" or not said.startswith("\\\\"):
+        if os.name != "nt" or not said.startswith(("\\\\", "\\??\\")):
             return False
-        plain = said[4:] if said[:4] in ("\\\\?\\", "\\\\.\\") else ""
+        plain = said[4:] if said[:4] in ("\\\\?\\", "\\\\.\\", "\\??\\") else ""
         return not (len(plain) > 1 and plain[1] == ":") and plain.lower() not in ("nul", "con")
 
     def inside(name):
@@ -82,14 +89,61 @@ def _hold():
            "socket.sendto", "socket.sendmsg", "socket.bind", "urllib.Request", "webbrowser.open", "http.client.connect",
            "ftplib.connect", "smtplib.connect", "poplib.connect", "imaplib.open", "nntplib.connect", "telnetlib.Telnet.open")
     run = ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty",
-           "os.startfile", "os.startfile/2", "_winapi.CreateProcess", "pty.spawn")
+           "os.startfile", "os.startfile/2", "_winapi.CreateProcess", "pty.spawn", "os.kill", "os.killpg",
+           "_winapi.OpenProcess", "_winapi.TerminateProcess")
     other = ("winreg.CreateKey", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.SetValue", "winreg.SaveKey",
              "winreg.LoadKey", "winreg.ConnectRegistry", "_winapi.CreateNamedPipe", "_winapi.CreateFile")
-    one = ("os.mkdir", "os.truncate", "os.chmod", "os.utime", "os.chflags")
+    one = ("os.mkdir", "os.truncate", "os.chmod", "os.utime", "os.chflags", "os.chown", "os.setxattr", "os.removexattr")
     less = ("os.remove", "os.rmdir", "shutil.rmtree")
     look = ("os.listdir", "os.scandir", "os.walk", "os.fwalk", "os.chdir", "glob.glob", "pathlib.Path.glob",
             "pathlib.Path.rglob", "os.listdrives", "os.listmounts", "os.listvolumes")
     libraries = ("ws2_32", "wsock32", "mswsock", "wininet", "winhttp", "urlmon", "webio", "shell32", "mpr", "netapi32")
+    # Windows' own, of which packages ask only how the console and the PC are set.
+    system = ("kernel32", "kernelbase", "ntdll", "user32", "advapi32", "ole32", "oleaut32", "gdi32", "msvcrt", "ucrtbase", "python dll")
+    asks = ("GetConsoleMode", "SetConsoleMode", "GetStdHandle", "GetConsoleScreenBufferInfo", "GetConsoleOutputCP", "SetConsoleOutputCP",
+            "GetConsoleCP", "SetConsoleCP", "GetUserDefaultUILanguage", "GetUserDefaultLocaleName", "GetACP", "GetOEMCP", "GetLastError",
+            "GetSystemMetrics", "GetTickCount64", "GetVersionExW", "GetModuleHandleW", "GetCurrentProcess", "GetNativeSystemInfo",
+            "IsProcessorFeaturePresent", "SetProcessDPIAware", "Py_GetVersion")
+    outside = ("win32com", "pythoncom", "pywintypes", "win32api", "win32file", "win32pipe", "win32process", "win32clipboard", "comtypes",
+               "clr", "pythonnet", "pycurl", "curl_cffi", "pyautogui", "pywinauto", "cffi", "_cffi_backend", "_testcapi", "_testinternalcapi")
+    starting = []
+
+    # Windows is given one line, with quotes around what has a space in it.
+    def split(line):
+        items, item, quoted, slashes = [], None, False, 0
+        for letter in line + " ":
+            if letter == "\\":
+                slashes += 1
+                continue
+            if slashes:
+                item = (item or "") + "\\" * (slashes // 2 if letter == '"' else slashes)
+            if letter == '"' and slashes % 2 == 0:
+                item, quoted = item or "", not quoted
+            elif letter in " \t" and not quoted:
+                items += [] if item is None else [item]
+                item = None
+            else:
+                item = (item or "") + letter
+            slashes = 0
+        return items
+
+    # 자비수's own scripts start one another, each with the same hold on it.
+    def ours(program, args, env):
+        try:
+            said = split(args) if isinstance(args, str) else [text(item) for item in args]
+            return (
+                normal(said[0]) == normal(sys.executable)
+                and program in (None, said[0], sys.executable)
+                and said[1].lower().endswith(".py")
+                and any(normal(said[1]).startswith(folder.rstrip(sep) + sep) for folder in own)
+                and all((os.environ if env is None else env).get(key) == value for key, value in fixed.items())
+            )
+        except (AttributeError, IndexError, TypeError):
+            return False
+
+    def normal(name):
+        _, abspath, normcase, _ = real
+        return normcase(abspath(name))
     writing = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
     def hook(event, args):
@@ -104,8 +158,21 @@ def _hold():
             if event in ("socket.__new__", "socket.bind", "socket.connect") and paired():
                 return
             stop("인터넷에 접속할")
+        elif event == "subprocess.Popen" and ours(args[0], args[1], args[3]):
+            starting.append(1)
+        elif event in ("_winapi.CreateProcess", "os.posix_spawn") and starting:
+            starting.clear()
         elif event in run:
             stop("다른 프로그램을 돌릴")
+        elif event == "import":
+            if args[0].partition(".")[0] in outside:
+                raise ImportError(stopped % ("%s를 쓸" % args[0]))
+            # A program's part that came with a paper, whatever its name.
+            if args[1] and inside(args[1]):
+                stop("작업실에 있는 실행 파일을 파이썬에 넣을")
+        elif event in ("os.putenv", "os.unsetenv"):
+            if bound(text(args[0]) or ""):
+                stop("이 설정을 바꿀")
         elif event in other:
             stop("윈도우 설정을 바꿀")
         elif event in one:
@@ -115,8 +182,11 @@ def _hold():
         elif event in ("os.rename", "shutil.move"):
             gone(args[0])
             writes(args[1])
-        elif event in ("os.link", "os.symlink"):
+        elif event in ("os.link", "os.symlink", "_winapi.CreateJunction"):
             writes(args[0])
+            writes(args[1])
+        elif event in ("_winapi.CopyFile2", "shutil.copyfile"):
+            reads(args[0])
             writes(args[1])
         elif event in look:
             if args and args[0] is not None and not isinstance(args[0], int):
@@ -130,6 +200,17 @@ def _hold():
             name = text(args[0]) if args and args[0] is not None else ""
             if any(library in (name or "").lower() for library in libraries):
                 stop("인터넷에 접속할")
+            if name:
+                reads(name)
+                if there(name) and inside(name):
+                    stop("작업실에 있는 실행 파일을 파이썬에 넣을")
+        elif event in ("ctypes.dlsym", "ctypes.dlsym/handle"):
+            name = text(getattr(args[0], "_name", None)) or "python dll"
+            name = os.path.basename(name).lower().removesuffix(".dll")
+            if (name in system or name.startswith(("api-ms-", "python3"))) and args[1] not in asks:
+                stop("윈도우 기능을 직접 부를")
+        elif event == "cpython._PySys_ClearAuditHooks":
+            stop("이 설정을 바꿀")
 
     pairs = tuple(
         getattr(call, "__code__", None)
@@ -162,7 +243,58 @@ def _hold():
         if hasattr(os.path, name):
             setattr(os.path, name, held(getattr(os.path, name)))
 
+    # Some packages open files with a program of their own, of which Python does not tell either.
+    def checked(call, test):
+        def asked(*args, **named):
+            for item in (*args, *named.values()):
+                if isinstance(item, (str, bytes, os.PathLike)):
+                    test(item)
+            return call(*args, **named)
+
+        return asked
+
+    def fence(name, module):
+        for item in dir(module):
+            low = item.lower()
+            if name == "pymupdf.mupdf":
+                saves = any(part in low for part in ("save_", "document_writer", "documentwriter", "output_with_path"))
+                opens = any(part in low for part in ("_open_", "_from_file", "_read_file", "load_journal"))
+            elif name == "PIL._imagingft":
+                saves, opens = False, low == "getfont"
+            else:
+                saves, opens = low in ("xmlfile", "htmlfile"), low in ("parse", "iterparse")
+            if not saves and not opens:
+                continue
+            call, test = getattr(module, item), writes if saves else reads
+            if isinstance(call, type) and name == "pymupdf.mupdf":
+                call.__init__ = checked(call.__init__, test)
+            elif callable(call):
+                setattr(module, item, checked(call, test))
+
+    class Fence:
+        names = ("pymupdf.mupdf", "PIL._imagingft", "lxml.etree")
+
+        @classmethod
+        def find_spec(cls, name, path=None, target=None):
+            if name not in cls.names:
+                return None
+            for finder in sys.meta_path:
+                spec = None if finder is cls else finder.find_spec(name, path, target)
+                if spec is None:
+                    continue
+                load = spec.loader.exec_module
+
+                def fenced(module):
+                    load(module)
+                    fence(name, module)
+
+                spec.loader.exec_module = fenced
+                return spec
+            return None
+
+    sys.meta_path.insert(0, Fence)
     sys.addaudithook(hook)
+    sys.jabisu_held = True
 
 
 _hold()
@@ -180,20 +312,62 @@ export async function prepare(data: string) {
   return folder
 }
 
+const name = (env: Record<string, string | undefined>, key: string) =>
+  Object.keys(env).find((item) => item.toUpperCase() === key) ?? key
+
 /**
  * What a command is started with for its Python programs to be held to these folders, the 작업실 first. `kept` is where
- * the files that were there before the run are kept, if they are.
+ * the files that were there before the run are kept, if they are, and `own` where 자비수's own scripts are.
  */
 export function hold(
   env: Record<string, string | undefined>,
   folder: string,
   rooms: readonly string[],
   kept: string | undefined,
+  own: readonly string[] = [],
 ) {
-  const name = Object.keys(env).find((key) => key.toUpperCase() === "PYTHONPATH") ?? "PYTHONPATH"
-  env[name] = [folder, env[name]].filter(Boolean).join(path.delimiter)
+  const paths = name(env, "PYTHONPATH")
+  env[paths] = [folder, env[paths]].filter(Boolean).join(path.delimiter)
   env.JABISU_ALONE = rooms.join(path.delimiter)
   env.JABISU_KEPT = kept ?? ""
+  env.JABISU_OWN = own.join(path.delimiter)
   // What it would write beside its own packages is not in the 작업실.
   env.PYTHONDONTWRITEBYTECODE = "1"
+}
+
+/** Sends to nowhere what a program that goes unasked would ask the internet for, as far as it goes by these. */
+export function shut(env: Record<string, string | undefined>) {
+  for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY"]) {
+    for (const said of Object.keys(env)) if (said.toUpperCase() === key) delete env[said]
+    env[process.platform === "win32" ? key : key.toLowerCase()] = "http://127.0.0.1:9"
+  }
+  for (const said of Object.keys(env)) if (said.toUpperCase() === "NO_PROXY") delete env[said]
+}
+
+const asked = new Map<string, Promise<boolean>>()
+
+/**
+ * Whether a Python takes the hook in. One too old for it does not, nor one that comes with a list of its own of the
+ * folders it looks in. Where there is no Python nothing runs either.
+ */
+export function takes(python: readonly string[], env: Record<string, string | undefined>, folder: string) {
+  const key = [...python, env[name(env, "PATH")]].join("\n")
+  const known = asked.get(key)
+  if (known) return known
+  const [program, ...version] = python
+  const found = new Promise<boolean>((done) => {
+    const child = spawn(program, [...version, "-c", "import sys; print(getattr(sys, 'jabisu_held', None))"], {
+      ...{ env: { ...process.env, ...env }, cwd: folder, windowsHide: true, timeout: 20_000 },
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    let output = ""
+    child.stdout.on("data", (chunk) => (output += chunk))
+    child.on("error", (error) => done("code" in error && error.code === "ENOENT"))
+    // What Windows has in its place says that there is none.
+    child.on("close", (code) => done(output.trim() === "True" || code === 9009))
+  })
+  asked.set(key, found)
+  // One that did not answer may the next time.
+  void found.then((held) => held || asked.delete(key))
+  return found
 }
