@@ -393,9 +393,7 @@ export function read(source: Source): Blocks {
       pieces,
       ...(line.cells ? { cells: line.cells } : {}),
       ...(top ? { head: top } : {}),
-      ...(found
-        ? { item: { kind: found.kind, number: found.number, follows, rest: joined(pieces) } }
-        : {}),
+      ...(found ? { item: { kind: found.kind, number: found.number, follows, rest: joined(pieces) } } : {}),
       place: [part, ...headings.slice(0, level)].filter(Boolean).join(" > "),
       ...(page ? { page } : {}),
     })
