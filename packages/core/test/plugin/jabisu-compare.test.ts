@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { DocumentCompare } from "@opencode/core/plugin/jabisu/compare/documents"
 import { CompareTool } from "@opencode/core/plugin/jabisu/compare/tool"
+import { AmendmentHwpx } from "@opencode/core/plugin/jabisu/law/amendment-hwpx"
 import { Tool } from "@opencode/core/tool"
 import { ReadDocument } from "@opencode/core/tool/read-document"
 import { ToolFailure } from "@opencode/ai"
@@ -378,6 +379,25 @@ describe("doc_compare", () => {
     expect(text).toContain("[Ⅰ. 개요]")
     expect((await run({ "전.txt": "가", "후.txt": "나" }, { file: "표.docx" })).content).toContain("must end in .hwpx")
     expect((await run({ "전.txt": "같음", "후.txt": "같음" }, { file: "표.hwpx" })).saved).toEqual([])
+  })
+
+  test("says what the reader of a Word, Hangul or Excel file passes over", async () => {
+    const row = (text: string) => [{ before: [[{ text, underline: false }]], after: [[{ text, underline: false }]] }]
+    const hangul = (text: string) => AmendmentHwpx.document(["문서"], [row(text)])
+    const { utils, write } = await import("xlsx")
+    const sheet = (value: number) => {
+      const book = utils.book_new()
+      utils.book_append_sheet(book, utils.aoa_to_sheet([["사업비", value]]), "예산")
+      return new Uint8Array(write(book, { type: "array", bookType: "xlsx" }))
+    }
+    const old = (await run({ "작년.hwpx": hangul("목표 100명"), "올해.hwpx": hangul("목표 200명") })).content
+    const mixed = (await run({ "작년.xlsx": sheet(100), "올해.hwpx": hangul("사업비 200") })).content
+
+    expect(old).toContain("⟦200명⟧")
+    expect(old.match(/한글 파일의 메모와 숨은 설명은 견주지 않았다/g)).toHaveLength(1)
+    expect(old).not.toContain("엑셀 파일")
+    expect(mixed).toContain("수식과 메모는 견주지 않았다")
+    expect(mixed).toContain("한글 파일의 메모")
   })
 
   test("tells two files of the same name apart, and says how many items only changed their number", async () => {

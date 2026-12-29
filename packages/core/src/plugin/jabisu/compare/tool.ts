@@ -96,6 +96,16 @@ function changeText(change: DocumentCompare.Change, number: number) {
 interface Read {
   readonly source: DocumentCompare.Source
   readonly blank: readonly number[]
+  readonly format?: DocumentText.Format
+}
+
+// What the reader of each kind of file passes over, which would otherwise look like nothing changed there.
+const UNREAD: Partial<Record<DocumentText.Format, string>> = {
+  docx: "워드 파일의 머리말·꼬리말·각주·메모는 읽지 못해 견주지 않았고, 변경 내용 추적은 모두 받아들인 것으로 보았다.",
+  doc: "워드 파일의 머리말·꼬리말·각주·메모는 읽지 못해 견주지 않았다.",
+  hwpx: "한글 파일의 메모와 숨은 설명은 견주지 않았다.",
+  hwp: "한글 파일의 메모와 숨은 설명은 견주지 않았다.",
+  sheet: "엑셀 파일은 칸에 보이는 값만 견주었다. 수식과 메모는 견주지 않았다.",
 }
 
 /** What to call the two documents: their file names, with the folder too when both have the same one. */
@@ -113,6 +123,7 @@ function limits(result: DocumentCompare.Result, sides: readonly (readonly [name:
 
   return [
     "그림과 도장, 그림 속 글자, 글꼴·색·쪽 모양은 견주지 않았다.",
+    ...new Set(sides.flatMap(([, read]) => (read.format && UNREAD[read.format] ? [UNREAD[read.format]!] : []))),
     ...(result.spacing ? [`띄어쓰기·줄바꿈·따옴표 모양만 다른 곳 ${result.spacing}곳은 목록에 넣지 않았다.`] : []),
     ...(result.renumbered.length
       ? [
@@ -224,14 +235,16 @@ export function tool(deps: Dependencies) {
         message: `「${file}」의 글을 읽지 못해 견주지 못했어요: ${extracted.reason}`,
       })
     const pdf = Mime.detect(bytes) === "application/pdf"
+    const format = pdf ? undefined : DocumentText.detect(file, bytes)
 
     return {
       source: {
         text: extracted.text,
-        converted: pdf || DocumentText.detect(file, bytes) !== undefined,
+        converted: pdf || format !== undefined,
         loose: pdf,
       },
       blank: extracted.blank,
+      ...(format ? { format } : {}),
     } satisfies Read
   })
 
