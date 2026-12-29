@@ -391,8 +391,14 @@ export async function look(
       case "Pipeline":
         return yields(node, node.children.length, here)
       case "IndexExpression":
+        return of(node.children[0])
       case "ConvertExpression":
-        return of(kind(node) === "IndexExpression" ? node.children[0] : node.children.at(-1))
+        // `[char]92` is a backslash, half of the way to another computer.
+        return (
+          typesIn(node.children[0].value).every((type) =>
+            /^(?:string|object|array|io\.(?:file|directory)info)$/.test(type),
+          ) && of(node.children.at(-1))
+        )
       case "IfStatement":
         return node.children.filter((child) => kind(child) === "StatementBlock").every(of)
       case "BinaryExpression": {
@@ -407,9 +413,8 @@ export async function look(
           )
         if (node.how === "Join") return of(left) && isText(right) && !/[\\/]{2}/.test(right.value)
         if (node.how !== "Format" || !isText(left) || /[\\/]{2}/.test(left.value)) return false
-        return /^[^{\\/]/.test(left.value)
-          ? begins(/^[^{]*/.exec(left.value)![0])
-          : /^\{0\}/.test(left.value) && of(right)
+        const lead = /^[^{]*/.exec(left.value)![0]
+        return lead !== "" && begins(lead) && !/^\s*[\\/]/.test(lead) && (/[\\/]/.test(lead) || of(right))
       }
       default:
         return false
@@ -538,7 +543,9 @@ export async function look(
   /** Whether a path to write to is in the 작업실; one of a file listed there, or named after one, is. */
   const writable = (node: Node, folder: string): boolean => {
     const said = says(node, folder)
-    if (said !== undefined) return /^\$null$|^nul$/i.test(said) || tools.inside(full(folder, said))
+    // `env:PATH` and the like are written to as files are.
+    if (said !== undefined)
+      return /^nul$/i.test(said) || (!/^\s*[^\\/:]{2,}:/.test(said) && tools.inside(full(folder, said)))
     if (kind(node) === "ExpandableStringExpression") {
       const lead = /^[^$]*/.exec(node.value)![0]
       const [first, ...rest] = node.children
@@ -888,6 +895,7 @@ export async function look(
       if (!to) return undefined
       if (!stays(to.node)) return unknown(said)
       const place = says(to.node, at)
+      if (place !== undefined && /^\s*[^\\/:]{2,}:/.test(place)) return unknown(said)
       folder = place === undefined ? undefined : full(at, place)
       return undefined
     }
@@ -1061,7 +1069,9 @@ export async function look(
         return tools.again({ file: full(folder, named), args: rest.slice(1) }, folder)
       }
       const texts = rest.map((item) => (kind(item) === "CommandParameter" ? undefined : says(item, at)))
-      return !rest.length || texts.includes(undefined) ? unknown(said) : tools.again(texts.join(" "), folder)
+      const whole = texts.join(" ").trim()
+      // `-` is what comes down the pipe.
+      return !whole || whole === "-" || texts.includes(undefined) ? unknown(said) : tools.again(whole, folder)
     }
     // Any program of the PC may say what it is.
     if (plain.length && plain.every((item) => /^-{0,2}(?:v|version|h|help|\?)$/i.test(item.value))) return undefined
