@@ -353,8 +353,8 @@ async function sheet(bytes: Uint8Array) {
   const say = book ? sheetText(book) : (text: string) => text
   let short = false
   const sheetParts = new Map<string, SheetPart>()
-  let links = archive && (await relationships(archive, SHEET_LIST))
-  let unnamed: ReadonlySet<string> = new Set()
+  const links = archive && (await relationships(archive, SHEET_LIST))
+  let mended: ReturnType<typeof relisted>
   // SheetJS's own reader of containers never ends on some that are not as they say, so what it gets is packed anew with
   // what was read.
   const packed = async (lost: readonly string[]) => {
@@ -389,11 +389,7 @@ async function sheet(bytes: Uint8Array) {
       }
       if (!archive.damaged()) return store(parts)
       const sound = (name: string) => parts.has(name) && parts.get(name) !== NOTHING && !archive.torn.has(name)
-      const list = relisted(parts, links ?? new Map(), sound(SHEET_KINDS))
-      if (list) {
-        links = list.links
-        unnamed = list.unnamed
-      }
+      mended = relisted(parts, archive.names, links ?? new Map(), sound(SHEET_KINDS))
       if (!sound(SHEET_STYLES))
         for (const [name, part] of sheetParts)
           if (/\ss=["'][1-9]/.test(UTF8.decode(parts.get(name)))) sheetParts.set(name, { ...part, unstyled: true })
@@ -440,10 +436,10 @@ async function sheet(bytes: Uint8Array) {
     const content: WorkSheet | undefined = workbook.Sheets[name]
     const link = (workbook.Workbook?.Sheets?.[index] as { readonly id?: string } | undefined)?.id
     // Without what says which part a sheet is, SheetJS takes them in their order.
-    const part = sheetParts.get(links?.get(link ?? "")?.target ?? sheetAt(index))
+    const part = sheetParts.get((mended?.links ?? links)?.get(link ?? "")?.target ?? sheetAt(index))
     const title = [
       `## 시트: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (숨김)" : ""}`,
-      ...(unnamed.has(name) ? [UNNAMED] : []),
+      ...(mended?.unnamed.has(name) ? [UNNAMED] : []),
       ...(part?.unstyled && !part.nameless ? [UNSTYLED] : []),
     ].join("\n")
     if (part?.nameless) return `${title}\n${NAMELESS}`
@@ -533,7 +529,8 @@ async function sheet(bytes: Uint8Array) {
     ...(archive && spoiled(archive) ? [SPOILED] : []),
     ...(archive?.cut ? [CUT] : []),
     ...sheets,
-    ...(unnamed.size ? [UNLISTED] : []),
+    ...(mended?.short ? [UNLISTED] : []),
+    ...(mended?.loose.length ? [namesLeft(mended.loose)] : []),
     ...(archive?.cut ? [CUT] : damaged || far ? [DAMAGED] : []),
   ].join("\n\n")
 }
@@ -545,6 +542,9 @@ const NAMELESS =
 const UNNAMED =
   "(이 시트는 이름이 적힌 곳이 망가져서 번호만 붙였어요. 원래 이름이 무엇인지, 숨긴 시트였는지는 알 수 없어요.)"
 const UNLISTED = "(시트 목록이 적힌 곳이 망가져서, 여기 없는 시트가 더 있었을 수도 있어요.)"
+/** Says which names the list of sheets has that go with none of them for sure. */
+const namesLeft = (names: readonly string[]) =>
+  `(시트 목록에 차례대로 적혀 있던 이름: ${names.map((name) => `「${name}」`).join(", ")}. 차트만 든 시트처럼 표가 아닌 시트의 이름도 섞여 있을 수 있어서, 어느 이름이 어느 시트의 것인지는 알 수 없어요.)`
 // 46204 is 2026-07-01, and would be read for an amount.
 const UNSTYLED = "(칸의 모양이 적힌 곳이 망가져서, 날짜나 시각이 46204 같은 숫자로 보일 수 있어요.)"
 
@@ -607,27 +607,41 @@ const SHEET_TEXTS = "xl/sharedStrings.xml"
 const SHEET_STYLES = "xl/styles.xml"
 const SHEET_KINDS = "[Content_Types].xml"
 const SHEET_PART = /^xl\/worksheets\/[^/]+\.xml$/i
+/** A sheet that is no table: a chart alone, or a dialog or macros of old. */
+const SHEET_OTHER = /^xl\/(?:chart|dialog|macro|intlMacro)sheets\/[^/]+\.xml$/i
 const sheetAt = (index: number) => `xl/worksheets/sheet${index + 1}.xml`
 
 /**
  * Puts what a damaged workbook lost of the list of its sheets back among its parts, from the sheets there are, and gives
- * where each is and which got a number for a name. Programs other than Excel write the list after the sheets and what
- * kind of part each is last of all, so a download that broke off has neither.
+ * where each is, which got a number for a name, which names are left over, and whether the list lacks some. Programs
+ * other than Excel write the list after the sheets and what kind of part each is last of all, so a download that broke
+ * off has neither.
  */
-function relisted(parts: Map<string, Uint8Array>, links: ReadonlyMap<string, Relation>, kinds: boolean) {
+function relisted(
+  parts: Map<string, Uint8Array>,
+  all: readonly string[],
+  links: ReadonlyMap<string, Relation>,
+  kinds: boolean,
+) {
   const place = (name: string) => Number(/\d+(?=\.xml$)/i.exec(name)?.[0] ?? 0)
   const there = [...parts.keys()].filter((name) => SHEET_PART.test(name)).sort((a, b) => place(a) - place(b))
   if (!there.length) return
   const list = UTF8.decode(parts.get(SHEET_LIST))
-  const known = [...list.matchAll(/<(?:\w+:)?sheet(\s[^<>]*)>/g)].map(([, attributes], index) => ({
-    name: attribute(attributes, "name") ?? "",
-    state: attribute(attributes, "state") ?? "visible",
-    ...(links.get(attribute(attributes, "\\w+:id") ?? "") ?? {
-      type: `${XML_LINKS}/worksheet`,
-      target: sheetAt(index),
-    }),
-  }))
-  const names = new Set(known.map((sheet) => sheet.name))
+  const named = [...list.matchAll(/<(?:\w+:)?sheet(\s[^<>]*)>/g)].map(([, attributes], index) => {
+    const link = links.get(attribute(attributes, "\\w+:id") ?? "")
+    return {
+      name: attribute(attributes, "name") ?? "",
+      state: attribute(attributes, "state") ?? "visible",
+      ...(link ?? { type: `${XML_LINKS}/worksheet`, target: sheetAt(index) }),
+      tied: !!link,
+    }
+  })
+  // A sheet that is no table has a name in the list as well, and with one among them the names no longer go with the
+  // tables in their order.
+  const others = all.filter((name) => SHEET_OTHER.test(name)).length
+  const loose = others ? named.filter((sheet) => !sheet.tied) : []
+  const known = named.filter((sheet) => !loose.includes(sheet))
+  const names = new Set(named.map((sheet) => sheet.name))
   const lost = there
     .filter((target) => !known.some((sheet) => sheet.target === target))
     .map((target, index) => {
@@ -651,7 +665,7 @@ function relisted(parts: Map<string, Uint8Array>, links: ReadonlyMap<string, Rel
       ].join("")}</Types>`,
     )
   }
-  if (!lost.length) return
+  if (!lost.length && !loose.length) return
   const sheets = [...known, ...lost].map((sheet, index) => ({ ...sheet, id: `rId${index + 1}` }))
   // Whether days count from 1904 stands before the sheets.
   const properties = /<(?:\w+:)?workbookPr(\s[^<>]*?)\/?>/.exec(list)?.[1] ?? ""
@@ -670,7 +684,14 @@ function relisted(parts: Map<string, Uint8Array>, links: ReadonlyMap<string, Rel
       .map((sheet) => `<Relationship Id="${sheet.id}" Type="${sheet.type}" Target="/${sheet.target}"/>`)
       .join("")}</Relationships>`,
   )
-  return { links: new Map(sheets.map((sheet) => [sheet.id, sheet])), unnamed: new Set(lost.map((sheet) => sheet.name)) }
+  return {
+    links: new Map(sheets.map((sheet) => [sheet.id, sheet])),
+    unnamed: new Set(lost.map((sheet) => sheet.name)),
+    loose: loose.map(
+      (sheet) => first(parseXml(`<sheet name="${sheet.name}"/>`), "sheet")?.attributes.name ?? sheet.name,
+    ),
+    short: loose.length ? named.length < there.length + others : lost.length > 0,
+  }
 }
 
 const XML_LINKS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -1489,6 +1510,8 @@ function hwpFits(data: Uint8Array) {
     if (last.tag === HWPTAG_PARA_HEADER && inside > 0 && !HWP_PARAGRAPH.has(record.tag)) return false
     if (record.tag === HWPTAG_PARA_TEXT && last.tag !== HWPTAG_PARA_HEADER && last.tag !== HWPTAG_PARA_TEXT)
       return false
+    // Its paragraph ends where it does, or two have run together, and none of its letters is nothing or half of one.
+    if (record.tag === HWPTAG_PARA_TEXT && /[\0\ufffd]|\r[^]/.test(hwpLetters(record.body))) return false
     last = record
   }
   return last.end === data.length
@@ -1538,17 +1561,18 @@ function* hwpRecords(data: Uint8Array) {
   }
 }
 
-// UTF-16 code units map one to one onto string characters, so controls can be skipped by position.
-function hwpText(body: Uint8Array) {
+/** The letters of a paragraph and the codes of its controls, without what those carry. */
+function hwpLetters(body: Uint8Array) {
+  // UTF-16 code units map one to one onto string characters, so controls can be skipped by position.
   const units = UTF16.decode(body.subarray(0, body.length - (body.length % 2)))
   const output: string[] = []
-  for (let position = 0; position < units.length; ) {
-    const code = units.charCodeAt(position)
-    output.push(code >= 32 ? units[position] : (HWP_CHARACTERS.get(code) ?? ""))
-    position += HWP_EXTENDED.has(code) ? 8 : 1
-  }
+  for (let position = 0; position < units.length; position += HWP_EXTENDED.has(units.charCodeAt(position)) ? 8 : 1)
+    output.push(units[position])
   return output.join("")
 }
+
+const hwpText = (body: Uint8Array) =>
+  hwpLetters(body).replace(/[\0-\x1f]/g, (control) => HWP_CHARACTERS.get(control.charCodeAt(0)) ?? "")
 
 // Word 97-2003: the piece table in the table stream maps the main text's characters into WordDocument.
 

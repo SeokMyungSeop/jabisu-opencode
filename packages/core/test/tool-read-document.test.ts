@@ -1002,6 +1002,58 @@ describe("ReadTool documents", () => {
     await expect(read(none)).rejects.toMatchObject({ kind: "damaged", message: expect.stringContaining("끊겼거나") })
   })
 
+  test("gives no table the name of a chart that is a sheet of its own when a broken download lost which is which", async () => {
+    const parts = book({
+      "앞 & 뒤": sheetOf(`<row r="1"><c r="A1"><v>1</v></c></row>`),
+      그림표: undefined,
+      수량: sheetOf(`<row r="1"><c r="A1"><v>2</v></c></row>`),
+    })
+    const file = zip({
+      "xl/worksheets/sheet1.xml": parts["xl/worksheets/sheet1.xml"],
+      "xl/worksheets/sheet2.xml": parts["xl/worksheets/sheet3.xml"],
+      "xl/chartsheets/sheet1.xml": `<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>`,
+      "xl/workbook.xml": parts["xl/workbook.xml"].replace("앞 & 뒤", "앞 &amp; 뒤"),
+      "xl/_rels/workbook.xml.rels": relations([
+        ["worksheet", "worksheets/sheet1.xml"],
+        ["chartsheet", "chartsheets/sheet1.xml"],
+        ["worksheet", "worksheets/sheet2.xml"],
+      ]),
+      "[Content_Types].xml": parts["[Content_Types].xml"],
+    })
+    const read = (name: string, from = file) => DocumentText.text("sheet", from.subarray(0, from.indexOf(name) - 30))
+    const left = (names: string) =>
+      `(시트 목록에 차례대로 적혀 있던 이름: ${names}. 차트만 든 시트처럼 표가 아닌 시트의 이름도 섞여 있을 수 있어서, 어느 이름이 어느 시트의 것인지는 알 수 없어요.)`
+    const numbered = [`## 시트: 시트 1\n${UNNAMED}\n1`, `## 시트: 시트 2\n${UNNAMED}\n2`]
+
+    expect((await read("[Content_Types].xml")).match(/^## .*|^\d$/gm)).toEqual([
+      "## 시트: 앞 & 뒤",
+      "1",
+      "## 시트: 그림표",
+      "## 시트: 수량",
+      "2",
+    ])
+    // The list is whole, so no sheet is missing from it.
+    expect(await read("xl/_rels/workbook.xml.rels")).toBe(
+      [CUT, ...numbered, left("「앞 & 뒤」, 「그림표」, 「수량」"), CUT].join("\n\n"),
+    )
+    expect(await read("xl/workbook.xml")).toBe([CUT, ...numbered, UNLISTED, CUT].join("\n\n"))
+
+    // One with styles it does not have is opened a second time, from what it had at first.
+    const styles = `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`
+    const twice = zip({
+      "[Content_Types].xml": parts["[Content_Types].xml"].replace("</Types>", styles),
+      "xl/workbook.xml": parts["xl/workbook.xml"],
+      "xl/_rels/workbook.xml.rels": rels({ rId1: "worksheets/sheet1.xml", rId3: "worksheets/sheet2.xml" }, "worksheet"),
+      "xl/worksheets/sheet1.xml": parts["xl/worksheets/sheet1.xml"],
+      "xl/worksheets/sheet2.xml": parts["xl/worksheets/sheet3.xml"],
+      "xl/chartsheets/sheet1.xml": "<chartsheet/>",
+      "docProps/app.xml": "<Properties/>",
+    })
+    expect(await read("docProps/app.xml", twice)).toBe(
+      [CUT, "## 시트: 앞 & 뒤\n1", "## 시트: 수량\n2", left("「그림표」"), CUT].join("\n\n"),
+    )
+  })
+
   // Excel puts the list of texts after the sheets, so that is what a broken download loses first.
   test("keeps the rows whose texts are left of a workbook that lost the list of them", async () => {
     const entries = book({
@@ -1206,8 +1258,19 @@ describe("ReadTool documents", () => {
       (body: Buffer) => change(body, paragraph + 1, 0x0c),
       (body: Buffer) => change(body, paragraph + 26, 0x50),
       (body: Buffer) => change(body, paragraph, 0x52),
+      // Two paragraphs run together in one, and a letter that is nothing or half of one.
+      (body: Buffer) => change(body, paragraph - 6, 0x0d),
+      (body: Buffer) => change(body, paragraph - 6, 0),
+      (body: Buffer) => change(body, paragraph - 5, 0xd8),
     ])
       expect(await told((body) => deflateRawSync(damage(body)))).toEqual([true, true])
+    // What a control carries is no letter, whatever it is.
+    const carried = Buffer.concat([utf16("가"), u16(9, 0x0d, 0, 0xd800, 0, 0, 0, 9), utf16("나")])
+    const file = compound({
+      "/FileHeader": hwpHeader(1),
+      "/BodyText/Section0": deflateRawSync(hwpParagraph(0, carried)),
+    })
+    expect(await DocumentText.text("hwp", file)).toBe("가\t나")
   })
 
   test("tells no damage of a sound HWP document, however its sections are packed", async () => {
