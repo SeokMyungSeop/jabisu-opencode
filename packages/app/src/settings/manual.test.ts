@@ -424,7 +424,7 @@ test("the manual knows what the last update brought", () => {
   // A scan is looked at whatever its length, but not one with letters laid over it, nor by a model that takes in little.
   expect(lines("documents.md").find((said) => said.includes("글자가 없는 스캔은"))).toMatch(
     new RegExp(
-      `글자가 없는 스캔은 ${pages}쪽이 넘어도 통째로 봐요\\..*한 번에 받는 양이 적은 AI는 쪽이 많은 스캔을 못 보니.*글자를 입힌 스캔.*${pages}쪽이 넘으면 글로 읽어요`,
+      `글자가 없는 스캔은 ${pages}쪽이 넘어도 통째로 봐요\\..*수백 쪽이면 한 번에 못 보니.*글자를 입힌 스캔.*${pages}쪽이 넘으면 글로 읽어요`,
     ),
   )
   const charts = line("SKILL.md", "PDF 속 그림·도표나 스캔한 PDF도 보나")
