@@ -90,7 +90,7 @@ const attachmentContent = (file: FileAttachment): ContentPart[] => {
   if (file.source.type !== "inline") return []
   return [
     Message.text(
-      `ERROR: Cannot read "${file.name ?? "the attached file"}": what is in it is not the PDF or picture its name says. It may be locked by the document security (문서 보안, DRM) of an office, or damaged. Inform the user.`,
+      `ERROR: Cannot read "${file.name ?? "the attached file"}": what is in it is not a PDF, PNG, JPEG, GIF or WebP file, whatever its name says. It may be a picture of another kind (BMP, HEIC), which can be saved as PNG or JPEG, or locked by the document security (문서 보안, DRM) of an office, or damaged. Inform the user.`,
     ),
   ]
 }

@@ -64,9 +64,9 @@ export const keep = (fs: FSUtil.Interface, folder: string) =>
       const file = path.join(folder, `chat-${mark(owner)}`, `${mark(text)}.txt`)
       // Windows PowerShell reads a file as UTF-8 only by this mark.
       const bytes = Buffer.from(`\ufeff${text}`)
-      const there = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined))
+      const there = yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => undefined))
       // A program of another conversation may be going through it just now, so it is not written anew.
-      if (Number(there?.size) === bytes.length) {
+      if (there && bytes.equals(there)) {
         const now = new Date(yield* Clock.currentTimeMillis)
         yield* fs.utimes(file, now, now)
         return file
@@ -76,6 +76,9 @@ export const keep = (fs: FSUtil.Interface, folder: string) =>
     },
     Effect.orElseSucceed(() => undefined),
   )
+
+/** What the read tool begins with when a model is to look at a PDF itself. */
+export const READ = "PDF read successfully"
 
 /** Where a text is, with what a program needs to know to read it. */
 export const told = (file: string) => `${file} (UTF-8 with a byte order mark: encoding="utf-8-sig" in Python)`

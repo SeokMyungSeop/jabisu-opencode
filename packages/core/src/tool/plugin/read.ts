@@ -220,7 +220,7 @@ export const toModelContent = (path: string, offset: number | undefined, output:
       {
         type: "text",
         text:
-          (output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully") +
+          (output.mime === "application/pdf" ? ReadCopy.READ : "Image read successfully") +
           (output.copy === undefined ? "" : `\n[${ReadCopy.beside(output.copy)}]`),
       },
       {
