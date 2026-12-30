@@ -31,7 +31,19 @@ test.each([
   { answer: "no folder", documents: undefined, folder: root },
   { answer: "an empty name", documents: "", folder: root },
   { answer: "a folder that is not there", documents: path.join(root, "away", "documents"), folder: root },
-])("gives the documents folder or the home when the system names $answer", ({ documents, folder }) => {
+])("gives the documents folder or the home when the system names $answer", async ({ documents, folder }) => {
   answered = documents
-  expect(userFolder("documents")).toBe(folder)
+  expect(await userFolder("documents")).toBe(folder)
+})
+
+test("does not block the main process while it looks", async () => {
+  answered = documents
+  let looking = true
+  const folder = userFolder("documents").finally(() => (looking = false))
+
+  // Only a look that already ended, so one that blocked, answers before the event loop turns.
+  for (let turn = 0; turn < 20; turn++) await null
+
+  expect(looking).toBe(true)
+  expect(await folder).toBe(documents)
 })

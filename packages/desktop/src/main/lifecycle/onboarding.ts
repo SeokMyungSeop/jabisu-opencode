@@ -50,7 +50,7 @@ export const finishFirstLaunchOnboarding = Effect.fn("Onboarding.finish")(functi
   const path = yield* Path.Path
 
   const defaultProject = createDefaultProject
-    ? path.join(userFolder("documents"), nativeT("desktop.onboarding.defaultProject"))
+    ? path.join(yield* Effect.promise(() => userFolder("documents")), nativeT("desktop.onboarding.defaultProject"))
     : null
 
   if (defaultProject) yield* fs.makeDirectory(defaultProject, { recursive: true })

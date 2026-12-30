@@ -144,6 +144,8 @@ function startNetLog(path: Path.Path) {
 
 function exportDebugLogsEffect(fs: FileSystem.FileSystem, path: Path.Path) {
   return Effect.gen(function* () {
+    const downloads = yield* Effect.promise(() => userFolder("downloads"))
+    const output = path.join(downloads, `opencode-debug-${stamp()}.zip`)
     const restartNetLog = netLog.currentlyLogging
 
     if (restartNetLog) {
@@ -151,8 +153,6 @@ function exportDebugLogsEffect(fs: FileSystem.FileSystem, path: Path.Path) {
         Effect.catch((error) => scoped("network", Effect.logWarning("failed to stop net log", { error }))),
       )
     }
-
-    const output = path.join(userFolder("downloads"), `opencode-debug-${stamp()}.zip`)
 
     return yield* Effect.gen(function* () {
       yield* Effect.logInfo("exporting debug logs", { output })

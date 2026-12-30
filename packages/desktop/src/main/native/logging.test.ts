@@ -9,6 +9,8 @@ const root = mkdtempSync(path.join(tmpdir(), "desktop-logging-"))
 
 const shown: string[] = []
 
+const steps: string[] = []
+
 // The export collects the server's logs from here, never from the real data folder.
 const data = process.env.XDG_DATA_HOME
 
@@ -22,18 +24,33 @@ afterAll(() => {
 })
 
 await mock.module("electron", () => {
+  const netLog = {
+    currentlyLogging: true,
+    stopLogging: async () => {
+      netLog.currentlyLogging = false
+      steps.push("stop the net log")
+    },
+    startLogging: async () => {
+      netLog.currentlyLogging = true
+      steps.push("start the net log")
+    },
+  }
+
   const electron = {
     app: {
       isPackaged: true,
       getName: () => "test",
       getVersion: () => "0.0.0",
       getPath: (name: string) => {
-        if (name === "downloads") throw new Error("Failed to get 'downloads' path")
+        if (name === "downloads") {
+          steps.push("look for the folder")
+          throw new Error("Failed to get 'downloads' path")
+        }
 
         return name === "home" ? root : path.join(root, name)
       },
     },
-    netLog: { currentlyLogging: false },
+    netLog,
     shell: { showItemInFolder: (file: string) => void shown.push(file) },
     crashReporter: {},
   }
@@ -58,4 +75,6 @@ test("the debug logs are exported to the home while the downloads folder cannot 
   expect(path.dirname(output)).toBe(root)
   expect(existsSync(output)).toBe(true)
   expect(shown).toEqual([output])
+  // The folder can take a while to answer, and the net log would miss that while.
+  expect(steps).toEqual(["look for the folder", "stop the net log", "start the net log"])
 })

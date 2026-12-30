@@ -13,7 +13,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
 
       if (!window) return null
       const image = await window.webContents.capturePage()
-      const folder = path.join(userFolder("pictures"), "자비수 오류 캡처")
+      const folder = path.join(await userFolder("pictures"), "자비수 오류 캡처")
       const file = path.join(folder, `오류-${stamp(new Date())}.png`)
 
       const png = image.toPNG()

@@ -35,7 +35,7 @@ export default {
     "Saves a screenshot of this window and opens a report form in the browser. Nothing is sent until you submit it.",
   "capture.saved": "Screenshot saved",
   "capture.attach":
-    "Saved as {{name}} in Pictures › 자비수 오류 캡처 and copied to the clipboard. Attach it in the form's Screenshot question if you want to; it shows the conversation, so check it first. Uploading a file records your Google account's name and email.",
+    "Saved to {{file}} and copied to the clipboard. Attach it in the form's Screenshot question if you want to; it shows the conversation, so check it first. Uploading a file records your Google account's name and email.",
   "capture.folder": "Show in folder",
   "capture.close": "Close",
   "command.group": "Help",
