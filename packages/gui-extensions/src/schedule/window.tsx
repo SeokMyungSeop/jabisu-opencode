@@ -357,7 +357,7 @@ function RunRow(props: {
           class="font-[600]"
           classList={{
             "text-text-strong": props.run.outcome !== "failed",
-            "text-text-critical-base": props.run.outcome === "failed",
+            "text-v2-state-fg-danger": props.run.outcome === "failed",
           }}
         >
           {t(`outcome.${props.run.outcome}`)}

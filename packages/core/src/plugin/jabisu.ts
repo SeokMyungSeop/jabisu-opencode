@@ -550,6 +550,15 @@ export const Plugin = define({
           Effect.map((session) => session.model),
           Effect.orElseSucceed(() => undefined),
         ),
+      title: (model) =>
+        Effect.all([ctx.model.list(), ctx.provider.list()]).pipe(
+          Effect.map(([{ data: models }, { data: providers }]) => {
+            const own = models.find((item) => item.providerID === model.providerID && item.id === model.id)
+            const provider = providers.find((item) => item.id === model.providerID)
+            return ScheduleTool.title(model, own && provider && { name: own.name, provider: provider.name }, models)
+          }),
+          Effect.orElseSucceed(() => ScheduleTool.title(model, undefined)),
+        ),
       refused: (providerID) =>
         providerID === FreeConsole.ID
           ? "무료 콘솔은 여럿이 함께 쓰는 곳이라 저절로 되풀이하는 일은 맡길 수 없어요. 「알려 주기」는 할 수 있고, 일을 맡기려면 다른 AI를 연결해 주세요. (The free console may not run schedules; offer kind remind, or another provider.)"

@@ -81,10 +81,11 @@ export function migrate(db: WorkDatabase) {
           )`,
         )
       // Version 3 took a PDF whose Korean font is not in it for a scan, or left those letters out of what else it says
-      // without a word, and refused a workbook that was cut short. A PDF is found by what it had until it is read.
+      // without a word, and refused a workbook that was cut short. Of a workbook that it read, it had days of the week
+      // as (aaa) and some dates as plain numbers. Each is found by what it had until it is read.
       db.run(
         `update files set text_state = 'pending', text_reason = null
-         where text_state = 'unreadable' or (ext = 'pdf' and text_state = 'ready')`,
+         where text_state = 'unreadable' or (ext in ('pdf', 'xls', 'xlsx') and text_state = 'ready')`,
       )
       db.run("insert or replace into meta (key, value) values ('version', ?)", String(VERSION))
     })

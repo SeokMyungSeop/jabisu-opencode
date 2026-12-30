@@ -57,19 +57,11 @@ const known = Effect.fnUntraced(function* (deps: Dependencies) {
   const offered = deps.offered && (yield* deps.offered)
   const called = deps.called && (yield* deps.called)
   const now = offered && new Set(offered.map(key))
-  // The app leaves this mark out of the names it shows as well.
-  const plain = (name: string) => name.replace("(latest)", "").trim()
 
   return {
     // The free console is shared by everyone, so nothing may come round on it by itself.
     usable: (item: Ref) => item.providerID !== FreeConsole.ID && (now?.has(key(item)) ?? true),
-    name: (item: Ref) => {
-      const own = called?.(item)
-      if (!own) return ScheduleTool.named(item.id)
-      const name = plain(own.name)
-      const twin = offered?.some((other) => other.providerID !== item.providerID && plain(other.name) === name)
-      return twin ? `${name} (${own.provider})` : name
-    },
+    name: (item: Ref) => ScheduleTool.title(item, called?.(item), offered),
   }
 })
 

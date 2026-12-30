@@ -12,11 +12,15 @@ import { ScheduleWhen } from "./when.js"
 
 type Context = Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
 
+type Ref = { readonly providerID: string; readonly id: string }
+
 export interface Dependencies {
   readonly store: () => ScheduleStore.Store | undefined
   readonly directory: string
   /** The model the conversation uses now. */
   readonly model: (context: Context) => Effect.Effect<ScheduleStore.Schedule["model"]>
+  /** What the person knows a model by, as the 「예약」 window shows it. */
+  readonly title: (model: Ref) => Effect.Effect<string>
   /** A provider whose models may not work on a schedule, with the reason; the free console is shared by everyone. */
   readonly refused: (providerID: string) => string | undefined
   /** Shows the person the card; fails when they do not want it. */
@@ -115,11 +119,29 @@ export function problem(input: Pick<typeof AddInput.Type, "name" | "text" | "whe
 const OTHER_AI =
   "예약에 쓸 AI를 바꿔 달라고 할 때만 알린다: 대화에서는 바꿀 수 없다. 예약을 새로 만들거나 지우지 말고, 왼쪽 목록의 「예약」에서 그 예약의 「고치기」를 누르고 「쓸 AI」를 바꾼 뒤 「저장」을 누르라고 알려 준다."
 
-/** An AI by its own name, without that of its maker before it. */
-export const named = (model: string) => model.replace(/^.*\//, "")
+/**
+ * What a person knows an AI by: its name, with its service's where another that can be used has the same one, or its own
+ * part of its id where it has no name.
+ */
+export function title(
+  item: Ref,
+  own: { readonly name: string; readonly provider: string } | undefined,
+  offered: readonly (Ref & { readonly name: string })[] = [],
+) {
+  if (!own) return item.id.replace(/^.*\//, "")
+  // The app leaves this mark out of the names it shows as well.
+  const plain = (name: string) => name.replace("(latest)", "").trim()
+  const name = plain(own.name)
+  const twin = offered.some((other) => other.providerID !== item.providerID && plain(other.name) === name)
+  return twin ? `${name} (${own.provider})` : name
+}
 
 /** What a person is shown of a schedule before it is kept, changed or removed. */
-const cardOf = (schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failures" | "created">, now: Date): Card => {
+const cardOf = (
+  schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failures" | "created">,
+  now: Date,
+  model: string | undefined,
+): Card => {
   const next = ScheduleWhen.next(schedule.when, now)
   return {
     name: schedule.name,
@@ -128,13 +150,19 @@ const cardOf = (schedule: Omit<ScheduleStore.Schedule, "id" | "status" | "failur
     first: next ? ScheduleWhen.sayDate(next, now) : "이미 지남",
     text: schedule.text,
     perDay: ScheduleWhen.perDay(schedule.when),
-    ...(schedule.model ? { model: named(schedule.model.id) } : {}),
+    ...(model ? { model } : {}),
     ...(schedule.kind === "work" ? { room: path.basename(schedule.directory) } : {}),
     services: schedule.services,
   }
 }
 
 export function tools(deps: Dependencies) {
+  const ask = (action: Action, schedule: Parameters<typeof cardOf>[0], now: Date, context: Context) =>
+    Effect.gen(function* () {
+      const model = schedule.model && (yield* deps.title(schedule.model))
+      yield* deps.ask(action, cardOf(schedule, now, model), context)
+    })
+
   const within = <A>(body: (store: ScheduleStore.Store) => Effect.Effect<A, ToolFailure>) =>
     Effect.suspend(() => {
       const store = deps.store()
@@ -174,7 +202,7 @@ export function tools(deps: Dependencies) {
           services: input.services ?? [],
         }
 
-        yield* deps.ask("schedule_add", cardOf(made, now), context)
+        yield* ask("schedule_add", made, now, context)
 
         return yield* within((store) =>
           Effect.sync(() => {
@@ -262,7 +290,7 @@ export function tools(deps: Dependencies) {
 
           switch (input.action) {
             case "remove":
-              yield* deps.ask("schedule_remove", cardOf(schedule, now), context)
+              yield* ask("schedule_remove", schedule, now, context)
               if (working) store.wish(schedule.id, "stop")
               store.remove(schedule.id)
               return done("removed", `「${schedule.name}」 예약을 지웠다. 만든 대화와 파일은 그대로 있다.`)
@@ -287,7 +315,7 @@ export function tools(deps: Dependencies) {
               if (wrong) return yield* new ToolFailure({ message: wrong })
               // Another name changes nothing of what is done.
               if (input.text !== undefined || input.when !== undefined)
-                yield* deps.ask("schedule_change", cardOf({ ...schedule, ...next }, now), context)
+                yield* ask("schedule_change", { ...schedule, ...next }, now, context)
               const changed = store.change(
                 schedule.id,
                 {

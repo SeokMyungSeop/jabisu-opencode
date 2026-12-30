@@ -306,6 +306,17 @@ story("shows what each schedule did, and does what is pressed", async ({ page })
   await page.getByRole("button", { name: /아주 긴 이름/ }).click()
   await expect(page.getByRole("status")).toContainText("잔액이 모자라요")
   await expect(detail.getByText("묻지 않고 쓸 서비스")).toHaveCount(0)
+  // A failure is told in red among what came of the runs.
+  const failed = detail.getByText("실패", { exact: true })
+  const [danger, plain] = await failed.evaluate((element) => {
+    const mark = element.parentElement!.appendChild(document.createElement("i"))
+    mark.style.color = "var(--v2-state-fg-danger)"
+    const colors = [getComputedStyle(mark).color, getComputedStyle(element.parentElement!).color]
+    mark.remove()
+    return colors
+  })
+  expect(danger).not.toBe(plain)
+  await expect(failed).toHaveCSS("color", danger!)
   await page.getByRole("button", { name: "다시 시작" }).click()
   await expect(pressed).toHaveText('act "sch_3" resume')
   await expect(page.getByText("★", { exact: false })).toHaveCount(0)

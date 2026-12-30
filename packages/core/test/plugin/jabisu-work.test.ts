@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect } from "effect"
+import { utils, write as writeWorkbook } from "xlsx"
 import { openWorkDatabase } from "#jabisu-work-database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { WorkCard } from "@opencode/core/plugin/jabisu/work/card-tool"
@@ -158,6 +159,31 @@ describe("WorkIndex", () => {
       yield* indexAll(db)
       expect([search("무지개다리"), search("Budget")]).toEqual([["계획.pdf"], ["계획.pdf", "잡힌 것.pdf"]])
       expect(WorkIndex.stats(db)).toMatchObject([{ ready: 2, pending: 0 }])
+    }),
+  )
+
+  it.live("reads again a workbook of which an older index had the days of the week as (aaa)", () =>
+    Effect.gen(function* () {
+      const { folder, db } = yield* setup
+      const search = (word: string) => names(WorkIndex.search(db, { words: [word], where: "content", limit: 10 }))
+      const sheet = utils.aoa_to_sheet([["교육 날짜"], [46204]])
+      sheet.A2.z = "yyyy-mm-dd(aaa)"
+      const book = { SheetNames: ["교육"], Sheets: { 교육: sheet } }
+      yield* Effect.promise(async () => {
+        await fs.writeFile(path.join(folder, "교육.xlsx"), writeWorkbook(book, { type: "buffer", bookType: "xlsx" }))
+        await fs.writeFile(path.join(folder, "교육.xls"), writeWorkbook(book, { type: "buffer", bookType: "biff8" }))
+      })
+      yield* write(path.join(folder, "메모.txt"), "2026-07-01(aaa)")
+      yield* WorkIndex.scan(db, folder)
+      yield* indexAll(db)
+      expect(search("07-01(수)")).toEqual(["교육.xls", "교육.xlsx"])
+
+      db.run("update texts set body = '교육 날짜 2026-07-01(aaa)'")
+      db.run("update meta set value = '3' where key = 'version'")
+      WorkIndex.migrate(db)
+      expect(search("07-01(aaa)")).toHaveLength(3)
+      yield* indexAll(db)
+      expect([search("07-01(수)"), search("07-01(aaa)")]).toEqual([["교육.xls", "교육.xlsx"], ["메모.txt"]])
     }),
   )
 

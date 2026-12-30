@@ -145,9 +145,11 @@ function translate(code: string): Known {
     else sections[sections.length - 1].push(token)
   const dates = sections.map((tokens) => tokens.some((token) => DATE_PART.test(token)))
   // Excel takes no format with parts of a date and places for digits together, as in 0cm or USD #,##0, and SheetJS would
-  // write a part of a date beside the number, as if it were more digits.
-  if (sections.some((tokens, index) => dates[index] && tokens.some((token) => /^[0#?]$/.test(token))))
-    return { code: "General", dated: false }
+  // write a part of a date beside the number, as if it were more digits. One with a year, as in yyyy-mm-dd 00:00, was
+  // meant for a date all the same.
+  const mixed = sections.filter((tokens, index) => dates[index] && tokens.some((token) => /^[0#?]$/.test(token)))
+  if (mixed.some((tokens) => tokens.some((token) => /^y{2,}$/i.test(token)))) return { code: DATE_TIME, dated: true }
+  if (mixed.length) return { code: "General", dated: false }
   // With no place for the number a word alone, such as 숫자, would hide it, and was likely not meant to.
   if (sections.length === 1 && !dates[0] && !/[#0?@]|general|g\/표준|\[[<=>]/i.test(code)) return { code, dated: false }
   const written = sections.map((tokens, index) => (dates[index] ? dateSection(tokens) : numberSection(tokens)))

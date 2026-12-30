@@ -1451,10 +1451,12 @@ describe("the tools", () => {
     const global = { data: path.join(root, "data"), config: path.join(root, "config") }
     const cards: (ScheduleTool.Card & { action: ScheduleTool.Action })[] = []
     let agrees = true
+    let providerID = "free"
     const tools = ScheduleTool.tools({
       store: () => ScheduleStore.open(global),
       directory: root,
-      model: () => Effect.succeed({ providerID: "free", id: "m" }),
+      model: () => Effect.succeed({ providerID, id: "maker/m" }),
+      title: (model) => Effect.succeed(`${model.providerID}의 ${model.id}`),
       refused: (provider) => (provider === "free" ? "무료로는 안 돼요" : undefined),
       ask: (action, card) =>
         Effect.suspend(() => {
@@ -1478,6 +1480,10 @@ describe("the tools", () => {
       ...{ action: "schedule_add", name: "알림", when: "1시간마다", perDay: 24, text: "물 마시기" },
     })
     agrees = false
+    // The AI is on the card by the name that the window has for it.
+    providerID = "paid"
+    expect((await run({ kind: "work" }))._tag).toBe("Failure")
+    expect(cards.map((card) => card.model)).toEqual([undefined, "paid의 maker/m"])
     expect((await run({ name: "안 함" }))._tag).toBe("Failure")
     const store = ScheduleStore.open(global)!
     expect(store.list().map((item) => item.name)).toEqual(["알림"])
@@ -1514,6 +1520,15 @@ describe("the tools", () => {
   })
 })
 
+test("calls an AI by its name, with its service's only where another has the same", () => {
+  const own = { name: "Flash (latest)", provider: "하나" }
+  const item = { providerID: "one", id: "maker/flash" }
+  const same = { providerID: "two", id: "flash", name: "Flash" }
+  expect(ScheduleTool.title(item, own, [{ ...item, name: own.name }])).toBe("Flash")
+  expect(ScheduleTool.title(item, own, [{ ...item, name: own.name }, same])).toBe("Flash (하나)")
+  expect(ScheduleTool.title(item, undefined, [same])).toBe("flash")
+})
+
 describe("the list of schedules", () => {
   test("tells the model and the window what may go out unasked, and that there is none", async () => {
     const root = folder()
@@ -1522,6 +1537,7 @@ describe("the list of schedules", () => {
       store: () => ScheduleStore.open(global),
       directory: root,
       model: () => Effect.succeed(undefined),
+      title: () => Effect.succeed(""),
       refused: () => undefined,
       ask: () => Effect.void,
     })

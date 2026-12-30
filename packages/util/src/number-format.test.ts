@@ -66,6 +66,9 @@ describe("NumberFormat.write", () => {
     ["#,##0m;-#,##0m", -1234567, "-1234567"],
     ["0.0;[Red]-0.0m", 5.25, "5.25"],
     ["USD #,##0", 12, "12"],
+    // A date with places for digits where its time should be, which a program that writes a workbook may leave.
+    ["yyyy-mm-dd 00:00", time, "2026-07-01 14:24"],
+    ["yyyy.mm.dd 00:00:00", day, "2026-07-01 0:00"],
   ] as const)("writes %s of %d as Excel does", (code, value, text) => {
     expect(NumberFormat.write(code, value)).toBe(text)
     expect(NumberFormat.misread(code)).toBe(true)
