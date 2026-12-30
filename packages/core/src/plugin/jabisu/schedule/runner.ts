@@ -4,7 +4,7 @@ import type { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { Clock, Effect } from "effect"
 import { constants, type Stats } from "node:fs"
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "path"
 import type { Instance } from "../../../instance/service.js"
 import { Location } from "../../../location.js"
@@ -73,16 +73,20 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
   const missed = new Map<string, number>()
 
   yield* Effect.addFinalizer(() => Effect.sync(() => store.close()))
-  // A run this process's number is on was left by an earlier one that had the same. What it changed can still be put back.
-  for (const run of store.abandoned(yield* Clock.currentTimeMillis, (pid) => pid !== process.pid && running(pid))) {
-    const kept = path.join(folder(deps.global), String(run.id))
-    // What the command it was at brought and steers an AI would be followed by the next conversation there.
-    yield* Effect.promise(() => ScheduleBrought.recover(kept, run.directory).catch(() => undefined))
-    if (!(yield* Effect.promise(() => settle(kept, run.directory).catch(() => false)))) continue
-    const aside = yield* Effect.promise(() => ScheduleBrought.told(kept))
-    const note = [store.run(run.id)?.note, ...aside].filter(Boolean).join("\n")
-    store.record(run.id, { kept, ...(aside.length ? { note } : {}) })
-  }
+  /** Ends the runs of engines that are gone. What they changed can still be put back. */
+  const clear = Effect.fnUntraced(function* (alive: (pid: number) => boolean) {
+    for (const run of store.abandoned(yield* Clock.currentTimeMillis, alive)) {
+      const kept = path.join(folder(deps.global), String(run.id))
+      // What the command it was at brought and steers an AI would be followed by the next conversation there.
+      yield* Effect.promise(() => ScheduleBrought.recover(kept, run.directory).catch(() => undefined))
+      if (!(yield* Effect.promise(() => settle(kept, run.directory).catch(() => false)))) continue
+      const aside = yield* Effect.promise(() => ScheduleBrought.told(kept, run.directory))
+      const note = [store.run(run.id)?.note, ...aside].filter(Boolean).join("\n")
+      store.record(run.id, { kept, ...(aside.length ? { note } : {}) })
+    }
+  })
+  // A run this process's number is on was left by an earlier one that had the same.
+  yield* clear((pid) => pid !== process.pid && running(pid))
   yield* Effect.promise(() => forget(folder(deps.global)))
 
   /** Waits until a run may begin, and returns its schedule as it is by then; nothing when it is no longer to be done. */
@@ -142,6 +146,8 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
     })
 
   yield* Effect.gen(function* () {
+    // Another engine beside this one may end while this one goes on.
+    yield* clear((pid) => pid === process.pid || running(pid))
     const at = yield* Clock.currentTimeMillis
 
     for (const id of store.wanted()) {
@@ -346,7 +352,7 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   )
 
   store.record(run, { cost: [...(info ? [info] : []), ...helpers].reduce((sum, item) => sum + item.cost, 0) })
-  const aside = yield* Effect.promise(() => ScheduleBrought.told(alone.folder, alone))
+  const aside = yield* Effect.promise(() => ScheduleBrought.told(alone.folder, alone.directory, alone))
   const kept = yield* Effect.promise(() => settle(alone.folder, alone.directory).catch(() => alone.kept.size > 0))
   if (kept) store.record(run, { kept: alone.folder })
   const lost = yield* Effect.promise(() => losses(alone).catch(() => undefined))
@@ -667,7 +673,9 @@ async function strayed(alone: ScheduleAlone.Alone) {
         : (hook || birthtimeMs < began) && ctimeMs >= began
       if (touched) found.push(item.file)
     }
-  const changed = [...found, ...gone].filter((file) => !own(file) && !kept(file))
+  const changed = [...found, ...gone].filter(
+    (file) => !own(file) && !kept(file) && !ScheduleBrought.returned(alone, file),
+  )
   if (!changed.length) return undefined
   const places = new Set(
     changed
@@ -780,8 +788,13 @@ async function exchange(kept: string, directory: string, file: string, again: bo
   const beside = `${now}.자비수-되돌리기`
   await mkdir(path.dirname(now), { recursive: true })
   await copyFile(path.join(kept, from, file), beside)
+  // Windows lets nothing take the place of a file marked as only for reading, so the mark is off for that moment.
+  const mode = (await stat(now).catch(() => undefined))?.mode
+  const marked = mode !== undefined && !(mode & 0o200)
+  if (marked) await Promise.all([chmod(beside, mode), chmod(now, mode | 0o200)])
   await rename(beside, now).catch(async (error: unknown) => {
     await rm(beside, { force: true })
+    if (marked) await chmod(now, mode)
     throw error
   })
 }

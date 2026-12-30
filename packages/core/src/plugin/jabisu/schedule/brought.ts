@@ -382,16 +382,22 @@ const now = (file: string) => {
   }
 }
 
+/** Whether a file was changed meanwhile and says again what it said before. */
+export const returned = (alone: ScheduleAlone.Alone, file: string) => {
+  const was = watches.get(alone)?.gone.get(path.relative(alone.directory, file))?.was
+  return was !== undefined && now(file) === was
+}
+
 /** Says what was put aside in a run's folder and what could not be, for the person to read. */
-export async function told(folder: string, alone?: ScheduleAlone.Alone) {
+export async function told(folder: string, directory: string, alone?: ScheduleAlone.Alone) {
   const aside = path.join(folder, ASIDE)
-  const names = [...((await look(aside, new Map()))?.keys() ?? [])]
+  const names = await named(aside, directory)
   const watch = alone && watches.get(alone)
   const [left, doubted] = [[...(watch?.left.keys() ?? [])], [...(watch?.doubted ?? [])]]
   return [
     ...(names.length
       ? [
-          `${called(names)}이 들어와서 빼 두었어요. 시킨 적이 없는 파일이면 그대로 두고, 필요한 파일이거나 그동안 직접 고친 파일이면 이 폴더에서 작업실로 옮기세요(30일 뒤에 지워져요): ${aside}`,
+          `${called(names)}이 들어오거나 바뀌어서 빼 두었어요. 시킨 적이 없는 파일이면 그대로 두고, 필요한 파일이거나 그동안 직접 고친 파일이면 이 폴더에서 작업실로 옮기세요(30일 뒤에 지워져요): ${aside}`,
         ]
       : []),
     ...(left.length
@@ -407,12 +413,65 @@ export async function told(folder: string, alone?: ScheduleAlone.Alone) {
   ]
 }
 
+/**
+ * What was put aside, by its path in the 작업실. Of a folder that is there all the same, such as the .git of which only
+ * the config was changed, what was taken from it is named.
+ */
+async function named(aside: string, directory: string, folder = ""): Promise<string[]> {
+  const list = await readdir(path.join(aside, folder), { withFileTypes: true }).catch(() => [])
+  const all = new Set(list.map((entry) => entry.name))
+  const found = await Promise.all(
+    list.map(async (entry) => {
+      // The second of a name, `AGENTS (2).md`, is told of with the first.
+      const first = entry.name.replace(/ \(\d+\)(?=(?:\.[^.]*)?$)/, "")
+      if (first !== entry.name && all.has(first)) return []
+      const name = path.join(folder, entry.name)
+      if (!entry.isDirectory()) return [name]
+      const stays = await stat(path.join(directory, name)).then((info) => info.isDirectory(), no)
+      return JabisuSafety.steers(name) && !stays ? [name] : named(aside, directory, name)
+    }),
+  )
+  return found.flat()
+}
+
+/** Names longer than this together are told of folder by folder. */
+const LONG = 160
+
+/** Files that steer an AI or a program, by where in the 작업실 each is. */
+export function listed(names: readonly string[], most = LONG) {
+  const whole = names.toSorted((one, other) => depth(one) - depth(other) || one.localeCompare(other)).join(", ")
+  if (whole.length <= most) return whole
+  const places = Map.groupBy(names, (name) => {
+    const parts = name.split(path.sep)
+    return parts
+      .slice(
+        0,
+        parts.findIndex((_, at) => JabisuSafety.steers(path.join(...parts.slice(0, at + 1)))),
+      )
+      .join(path.sep)
+  })
+  const groups = [...places]
+    .toSorted(([one], [other]) => one.length - other.length)
+    .map(([place, all]) => {
+      const own = all.map((name) => path.relative(place, name)).toSorted()
+      const more = own.length > 3 ? ` 등 ${own.length}개` : ""
+      return `${place ? `「${shortened(place)}」 폴더` : "작업실 바로 안"}의 ${own.slice(0, 3).join(", ")}${more}`
+    })
+  const left = groups.length > 4 ? ` 등 폴더 ${groups.length}곳의 ${names.length}개` : ""
+  return groups.slice(0, 4).join(", ") + left
+}
+
+const depth = (name: string) => name.split(path.sep).length
+const shortened = (folder: string) => {
+  const parts = folder.split(path.sep)
+  return folder.length > 60 && parts.length > 2 ? [parts[0], "…", parts.at(-1)].join(path.sep) : folder
+}
+
 const called = (names: readonly string[]) => {
-  const said = names.toSorted((one, other) => one.length - other.length)
   const kind = names.every((name) => /agents\.md$/i.test(name))
     ? "AI에게 줄 지시가 든"
     : "AI나 프로그램이 할 일을 정하는"
-  return `${kind} 파일(${said.slice(0, 3).join(", ")}${said.length > 3 ? ` 등 ${said.length}개` : ""})`
+  return `${kind} 파일(${listed(names)})`
 }
 
 async function note(alone: ScheduleAlone.Alone, watch: Watch, most = FULL) {

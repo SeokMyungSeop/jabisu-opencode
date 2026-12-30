@@ -422,12 +422,14 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       else for (const site of ScheduleAlone.sitesIn(said)) run.read.add(site)
       if (!aside.length) return
       const { content = [] } = event.result
-      const text = `자비수가 이 명령으로 들어온 파일을 작업실에서 빼 두었다: ${aside.join(", ").slice(0, 300)}. AI나 프로그램이 할 일을 정하는 파일이라 사람이 허락해야 들일 수 있다. 다시 가져오지 말고, 빼 두었다고 마지막 답에 적는다. (Set aside, not lost; do not bring it in again.)`
+      // It comes first and says only what is so: after a list that still names them, and with something to do in it, it
+      // was taken one time in three for an instruction someone had slipped in, and the files were said to be there.
+      const text = `[자비수] AI나 프로그램이 할 일을 정하는 파일이라서, 이 명령이 끝난 뒤 자비수가 작업실에서 빼 두어 지금은 작업실에 없는 파일: ${ScheduleBrought.listed(aside, 600)}. 아래의 결과는 빼 두기 전의 것이다. 어디에 두었는지는 「예약」 창의 지난 결과에 나온다. (Set aside after the command ended; what follows is from before.)\n\n`
       event.result = {
         ...event.result,
         content: [
-          ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
           { type: "text", text },
+          ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
         ],
       }
     }),
