@@ -2205,7 +2205,7 @@ describe("ReadTool documents", () => {
               `<w:document ${W}><w:body>${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`,
             ),
           }),
-          { copy: (_, text) => Effect.sync(() => (handed.push(text), "copy.txt")) },
+          { copy: (text) => Effect.sync(() => (handed.push(text), "copy.txt")) },
           page,
         )
       const long = "가나다 ".repeat(1_000).trim()
@@ -2230,6 +2230,39 @@ describe("ReadTool documents", () => {
       expect(media).toMatchObject({ type: "file", encoding: "base64", mime: "application/pdf" })
       expect(text).toMatchObject({ type: "text-page", document: "PDF", content: "## 쪽 1\nHello PDF" })
     }),
+  )
+
+  it.live(
+    "tells where the text of a long PDF is that a model takes in as it is, and hands it none it cannot open",
+    () =>
+      Effect.gen(function* () {
+        const handed: string[] = []
+        const read = (bytes: Uint8Array) =>
+          readDocument("record.pdf", bytes, {
+            pdfAsText: Effect.succeed(false),
+            copy: (text) => Effect.sync(() => (handed.push(text), "copy.txt")),
+          })
+        const drawn = (text: string) =>
+          Buffer.from(
+            PDF.toString().replace(PDF_TEXT, text).replace(`/Length ${PDF_TEXT.length}`, `/Length ${text.length}`),
+          )
+        const long = drawn(
+          `BT /F1 0.4 Tf 20 140 Td ${Array.from({ length: 250 }, (_, index) => `(Visit ${index + 1}) Tj 0 -0.5 Td`).join(" ")} ET`,
+        )
+
+        expect(yield* read(long)).toMatchObject({ type: "file", mime: "application/pdf", copy: "copy.txt" })
+        expect(handed.map((text) => text.match(/Visit \d+/g)?.length)).toEqual([250])
+        // A short one, and one of scans, of which the model sees more than is read here.
+        expect(yield* read(PDF)).not.toHaveProperty("copy")
+        const scan = yield* read(drawn("0 0 m 9 9 l S"))
+        expect(scan).toMatchObject({ type: "file", mime: "application/pdf" })
+        expect(scan).not.toHaveProperty("copy")
+        expect(handed).toHaveLength(1)
+
+        const cut = yield* Effect.flip(read(long.subarray(0, long.length * 0.7)))
+        expect(cut.message).toContain("cut short or damaged (끊겼거나 망가진 파일)")
+        expect(cut.message).toContain("downloaded or sent again")
+      }),
   )
 
   it.live("leaves other ZIP files to the binary check", () =>

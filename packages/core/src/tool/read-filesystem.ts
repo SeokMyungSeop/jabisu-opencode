@@ -92,6 +92,8 @@ export type PageInput = typeof PageInput.Type
 export const FileContent = Schema.Struct({
   type: Schema.Literal("file"),
   ...FileSystem.Content.fields,
+  /** Where the text of a long PDF is as a plain text file, for a program to go through. */
+  copy: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReadTool.FileContent" })
 export type FileContent = typeof FileContent.Type
 
@@ -127,7 +129,7 @@ export interface ReadOptions {
   /** A recording's transcript, for audio and video files; without it they read as other binary files do. */
   readonly transcript?: (path: AbsolutePath) => Effect.Effect<string, DocumentError>
   /** Puts a long document's text into a file of its own and says where, for a program cannot read the document. */
-  readonly copy?: (path: AbsolutePath, text: string) => Effect.Effect<string | undefined>
+  readonly copy?: (text: string) => Effect.Effect<string | undefined>
 }
 
 export interface Interface {
@@ -176,6 +178,8 @@ export const read = Effect.fn("ReadTool.read")(function* (
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)
+    const copy =
+      media === "application/pdf" && options.copy ? yield* pdfCopy(whole.bytes, resource, options.copy) : undefined
     return {
       type: "file" as const,
       uri: pathToFileURL(input).href,
@@ -183,6 +187,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
       content: Buffer.from(whole.bytes).toString("base64"),
       encoding: "base64" as const,
       mime: media,
+      ...(copy === undefined ? {} : { copy }),
     }
   }
 
@@ -334,19 +339,47 @@ const document = Effect.fnUntraced(function* (
   const content = yield* Effect.tryPromise({
     try: () => ReadDocument.text(format, bytes),
     catch: (cause) =>
-      new DocumentError({
-        resource,
-        reason:
-          cause instanceof DocumentText.Unreadable
-            ? cause.kind === "locked"
-              ? `${cause.message}; do not ask for the password, but say to save a copy without one in the program it was made with`
-              : cause.message
-            : `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
-      }),
+      cause instanceof DocumentText.Unreadable
+        ? unreadable(resource, cause)
+        : new DocumentError({
+            resource,
+            reason: `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
+          }),
   })
   const lines = content.split("\n")
-  const copy = lines.length > LONG_DOCUMENT_LINES && options.copy ? yield* options.copy(input, content) : undefined
+  const copy = lines.length > LONG_DOCUMENT_LINES && options.copy ? yield* options.copy(content) : undefined
   return yield* textDocument(input, resource, lines.flatMap(wrapped).join("\n"), label, page, copy)
+})
+
+const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
+  new DocumentError({
+    resource,
+    reason:
+      cause.kind === "locked"
+        ? `${cause.message}; do not ask for the password, but say to save a copy without one in the program it was made with`
+        : cause.message,
+  })
+
+/**
+ * Where the text of a long PDF is that the model takes in as it is, since it counts what it sees by eye. One that is
+ * locked or damaged is not for it to take in: its provider refuses the whole request, and the person gets no answer.
+ */
+const pdfCopy = Effect.fnUntraced(function* (
+  bytes: Uint8Array,
+  resource: string,
+  copy: NonNullable<ReadOptions["copy"]>,
+) {
+  const content = yield* Effect.tryPromise({
+    try: () => ReadDocument.text("pdf", bytes),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.catch((cause) =>
+      cause instanceof DocumentText.Unreadable && !(cause instanceof ReadDocument.Wordless)
+        ? Effect.fail(unreadable(resource, cause))
+        : Effect.succeed(""),
+    ),
+  )
+  return content.split("\n").length > LONG_DOCUMENT_LINES ? yield* copy(content) : undefined
 })
 
 /**
