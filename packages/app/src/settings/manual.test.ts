@@ -384,6 +384,14 @@ test("the manual knows what the last update brought", () => {
       /바로 못 보는 AI\(딥시크 등\)로 바꿔도, 그 PDF의 글을 읽어서.*그림과 사진은 보지 못해요/.test(said),
     ),
   ).toBe(true)
+  // A longer one is not shown to any model for the look of it, and people asked for its charts.
+  const pages = /const PAGES = (\d+)/.exec(read("packages/core/src/plugin/jabisu/pdf.ts"))?.[1]
+  expect(lines("documents.md").find((said) => said.includes(`PDF가 ${pages}쪽을 넘으면`))).toMatch(
+    /글로 읽어요\. .*도표·체크 표시는 보지 못하니, 볼 쪽만 뽑은 PDF를 새 대화에 붙이세요\..*스캔한 PDF는 .*통째로 보지만/,
+  )
+  expect(line("trouble.md", "PDF나 스캔한 문서를 못 읽는다")).toMatch(
+    new RegExp(`PDF가 ${pages}쪽을 넘으면 그 모델도 글만 읽으니, .*그 쪽만 뽑아 새 대화에 붙이게 한다`),
+  )
 
   // Told that a file was not read to its end, a model without the manual went through every folder it could reach, and
   // one with it told what helps in general without a look at the file that was there, or asked for the name it had just
