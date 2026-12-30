@@ -1,7 +1,8 @@
-import { app, clipboard, ClipboardItem } from "electron"
+import { clipboard, ClipboardItem } from "electron"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { MainSetup } from "../sdk/main"
+import { userFolder } from "../user-folder"
 import { Capture } from "./contract"
 import type definition from "./index"
 
@@ -12,7 +13,7 @@ const setup: MainSetup<typeof definition> = (ctx) => {
 
       if (!window) return null
       const image = await window.webContents.capturePage()
-      const folder = path.join(app.getPath("pictures"), "자비수 오류 캡처")
+      const folder = path.join(userFolder("pictures"), "자비수 오류 캡처")
       const file = path.join(folder, `오류-${stamp(new Date())}.png`)
 
       const png = image.toPNG()
