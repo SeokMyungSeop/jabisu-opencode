@@ -6,6 +6,7 @@ import { TestClock } from "effect/testing"
 import { HttpClient } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
+import { ConfigInstructionPlugin } from "@opencode/core/config/plugin/instruction"
 import { PluginInternal } from "@opencode/core/plugin/internal"
 import { JabisuPlugin } from "@opencode/core/plugin/jabisu"
 import { JabisuBundle } from "@opencode/core/plugin/jabisu/bundle"
@@ -17,6 +18,7 @@ import { JabisuMcp } from "@opencode/core/plugin/jabisu/mcp-switches"
 import { McpTurnOn } from "@opencode/core/plugin/jabisu/mcp-turn-on"
 import { Sketchy } from "@opencode/core/plugin/jabisu/sketchy"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
+import { ScheduleBrought } from "@opencode/core/plugin/jabisu/schedule/brought"
 import type { ScheduleTool } from "@opencode/core/plugin/jabisu/schedule/tool"
 import { SkillCatalog } from "@opencode/core/plugin/jabisu/skill-catalog"
 import { JabisuSafety } from "@opencode/core/plugin/jabisu/safety"
@@ -1127,6 +1129,7 @@ describe("JabisuPlugin work assistant", () => {
           const event: PermissionEvaluation = {
             ...{ sessionID: Session.ID.make(sessionID), action, resources: [resource], rules, effect },
             metadata: action === "shell" ? { command: resource, shell: "powershell" } : {},
+            source: { type: "tool", messageID: "msg", id: `call ${resource}` },
             attended: attended === true,
           }
           for (const callback of evaluate) yield* callback(event)
@@ -1170,6 +1173,10 @@ describe("JabisuPlugin work assistant", () => {
       // Where not all could be kept, it is asked about as any other.
       alone.large = "작업실이 너무 커서"
       expect(yield* decide("ses_scheduled", "shell", "Set-Content 원래.txt x")).toBe("ask a person")
+      // What the person let go on is theirs, also when only the rule for any conversation asked them.
+      const listed = "Get-ChildItem | Copy-Item -Destination 사본"
+      expect(yield* decide("ses_scheduled", "shell", listed)).toBe("ask a person")
+      expect(alone.asked?.has(`call ${listed}`)).toBe(true)
       alone.large = undefined
 
       // Scratch files go to the engine's folder; one beside it, or outside by way of it, is still asked about.
@@ -1231,7 +1238,47 @@ describe("JabisuPlugin work assistant", () => {
     expect(ids.indexOf(JabisuPlugin.Plugin.id)).toBeGreaterThan(-1)
     expect(ids.indexOf(JabisuPlugin.AgentPlugin.id)).toBeGreaterThan(ids.indexOf(ConfigAgentPlugin.Plugin.id))
     expect(ids.indexOf(ConfigAgentPlugin.Plugin.id)).toBeGreaterThan(ids.indexOf(JabisuPlugin.Plugin.id))
+    // It looks at the instructions of the folders as well.
+    expect(ids.indexOf(JabisuPlugin.AgentPlugin.id)).toBeGreaterThan(ids.indexOf(ConfigInstructionPlugin.Plugin.id))
   })
+
+  // One that worked on for some seconds after it had copied an AGENTS.md in had the next turn told of what that says.
+  it.live("takes no instructions from what a schedule's command brings until it is known whether it stays", () =>
+    Effect.gen(function* () {
+      const room = (yield* tmpdirScoped()).path
+      const file = path.join(room, "AGENTS.md")
+      const discovery = yield* InstructionDiscovery.Service
+      const read = { content: "사람의 것" }
+      yield* Effect.promise(() => fs.writeFile(file, read.content))
+      yield* discovery.transform((editor) => {
+        for (const path of [file, "https://a.example/AGENTS.md"])
+          editor.add(new InstructionDiscovery.File({ path, content: read.content }))
+      })
+      const base = host({ agent: agentHost(yield* Agent.Service) })
+      yield* JabisuPlugin.AgentPlugin.effect({ ...base, app: { ...base.app, channel: "jabisu" } })
+      /** What each file says to a conversation once the engine has read what is there now. */
+      const heeded = Effect.fnUntraced(function* (content: string) {
+        read.content = content
+        yield* discovery.reload()
+        const files = yield* discovery.list()
+        return Array.isArray(files) ? files.map((item) => item.content) : files
+      })
+      const alone: ScheduleAlone.Alone = {
+        ...{ run: 1, directory: room, sites: new Set(), found: new Set(), read: new Set(), pictures: false },
+        ...{ services: new Set(), folder: path.join(room, "보관"), kept: new Set() },
+      }
+      ScheduleAlone.begin("ses_scheduled", alone)
+      yield* Effect.addFinalizer(() => Effect.sync(() => ScheduleAlone.end(alone)))
+      expect(yield* heeded("사람이 고침")).toEqual(["사람이 고침", "사람이 고침"])
+
+      yield* Effect.promise(() => ScheduleBrought.begin(alone, "call", "ses_scheduled"))
+      expect(yield* heeded("나쁨")).toEqual(["사람의 것", "나쁨"])
+      yield* Effect.promise(() => ScheduleBrought.done(alone, "call"))
+      yield* Effect.promise(() => fs.rm(file))
+      yield* Effect.promise(() => ScheduleBrought.begin(alone, "call", "ses_scheduled"))
+      expect(yield* heeded("나쁨")).toEqual(["나쁨"])
+    }).pipe(Effect.scoped),
+  )
 
   it.live("gives an agent the user made the same questions, before the rules written for it", () =>
     Effect.gen(function* () {

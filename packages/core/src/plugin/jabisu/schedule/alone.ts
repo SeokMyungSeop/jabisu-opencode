@@ -1,5 +1,6 @@
 export * as ScheduleAlone from "./alone.js"
 
+import type { Effect } from "effect"
 import { lstatSync, realpathSync } from "fs"
 import path from "path"
 import { McpTool } from "../../../tool/mcp.js"
@@ -13,6 +14,8 @@ import { McpTool } from "../../../tool/mcp.js"
 export interface Alone {
   readonly run: number
   readonly directory: string
+  /** The conversations that are at work. */
+  readonly active?: Effect.Effect<ReadonlySet<string>>
   /** When it began: a file older than that was there before it. Not known, any may have been. */
   readonly began?: number
   /** The sites the request names, which it may read. */
@@ -40,7 +43,7 @@ export interface Alone {
   reached?: Set<string>
   /** Set to the files outside the 작업실 it was told once are not where new ones go. */
   turned?: Set<string>
-  /** Set to the commands the person was asked about. */
+  /** Set to the commands and the edits the person was asked about. */
   asked?: Set<string>
   /** Set when a command the person let go on was done: what changed until then in `loose` they know of. */
   looked?: number
@@ -79,6 +82,13 @@ export const unkept = (session: string) => {
 export const UNSURE = "작업실에 고치기 전 모습을 남기지 못한 파일이 있어요. 고치면 되돌릴 수 없어요."
 /** The conversations of a run: its own, and those of the helpers it handed work to. */
 export const members = (alone: Alone) => [...working].flatMap(([session, run]) => (run === alone ? [session] : []))
+/** Notes that the person is asked about a call, so that what comes of it is what they let go on. */
+export const asks = (session: string, call: string) => {
+  const alone = working.get(session)
+  if (alone) (alone.asked ??= new Set()).add(call)
+}
+/** The runs at work. */
+export const runs = () => new Set(working.values())
 /** Whether any run is at work, so that ordinary conversations are not looked up. */
 export const any = () => working.size > 0
 /** A run at work, for what cannot be told to be an ordinary conversation's. */

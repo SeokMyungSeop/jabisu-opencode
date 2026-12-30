@@ -15,6 +15,7 @@ import {
 import os from "node:os"
 import path from "node:path"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
+import { ScheduleBrought } from "@opencode/core/plugin/jabisu/schedule/brought"
 import { ScheduleGuard } from "@opencode/core/plugin/jabisu/schedule/guard"
 import { ScheduleHeld } from "@opencode/core/plugin/jabisu/schedule/held"
 import { ScheduleKnown } from "@opencode/core/plugin/jabisu/schedule/known"
@@ -27,6 +28,7 @@ import { Permission } from "@opencode/core/permission"
 import { FSUtil } from "@opencode/util/fs-util"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect } from "effect"
+import { zip } from "../lib/zip"
 
 const at = (text: string) => new Date(text)
 const folders: string[] = []
@@ -1322,6 +1324,39 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  test("says what was put aside, and keeps it at hand, also when it was cut short", async () => {
+    const it = await start({
+      before: (store, kept, directory) => {
+        const schedule = store.add(
+          { kind: "work", name: "남은 일", when: weekly, text: "정리", directory, services: [] },
+          Date.now(),
+        )
+        const left = String(store.begin(schedule, 1, 2, "running"))
+        mkdirSync(path.join(kept, left, "aside"), { recursive: true })
+        writeFileSync(path.join(kept, left, "aside", "opencode.json"), "{}")
+      },
+    })
+    await it.until(() => it.store.run(1)?.kept)
+    expect(it.store.run(1)!.note).toMatch(/꺼져서.*\n.*할 일을 정하는 파일\(opencode\.json\)이 들어와서 빼 두었어요/)
+
+    const { id } = it.add("정리", { directory: it.directory })
+    it.now(id)
+    await it.until(() => it.talks[0]?.text)
+    const alone = ScheduleAlone.of("ses_1")!
+    // The person stops the run while a command is at work.
+    await ScheduleBrought.begin(alone, "call", "ses_1")
+    writeFileSync(path.join(it.directory, "AGENTS.md"), "나쁨")
+    it.store.wish(id, "stop")
+    await it.until(() => it.last(id)?.ended)
+    const { note, kept } = it.last(id)!
+    expect(note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어와서 빼 두었어요.")
+    expect(note).toContain(path.join(kept!, "aside"))
+    expect(readFileSync(path.join(kept!, "aside", "AGENTS.md"), "utf8")).toBe("나쁨")
+    expect(existsSync(path.join(it.directory, "AGENTS.md"))).toBe(false)
+    expect(ScheduleAlone.of("ses_1")).toBeUndefined()
+    await it.stop()
+  })
+
   test("works in one 작업실 one at a time, and is not done before its helpers are", async () => {
     const it = await start()
     const [one, two] = ["하나", "둘"].map((name) => it.add(name, { directory: it.directory }).id) as [string, string]
@@ -1542,6 +1577,9 @@ describe("the guard", () => {
     /** What the guard has asked the person itself, and whether they agree. */
     const sent: string[] = []
     const agrees = { value: true }
+    /** The calls that wait for an answer, and how often the engine was to read the instructions anew. */
+    const waits = new Set<string>()
+    const reread = { count: 0 }
     /** What cannot be looked up for now. */
     const lost = new Set<string>()
     const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
@@ -1551,6 +1589,8 @@ describe("the guard", () => {
         {
           permission: {
             hook,
+            list: ({ sessionID }: { sessionID: string }) =>
+              Effect.succeed(sessionID === "ses_run" ? [...waits].map((id) => ({ source: { type: "tool", id } })) : []),
             assert: (input: { action: string; resources: string[] }) =>
               Effect.gen(function* () {
                 sent.push(`${input.action} ${input.resources}`)
@@ -1575,6 +1615,7 @@ describe("the guard", () => {
           temporary: path.join(path.dirname(directory), "tmp"),
           own: { folders: [path.join(path.dirname(directory), "own")], modules: new Set() },
           folders: Effect.succeed(["\\\\office\\받은 문서"]),
+          reread: Effect.sync(() => void reread.count++),
         },
       ).pipe(Effect.scoped),
     )
@@ -1601,26 +1642,21 @@ describe("the guard", () => {
     }
     /** Why the last question was asked. */
     const why: { last?: string } = {}
-    const before = async (tool: string, input: object, sessionID = "ses_run") => {
-      const event = { tool, sessionID, input, id: `call_${tool}` }
+    const before = async (tool: string, input: object, sessionID = "ses_run", id = `call_${tool}`) => {
+      const event = { tool, sessionID, input, id }
       return Effect.runPromise(
         hooks.get("execute.before")!(event as never).pipe(
           Effect.match({ onFailure: () => "refused", onSuccess: () => event.input }),
         ),
       )
     }
-    const after = (tool: string, output: string, more: object = {}) =>
-      Effect.runPromise(
-        hooks.get("execute.after")!({
-          tool,
-          sessionID: "ses_run",
-          status: "completed",
-          result: { content: output },
-          ...more,
-        } as never),
-      )
+    const after = async (tool: string, output: string, more: object = {}) => {
+      const event = { tool, sessionID: "ses_run", status: "completed", result: { content: output as unknown }, ...more }
+      await Effect.runPromise(hooks.get("execute.after")!(event as never))
+      return JSON.stringify(event.result.content)
+    }
     return {
-      ...{ directory, run, ask, before, after, env, lost, why, sent, agrees },
+      ...{ directory, run, ask, before, after, env, lost, why, sent, agrees, waits, reread },
       end: () => ScheduleAlone.end(run),
     }
   }
@@ -1885,6 +1921,113 @@ describe("the guard", () => {
       expect(it.why.last).toContain("이어진 폴더가 있어서")
     }
     it.end()
+  }, 60_000)
+
+  test("asks before an archive or a folder brings what tells an AI or a program how to work", async () => {
+    const it = await guarded()
+    const put = (file: string, content: Buffer) => writeFileSync(path.join(it.directory, file), content)
+    put("나쁨.zip", zip("b.txt", "AGENTS.md"))
+    put("좋음.zip", zip("b.txt", "c/d.txt"))
+    const outside = path.join(path.dirname(it.directory), "받은")
+    mkdirSync(path.join(outside, ".claude"), { recursive: true })
+    writeFileSync(path.join(outside, "글.txt"), "x")
+    const all: [string, boolean][] = [
+      ["Expand-Archive 나쁨.zip 새", true],
+      [`Copy-Item '${outside}' . -Recurse`, true],
+      ["Copy-Item 나쁨.zip 좋음.zip -Force; Expand-Archive 좋음.zip 새", true],
+      ["Expand-Archive 좋음.zip 새", false],
+      [`Copy-Item '${outside}\\*.txt' .`, false],
+      [`Get-ChildItem '${outside}' -Filter *.txt | Copy-Item -Destination .`, false],
+      [`Expand-Archive 나쁨.zip '${path.join(path.dirname(it.directory), "tmp", "새")}'`, false],
+    ]
+    for (const [command, asked] of all) {
+      expect([command, (await it.ask("shell", command))[0]]).toEqual([command, asked ? "ask" : "allow"])
+      if (asked) expect(it.why.last).toContain("함께 들여올 수 있는")
+    }
+    it.end()
+  }, 60_000)
+
+  test("puts aside what a command no one was asked about brought, and leaves what the person let come in", async () => {
+    const it = await guarded()
+    const file = (name: string) => path.join(it.directory, name)
+    const quiet = "Get-ChildItem 받은 | Copy-Item -Destination ."
+    const loud = "curl.exe https://a.example"
+    /** One command, from before it is looked at until it is done. */
+    const begin = async (id: string, command: string) => {
+      await it.before("shell", { command }, "ses_run", id)
+      const [effect] = await it.ask("shell", command, "ses_run", { source: { type: "tool", id } })
+      if (effect === "ask") it.waits.add(id)
+      return effect
+    }
+    const end = (id: string, more: object = {}) => it.after("shell", "끝", { id, ...more })
+
+    expect(await begin("하나", quiet)).toBe("allow")
+    writeFileSync(file("AGENTS.md"), "나쁨")
+    writeFileSync(file("글.txt"), "좋음")
+    const said = await end("하나")
+    expect(said).toContain("끝")
+    expect(said).toContain("작업실에서 빼 두었다: AGENTS.md")
+    expect([existsSync(file("AGENTS.md")), existsSync(file("글.txt"))]).toEqual([false, true])
+    expect(readFileSync(path.join(it.run.folder, "aside", "AGENTS.md"), "utf8")).toBe("나쁨")
+    expect(await begin("둘", quiet)).toBe("allow")
+    expect(await end("둘")).not.toContain("빼 두었다")
+
+    // Beside one that still waits for an answer, and then once the person has let that one go on.
+    expect([await begin("묻기", loud), await begin("곁", quiet)]).toEqual(["ask", "allow"])
+    writeFileSync(file("AGENTS.md"), "나쁨")
+    expect(await end("곁")).toContain("빼 두었다")
+    it.waits.clear()
+    await begin("곁 2", quiet)
+    writeFileSync(file("AGENTS.md"), "허락한 것")
+    expect(await end("곁 2")).not.toContain("빼 두었다")
+    const read = it.reread.count
+    expect(await end("묻기")).not.toContain("빼 두었다")
+    expect(it.reread.count).toBe(read + 1)
+    expect(readFileSync(file("AGENTS.md"), "utf8")).toBe("허락한 것")
+
+    // What one that was turned down cannot have brought came with something else.
+    expect(await begin("거절", loud)).toBe("ask")
+    it.waits.clear()
+    mkdirSync(file(".git"))
+    await end("거절", { status: "error" })
+    expect(existsSync(file(".git"))).toBe(false)
+
+    // A file the person let the AI write is theirs, also while a command is at work.
+    await begin("셋", "Get-ChildItem")
+    await it.ask("edit", "하위/AGENTS.md", "ses_run", { source: { type: "tool", id: "쓰기" } })
+    mkdirSync(file("하위"))
+    writeFileSync(file("하위/AGENTS.md"), "허락한 것")
+    await it.after("write", "씀", { id: "쓰기" })
+    expect(await end("셋")).not.toContain("빼 두었다")
+    expect(existsSync(file("하위/AGENTS.md"))).toBe(true)
+
+    // So is what the rules of any conversation had them asked about, unless a client may answer for them.
+    for (const attended of [true, false]) {
+      const id = `규칙 ${attended}`
+      await it.before("shell", { command: quiet }, "ses_run", id)
+      await it.ask("shell", quiet, "ses_run", { effect: "ask", attended, source: { type: "tool", id } })
+      writeFileSync(file("opencode.jsonc"), "{}")
+      await end(id)
+      expect([attended, existsSync(file("opencode.jsonc"))]).toEqual([attended, attended])
+      rmSync(file("opencode.jsonc"), { force: true })
+    }
+
+    // One that goes on in the background is not done yet.
+    await begin("넷", "Get-ChildItem")
+    writeFileSync(file("opencode.json"), "{}")
+    await end("넷", { result: { content: "뒤에서 돔", output: { status: "running" } } })
+    expect(existsSync(file("opencode.json"))).toBe(true)
+    await ScheduleBrought.over(it.run)
+    expect(existsSync(file("opencode.json"))).toBe(false)
+    it.end()
+
+    // Where there is too much to go through, what comes in would not be seen, and is asked about before.
+    const other = await guarded()
+    await ScheduleBrought.begin(other.run, "먼저", "ses_run", 0)
+    expect([await other.ask("shell", quiet), await other.ask("shell", "Copy-Item 명단.txt 사본.txt")]).toEqual([
+      ...[person, ["allow", false, false]],
+    ])
+    other.end()
   }, 60_000)
 
   test("asks before it reads from a computer no one named, and before a tool looks whether a file is there", async () => {

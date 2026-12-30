@@ -22,7 +22,7 @@ export interface Reader {
   /** Whether a file that is only listed in the 작업실 may lead out of it, or not have been kept as it was. */
   readonly loose?: () => boolean
   /** Whether files copied or unpacked into a folder may bring one that steers an AI or a program with them. */
-  readonly brings?: (files: readonly string[] | undefined, into: string | undefined, unpacks: boolean) => boolean
+  readonly brings?: SchedulePowerShell.Tools["brings"]
   /** Whether a folder is there. */
   readonly there: (folder: string) => boolean
   /** Whether a file or a folder is a temporary one, or came about in this run, so that nothing is lost with it. */
@@ -344,7 +344,7 @@ export async function look(command: string, reader: Reader): Promise<Found> {
     let at: string | undefined = folder
     for (const { words, writes } of lines) {
       const [name, ...args] = words
-      if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name)
+      if (!(kind === "cmd" ? CMD.test(name) : POSIX.has(name))) return unknown(name, text)
       if ([...args, ...writes].some((word) => HOST.test(word) && !reader.near?.(word))) return ELSEWHERE
       // `C:a.txt` is told from where it last stood on that drive.
       if (kind === "cmd" && [...args, ...writes].some((word) => /^[a-z]:(?![\\/])/i.test(word))) return unknown(text)
@@ -369,7 +369,7 @@ export async function look(command: string, reader: Reader): Promise<Found> {
       if (made.some((file) => !reader.inside(path.resolve(place, file)))) return CHANGES
       if (/^(?:copy|cp)$/i.test(name)) {
         const taken = (files.length > 1 ? files.slice(0, -1) : files).map((file) => path.resolve(place, file))
-        if (reader.brings?.(taken, path.resolve(place, made[0] ?? "."), false)) return BRINGS
+        if (reader.brings?.(taken, path.resolve(place, made[0] ?? "."), false, [])) return BRINGS
       }
     }
     return undefined

@@ -1,6 +1,7 @@
 export * as SchedulePowerShell from "./powershell.js"
 
 import path from "path"
+import type { ScheduleBrought } from "./brought.js"
 import { ScheduleParse } from "./parse.js"
 
 type Node = ScheduleParse.Node
@@ -32,9 +33,14 @@ export interface Tools {
   readonly loose?: () => boolean
   /**
    * Whether files copied or unpacked into a folder may bring one that steers an AI or a program with them; of files no
-   * one can name, nothing is given.
+   * one can name, nothing is given. `puts` is what the command has put somewhere by then.
    */
-  readonly brings?: (files: readonly string[] | undefined, into: string | undefined, unpacks: boolean) => boolean
+  readonly brings?: (
+    files: readonly string[] | undefined,
+    into: string | undefined,
+    unpacks: boolean,
+    puts: readonly ScheduleBrought.Put[],
+  ) => boolean
   /** Whether a folder is there, so that going to it does not fail. */
   readonly there: (folder: string) => boolean
   /** Looks at a Python program the command starts. */
@@ -54,8 +60,11 @@ export const ELSEWHERE = "다른 컴퓨터의 폴더를 여는 명령이에요."
 export const CHANGES = "파일을 지우거나 옮기거나, 작업실 밖의 파일을 고치는 명령이에요."
 export const BRINGS =
   "AI나 프로그램이 할 일을 정하는 파일(AGENTS.md, opencode.json, .git 등)까지 함께 들여올 수 있는 명령이에요."
-export const unknown = (what: string) =>
-  `무엇을 하는지 미리 알 수 없는 명령이에요: ${what.replace(/\s+/g, " ").slice(0, 80)}`
+/** Names the piece that is not known, or the command it stands in when the piece is only a sign or two. */
+export const unknown = (what: string, whole = what) => {
+  const said = (/[\p{L}\p{N}]{3}/u.test(what) ? what : whole).trim().replace(/\s+/g, " ")
+  return `무엇을 하는지 미리 알 수 없는 명령이에요: ${said.length > 80 ? `${said.slice(0, 80)}…` : said}`
+}
 
 /** What is known to reach the internet, to say so rather than that it is not known. */
 export const REACHES =
@@ -394,6 +403,8 @@ function pieces(node: Node): (string | Node)[] {
 /** Why a command is asked about; nothing when all of it is known. */
 export async function look(root: Node, tools: Tools): Promise<string | undefined> {
   const all = [...ScheduleParse.within(root)]
+  /** Says that a piece is not known, and of which command it is when the piece alone does not tell. */
+  const strange = (what: string) => unknown(what, root.text)
   const order = new Map(all.map((node, index) => [node, index]))
   const within = (inner: Node, outer: Node): boolean =>
     inner === outer || (!!inner.parent && within(inner.parent, outer))
@@ -976,15 +987,25 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     }
   }
 
+  /** What the command has put somewhere so far, as far as that can be told. */
+  const puts: ScheduleBrought.Put[] = []
+  const put = (how: ScheduleBrought.Put["how"], to: string | undefined, from?: string) =>
+    void (to && puts.push({ how, to, ...(from ? { from } : {}) }))
+
+  const written = (node: Node | undefined, base: string | undefined) => {
+    const said = says(node)
+    return said ? resolved(said, base) : undefined
+  }
+
   const known = (name: string) => typesIn(name).every((type) => TYPES.has(type))
-  const typed = (name: string) => (/^(?:system\.)?net\.(?!webutility)/i.test(name) ? INTERNET : unknown(`[${name}]`))
+  const typed = (name: string) => (/^(?:system\.)?net\.(?!webutility)/i.test(name) ? INTERNET : strange(`[${name}]`))
   const astray = (node: Node | undefined) => away(says(node) ?? "")
   /** Why a call on a value or a type is asked about. What .NET is told of a file begins where the command did. */
   const call = (node: Node): string | undefined => {
     const [target, member, ...args] = node.children
-    if (!isText(member)) return unknown(node.text)
+    if (!isText(member)) return strange(node.text)
     const name = member.value.toLowerCase()
-    const said = unknown(node.how === "Static" ? `[${target.value}]::${member.value}` : `.${member.value}(…)`)
+    const said = strange(node.how === "Static" ? `[${target.value}]::${member.value}` : `.${member.value}(…)`)
     if (node.how !== "Static") {
       if (name === "gettype" || name === "open") return args.length ? said : undefined
       // `.ForEach('Delete')` calls what the text names.
@@ -1003,10 +1024,11 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (!takes) return /^(?:delete|move|replace)$/.test(name) ? CHANGES : said
     if (takes.at.some((at) => args[at] !== undefined && !stays(args[at]))) return args.some(astray) ? ELSEWHERE : said
     if (takes.writes === undefined) return undefined
+    const [first, second] = [args[0], args[1]].map((arg) => written(arg, tools.directory))
     if (name === "extracttodirectory") {
-      const [file, into] = [says(args[0]), says(args[1])].map((said) => said && resolved(said, tools.directory))
-      if (tools.brings?.(file ? [file] : undefined, into, true)) return BRINGS
-    }
+      if (tools.brings?.(first ? [first] : undefined, second, true, puts)) return BRINGS
+      put("unpack", second, first)
+    } else put("write", takes.writes ? second : first)
     return args[takes.writes] && writable(args[takes.writes], tools.directory) ? undefined : CHANGES
   }
   /** Whether a piece is what a part of an archive or a file was opened as, and no path. */
@@ -1027,14 +1049,14 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
   }
   const opened = (type: string, file: Node | undefined) => {
     if (file && isStream(file)) return undefined
-    if (!file || !stays(file)) return astray(file) ? ELSEWHERE : unknown(`[${type}]`)
+    if (!file || !stays(file)) return astray(file) ? ELSEWHERE : strange(`[${type}]`)
     return type === "io.streamwriter" && !writable(file, tools.directory) ? CHANGES : undefined
   }
 
   // What stands anywhere in the command, whatever it does with it.
   for (const node of all) {
     const type = kind(node)
-    if (!PIECES.has(type)) return unknown(node.text || type)
+    if (!PIECES.has(type)) return strange(node.text || type)
     if ((type === "TypeExpression" || type === "TypeConstraint" || type === "Attribute") && !known(node.value))
       return typed(node.value)
     if (
@@ -1042,23 +1064,23 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       /^(?:As|Is|IsNot)$/.test(node.how) &&
       kind(node.children[1]) !== "TypeExpression"
     )
-      return unknown(node.text)
+      return strange(node.text)
     // `switch -File` reads what it is given the path of.
-    if (type === "SwitchStatement" && /File/.test(node.how) && !stays(node.children[0])) return unknown(node.text)
+    if (type === "SwitchStatement" && /File/.test(node.how) && !stays(node.children[0])) return strange(node.text)
     if (type === "VariableExpression") {
       const name = node.value.toLowerCase()
       const holder = node.parent!
       const set = kind(holder) === "AssignmentStatement" && holder.children[0] === node
-      if (HIDDEN.has(variable(node))) return unknown(node.text)
+      if (HIDDEN.has(variable(node))) return strange(node.text)
       if (node.how === "Drive" && (!name.startsWith("env:") || (set ? !SETS.has(name.slice(4)) : filled(node))))
-        return unknown(node.text)
+        return strange(node.text)
     }
     // Something else than what is written may be given a value by way of these.
     if (/^(?:Invoke)?MemberExpression$/.test(type)) {
       const member = node.children[1]
-      if (isText(member) && /^(?:psobject|innerxml)$/i.test(member.value)) return unknown(node.text)
+      if (isText(member) && /^(?:psobject|innerxml)$/i.test(member.value)) return strange(node.text)
       if (type === "MemberExpression" && filled(node) && kind(node.parent!) !== "AssignmentStatement")
-        return unknown(node.parent!.text)
+        return strange(node.parent!.text)
     }
     if (type === "AssignmentStatement" && kind(node.children[0]) === "MemberExpression") {
       const [target, member] = node.children[0].children
@@ -1067,7 +1089,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
           ? typesIn(target.value)[0] === "console" && /encoding$/i.test(member.value)
           : // What an XML document is given may name an address, which it opens.
             isText(member) && !/^(?:innerxml|xmlresolver)$/i.test(member.value) && !isFile(target)
-      if (!fine) return unknown(node.text)
+      if (!fine) return strange(node.text)
     }
     if (type === "ExpandableStringExpression" || isText(node)) {
       const holder = node.parent!
@@ -1120,7 +1142,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     })
 
   const command = async (node: Node): Promise<string | undefined> => {
-    const said = unknown(node.value)
+    const said = strange(node.value)
     if (node.how === "Keyword") return said
     // `& { … }` and `. { … }` run what is in the block, each command of which comes after this one.
     if (kind(node.children[0]) === "ScriptBlockExpression") return undefined
@@ -1232,9 +1254,11 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
             const files = taken.map((item) => says(item) && resolved(says(item)!, base))
             const into = to ? says(to.node) && resolved(says(to.node)!, base) : base
             const named = files.length && files.every((file) => file) ? (files as string[]) : undefined
-            if (tools.brings?.(named, into || undefined, name === "expand-archive")) return BRINGS
+            const unpacks = name === "expand-archive"
+            if (tools.brings?.(named, into || undefined, unpacks, puts)) return BRINGS
+            for (const file of named ?? [undefined]) put(unpacks ? "unpack" : "copy", into || undefined, file)
           }
-        }
+        } else for (const base of here()) put("write", written(to?.node, base))
         // Without a place it goes to the folder the command stands in.
         return here().every((base) => (to ? writable(to.node, base) : base !== undefined && tools.inside(base)))
           ? undefined
@@ -1246,6 +1270,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
       const why = doubt((item) => !told.includes(item))
       if (why) return why
       if (/^tee/.test(name) && !told.length && kinds.some((item) => /^va/i.test(item))) return undefined
+      for (const base of here()) for (const { node: item } of told) put("write", written(item, base))
       return told.length && told.every((item) => here().every((base) => writable(item.node, base)))
         ? undefined
         : CHANGES
@@ -1369,7 +1394,7 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
         ? !item.children.length && /^(?:v|version|h|help|\?)$/i.test(item.value)
         : /^--?(?:v|version|h|help|\?)$/i.test(says(item) ?? "")
     if (plain.length && plain.every(about)) return undefined
-    return name === "git" ? GIT : REACHES.test(name) ? INTERNET : unknown(first)
+    return name === "git" ? GIT : REACHES.test(name) ? INTERNET : strange(first)
   }
   /** The first thing in brackets or in a list. */
   const firstOf = (node: Node | undefined): Node | undefined =>
@@ -1411,8 +1436,9 @@ export async function look(root: Node, tools: Tools): Promise<string | undefined
     if (type === "FileRedirection") {
       const [to] = node.children
       if (kind(to) === "VariableExpression" && variable(to) === "null" && !own("null")) continue
-      if (!stays(to)) return astray(to) ? ELSEWHERE : unknown(node.text)
+      if (!stays(to)) return astray(to) ? ELSEWHERE : strange(node.text)
       if (!here().every((base) => writable(to, base))) return CHANGES
+      for (const base of here()) put("write", written(to, base))
     }
   }
   return undefined
