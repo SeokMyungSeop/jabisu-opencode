@@ -1,7 +1,7 @@
 export * as ScheduleBrought from "./brought.js"
 
 import { readdirSync, readFileSync, statSync } from "fs"
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "fs/promises"
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "fs/promises"
 import path from "path"
 import { JabisuSafety } from "../safety.js"
 import { ScheduleAlone } from "./alone.js"
@@ -158,6 +158,10 @@ const FULL = 200_000
 const HELD = 1024 * 1024
 /** Where what was put aside is, in the folder of what a run keeps. */
 export const ASIDE = "aside"
+/** What is written down there of what steers an AI or a program and was there before the commands at work. */
+const THERE = "there.json"
+/** How long after an engine last looked at a run its command may still have brought something. */
+const LATEST = 10_000
 
 interface Found {
   readonly mark: string
@@ -187,6 +191,8 @@ interface Watch {
   readonly left: Map<string, Found | undefined>
   /** What came in while a command the person let go on was at work beside another, so that either may have brought it. */
   readonly doubted: Set<string>
+  /** What was put aside when an ordinary conversation began something, which the run's AI has not been told of yet. */
+  readonly untold: string[]
   /** Set when something that came in and was not heeded until then stays, so that the engine has to read it anew. */
   unread?: boolean
   /** What each file that was put aside said, and what was there in its place. */
@@ -218,7 +224,8 @@ export async function begin(
   most = FULL,
 ) {
   const watch: Watch = watches.get(alone) ?? {
-    ...{ working: new Map(), left: new Map(), doubted: new Set(), gone: new Map(), last: Promise.resolve() },
+    ...{ working: new Map(), left: new Map(), doubted: new Set(), untold: [], gone: new Map() },
+    last: Promise.resolve(),
   }
   watches.set(alone, watch)
   const first = !agreed && !unasked(watch)
@@ -244,7 +251,7 @@ export async function done(alone: ScheduleAlone.Alone, call: string, failed = fa
   const work = watch?.working.get(call)
   if (!watch || !work) return []
   // It counts as at work until then, so that what it brought is not heeded meanwhile.
-  return next(watch, async () => {
+  const cleared = await next(watch, async () => {
     if (typeof work.agreed !== "object") return settle(alone, watch)
     // An edit brings what the person was asked about and nothing else.
     if (failed) return []
@@ -252,6 +259,41 @@ export async function done(alone: ScheduleAlone.Alone, call: string, failed = fa
     watch.unread = true
     return []
   }).finally(() => watch.working.delete(call))
+  await next(watch, () => rest(alone, watch))
+  return work.agreed ? cleared : [...watch.untold.splice(0), ...cleared]
+}
+
+/**
+ * Notes that an ordinary conversation, at work in `directory`, begins to edit files or runs a command. That is the
+ * person's doing, though a run may have a command at work in the same 작업실: what it edits is theirs, and what comes in
+ * while its command is at work stays and is told of.
+ */
+export async function beside(directory: string, call: string, session: string, files?: readonly string[]) {
+  for (const alone of ScheduleAlone.runs()) {
+    if (files) {
+      const named = files
+        .map((file) => path.resolve(directory, file))
+        .filter((file) => JabisuSafety.steers(ScheduleAlone.within(alone, file) ?? ""))
+      if (named.length) await begin(alone, `${session} ${call}`, session, named)
+      continue
+    }
+    if (!under(alone.directory, directory)) continue
+    const watch = watches.get(alone)
+    // What came in before did not come with it.
+    if (watch && unasked(watch)) await next(watch, async () => void watch.untold.push(...(await settle(alone, watch))))
+    await begin(alone, `${session} ${call}`, session, true)
+  }
+}
+
+/** Notes that it is done, or goes on in the background; whether the engine has to read the instructions there anew. */
+export async function besideDone(directory: string, call: string, session: string, failed: boolean) {
+  let anew = false
+  for (const alone of ScheduleAlone.runs()) {
+    await done(alone, `${session} ${call}`, failed)
+    // The engine of another folder leaves that to what the run does next.
+    if (under(alone.directory, directory) && unread(alone)) anew = true
+  }
+  return anew
 }
 
 /** Whether the engine has to read anew what the files of instructions say; it is asked once. */
@@ -270,8 +312,11 @@ export const goes = (alone: ScheduleAlone.Alone, call: string) => {
 
 /** Does the same for what was cut short, which no one says is done: its conversation is no longer at work. */
 export async function cut(alone: ScheduleAlone.Alone, active: ReadonlySet<string>) {
-  for (const [call, work] of [...(watches.get(alone)?.working ?? [])])
-    if (!work.going && !active.has(work.session)) await done(alone, call)
+  const watch = watches.get(alone)
+  if (!watch) return
+  for (const [call, work] of [...watch.working]) if (!work.going && !active.has(work.session)) await done(alone, call)
+  const now = new Date()
+  if (unasked(watch)) await utimes(path.join(alone.folder, THERE), now, now).catch(() => undefined)
 }
 
 /** The same once a run is over, for all that is still at work or could not be put aside before. */
@@ -279,6 +324,30 @@ export async function over(alone: ScheduleAlone.Alone) {
   const watch = watches.get(alone)
   if (watch && (watch.working.size || watch.left.size))
     await next(watch, () => settle(alone, watch)).finally(() => watch.working.clear())
+  if (watch) await next(watch, () => rest(alone, watch))
+}
+
+/**
+ * The same for a run of an engine that ended while a command was at work, by what is written down of what was there.
+ * What came in later than that engine last looked is the person's doing.
+ */
+export async function recover(folder: string, directory: string) {
+  const file = path.join(folder, THERE)
+  const info = await stat(file).catch(() => undefined)
+  if (!info) return
+  const there: There = new Map(
+    (JSON.parse(await readFile(file, "utf8")) as [string, string, string | null][]).map(([name, mark, said]) => [
+      name,
+      { mark, ...(said === null ? {} : { text: Buffer.from(said, "base64") }) },
+    ]),
+  )
+  for (const [name, found] of (await look(directory, there)) ?? []) {
+    const was = there.get(name)
+    const changed = await lstat(path.join(directory, name)).catch(() => undefined)
+    if (same(found, was) || !changed || changed.ctimeMs > info.mtimeMs + LATEST) continue
+    await aside({ folder, directory }, name, was?.text)
+  }
+  await rm(file, { force: true })
 }
 
 /**
@@ -322,7 +391,7 @@ export async function told(folder: string, alone?: ScheduleAlone.Alone) {
   return [
     ...(names.length
       ? [
-          `${called(names)}이 들어와서 빼 두었어요. 시킨 적이 없는 파일이면 그대로 두고, 필요한 파일이면 이 폴더에서 작업실로 옮기세요(30일 뒤에 지워져요): ${aside}`,
+          `${called(names)}이 들어와서 빼 두었어요. 시킨 적이 없는 파일이면 그대로 두고, 필요한 파일이거나 그동안 직접 고친 파일이면 이 폴더에서 작업실로 옮기세요(30일 뒤에 지워져요): ${aside}`,
         ]
       : []),
     ...(left.length
@@ -331,7 +400,9 @@ export async function told(folder: string, alone?: ScheduleAlone.Alone) {
         ]
       : []),
     ...(doubted.length
-      ? [`허락하신 명령이 도는 동안 ${called(doubted)}도 들어왔어요. 시킨 적이 없는 파일이면 작업실에서 지워 주세요.`]
+      ? [
+          `직접 시키거나 허락하신 명령이 도는 동안 ${called(doubted)}도 들어왔어요. 시킨 적이 없는 파일이면 작업실에서 지워 주세요.`,
+        ]
       : []),
   ]
 }
@@ -346,6 +417,21 @@ const called = (names: readonly string[]) => {
 
 async function note(alone: ScheduleAlone.Alone, watch: Watch, most = FULL) {
   watch.there = await look(alone.directory, undefined, most)
+  await write(alone, watch)
+}
+
+/** Writes down what is there, should the engine end before the commands at work do. */
+async function write(alone: ScheduleAlone.Alone, watch: Watch) {
+  if (!watch.there) return
+  const there = [...watch.there].map(([name, { mark, text }]) => [name, mark, text?.toString("base64") ?? null])
+  await mkdir(alone.folder, { recursive: true })
+    .then(() => writeFile(path.join(alone.folder, THERE), JSON.stringify(there)))
+    .catch(() => undefined)
+}
+
+/** Once none is at work, what changes is the person's doing, also when the engine ends. */
+const rest = async (alone: ScheduleAlone.Alone, watch: Watch) => {
+  if (!unasked(watch)) await rm(path.join(alone.folder, THERE), { force: true }).catch(() => undefined)
 }
 
 const same = (found: Found, was?: Found) =>
@@ -365,6 +451,7 @@ async function came(alone: ScheduleAlone.Alone, watch: Watch) {
     const theirs = list.filter(({ name }) => files.some((file) => under(name, file)))
     if (!theirs.length) return list.filter(({ name }) => !watch.left.has(name))
     for (const { name, found } of theirs) there.set(name, found)
+    await write(alone, watch)
   }
 }
 
@@ -433,7 +520,7 @@ async function state(file: string, was?: Found): Promise<Found | undefined> {
 }
 
 /** Moves a file or a folder to where what is put aside goes, and puts back what was there; whether it could. */
-async function aside(alone: ScheduleAlone.Alone, name: string, was?: Buffer) {
+async function aside(alone: Pick<ScheduleAlone.Alone, "directory" | "folder">, name: string, was?: Buffer) {
   const from = path.join(alone.directory, name)
   const to = await free(path.join(alone.folder, ASIDE, name))
   await mkdir(path.dirname(to), { recursive: true }).catch(() => undefined)

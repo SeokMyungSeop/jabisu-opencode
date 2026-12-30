@@ -1256,10 +1256,15 @@ describe("the runner", () => {
         mkdirSync(path.join(kept, String(left), "was"), { recursive: true })
         writeFileSync(path.join(kept, String(left), "was", "가.txt"), "처음")
         writeFileSync(path.join(directory, "가.txt"), "바뀜")
+        // A command was at work, before which nothing that steers an AI was there.
+        writeFileSync(path.join(kept, String(left), "there.json"), "[]")
+        writeFileSync(path.join(directory, "AGENTS.md"), "나쁨")
       },
     })
     await it.until(() => it.store.run(left)?.kept)
     expect(it.store.run(left)).toMatchObject({ outcome: "stopped", note: expect.stringContaining("꺼져서") })
+    expect(it.store.run(left)!.note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어와서 빼 두었어요.")
+    expect(existsSync(path.join(it.directory, "AGENTS.md"))).toBe(false)
     expect(await ScheduleRunner.changed(it.store.run(left)!.kept!)).toEqual(["가.txt"])
     expect(it.talks).toEqual([])
     await it.stop()
@@ -2085,6 +2090,43 @@ describe("the guard", () => {
       ...[person, ["allow", false, false]],
     ])
     other.end()
+  }, 60_000)
+
+  test("leaves what the person has another conversation do while a command is at work", async () => {
+    const it = await guarded()
+    const file = (name: string) => path.join(it.directory, name)
+    writeFileSync(file("AGENTS.md"), "반말")
+    /** What an ordinary conversation does, from when it is allowed until it is done. */
+    const other = async (action: "edit" | "shell", resource: string, work: () => void, output?: object) => {
+      await it.allow(action, "그쪽", [resource], "ses_other")
+      work()
+      const more = output ? { result: { content: "", output } } : {}
+      await it.after(action, "", { id: "그쪽", sessionID: "ses_other", ...more })
+    }
+    const command = async (id: string, work: () => Promise<void>) => {
+      await it.before("shell", { command: "Get-ChildItem" }, "ses_run", id)
+      expect(await it.ask("shell", "Get-ChildItem", "ses_run", { source: { type: "tool", id } })).toContain("allow")
+      await it.allow("shell", id)
+      await work()
+      return it.after("shell", "끝", { id })
+    }
+
+    const said = await command("하나", async () => {
+      await other("edit", "AGENTS.md", () => writeFileSync(file("AGENTS.md"), "존댓말"))
+      expect(ScheduleBrought.heeded(file("AGENTS.md"), "존댓말")).toBe("존댓말")
+      expect(it.reread.count).toBe(1)
+      await other("shell", "git init", () => mkdirSync(file(".git")))
+    })
+    expect(said).not.toContain("빼 두었다")
+    expect([readFileSync(file("AGENTS.md"), "utf8"), existsSync(file(".git"))]).toEqual(["존댓말", true])
+
+    // One that goes on in the background, as a server does, is no reason to leave what comes from then on.
+    const after = await command("둘", async () => {
+      await other("shell", "npm run dev", () => {}, { status: "running" })
+      writeFileSync(file("opencode.json"), "나쁨")
+    })
+    expect(after).toContain("빼 두었다: opencode.json.")
+    it.end()
   }, 60_000)
 
   // An answer may take a day, and what the person did in the 작업실 until then was taken away once they had given it.

@@ -329,8 +329,14 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     Effect.gen(function* () {
       if (event.source?.type !== "tool" || !BEGINS.has(event.action)) return
       const run = yield* alone(event.sessionID)
-      if (!run) return
       const call = event.source.id
+      if (!run) {
+        // What the person has an ordinary conversation do in the same 작업실 is not what a run's command brings.
+        const files = event.action === "edit" ? event.resources : undefined
+        if (ScheduleAlone.any())
+          yield* Effect.promise(() => ScheduleBrought.beside(deps.directory, call, event.sessionID, files))
+        return
+      }
       const agreed = run.asked?.has(call) ? (event.action === "shell" ? true : event.resources) : undefined
       // An edit no one was asked about is not of a file that steers an AI or a program.
       if (event.action !== "shell" && !agreed) return
@@ -394,7 +400,15 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
   yield* ctx.tool.hook("execute.after", (event) =>
     Effect.gen(function* () {
       const run = yield* alone(event.sessionID)
-      if (!run) return
+      if (!run) {
+        if (!ScheduleAlone.any()) return
+        const failed = event.status === "error"
+        const anew = yield* Effect.promise(() =>
+          ScheduleBrought.besideDone(deps.directory, event.id, event.sessionID, failed),
+        )
+        if (anew) yield* deps.reread
+        return
+      }
       const aside = yield* cleared(run, event)
       if (event.status !== "completed") return
       // What a command the person let go on did to a folder nothing is kept of, they know of.

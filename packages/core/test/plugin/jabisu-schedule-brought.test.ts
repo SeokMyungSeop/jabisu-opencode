@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import os from "node:os"
@@ -312,6 +313,45 @@ describe("what is there once a command is done", () => {
     it.end()
   })
 
+  test("lets be what the person has another conversation do meanwhile", async () => {
+    const it = start({ "AGENTS.md": "반말" })
+    const { alone, directory } = it
+    const file = path.join(directory, "AGENTS.md")
+    const elsewhere = path.dirname(directory)
+    /** Something an ordinary conversation at work in a folder does, and whether the instructions there are read anew. */
+    const other = async (folder: string, files: readonly string[] | undefined, work: () => void) => {
+      await ScheduleBrought.beside(folder, "call", "ses_other", files)
+      work()
+      return ScheduleBrought.besideDone(folder, "call", "ses_other", false)
+    }
+
+    await ScheduleBrought.begin(alone, "call", "ses_run")
+    expect(await other(directory, ["AGENTS.md"], () => it.put("AGENTS.md", "존댓말"))).toBe(true)
+    expect(ScheduleBrought.heeded(file, "존댓말")).toBe("존댓말")
+    // One of another folder names it by its whole path, and is not where the instructions are read.
+    const inner = path.join(directory, "하위", "AGENTS.md")
+    expect(await other(elsewhere, [inner], () => it.put("하위/AGENTS.md", "사람의 것"))).toBe(false)
+    expect(ScheduleBrought.unread(alone)).toBe(true)
+    expect(await other(directory, ["글.txt"], () => it.put("opencode.json", "나쁨"))).toBe(false)
+    expect(await ScheduleBrought.done(alone, "call")).toEqual(["opencode.json"])
+    expect([it.there(), it.read("AGENTS.md")]).toEqual([["AGENTS.md", "하위/AGENTS.md"], "존댓말"])
+    rmSync(path.join(it.folder, "aside"), { recursive: true })
+    expect(await it.told()).toBe("")
+
+    // What its command brings cannot be told from the rest, but what came in before it can.
+    await ScheduleBrought.begin(alone, "call", "ses_run")
+    it.put("opencode.json", "나쁨")
+    await other(elsewhere, undefined, () => {})
+    expect(it.there()).toContain("opencode.json")
+    await other(directory, undefined, () => it.put(".git/config", "사람의 것"))
+    expect(await ScheduleBrought.done(alone, "call")).toEqual(["opencode.json"])
+    expect(it.there()).toEqual([".git/config", "AGENTS.md", "하위/AGENTS.md"])
+    expect(await it.told()).toContain(
+      "직접 시키거나 허락하신 명령이 도는 동안 AI나 프로그램이 할 일을 정하는 파일(.git)도",
+    )
+    it.end()
+  })
+
   test("takes from an edit the person let go on what they were asked about, and nothing else", async () => {
     const it = start({ "AGENTS.md": "처음" })
     const { alone } = it
@@ -351,6 +391,50 @@ describe("what is there once a command is done", () => {
     expect(await ScheduleBrought.done(alone, "그냥")).toEqual(["AGENTS.md"])
     expect(it.read("AGENTS.md")).toBe("허락한 것 그냥")
     it.end()
+  })
+
+  test("puts aside what a command had brought when the engine ended, and lets be what came later", async () => {
+    const it = start({ "AGENTS.md": "사람의 것", "하위/AGENTS.md": "사람의 것", ".git/config": "사람의 것" })
+    const { alone, directory, folder } = it
+    const noted = () => (existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".json")) : [])
+    // Nothing is left to go by once a command is done.
+    await it.command(() => expect(noted()).toHaveLength(1))
+    expect(noted()).toEqual([])
+
+    await ScheduleBrought.begin(alone, "하나", "ses_run")
+    // An edit the person let go on is theirs also then.
+    await ScheduleBrought.begin(alone, "쓰기", "ses_run", ["새/AGENTS.md"])
+    it.put("새/AGENTS.md", "허락한 것")
+    await ScheduleBrought.done(alone, "쓰기")
+    it.put("AGENTS.md", "나쁨")
+    it.put(".git/hooks/pre-commit", "나쁨")
+    it.put("opencode.json", "나쁨")
+    it.put("글.txt", "좋음")
+    // It is at work for long, and the engine looks at it now and then.
+    const before = new Date(Date.now() - 60_000)
+    for (const name of noted()) utimesSync(path.join(folder, name), before, before)
+    await ScheduleBrought.cut(alone, new Set(["ses_run"]))
+    it.end()
+    await ScheduleBrought.recover(folder, directory)
+    expect(it.there()).toEqual([".git/config", "AGENTS.md", "글.txt", "새/AGENTS.md", "하위/AGENTS.md"].toSorted())
+    expect(it.read("AGENTS.md")).toBe("사람의 것")
+    expect(it.aside()).toEqual([".git/hooks/pre-commit", "AGENTS.md", "opencode.json"])
+    expect((await ScheduleBrought.told(folder)).join()).toContain(
+      "(.git, AGENTS.md, opencode.json)이 들어와서 빼 두었어요.",
+    )
+    // Once is all.
+    it.put("AGENTS.md", "사람이 고침")
+    await ScheduleBrought.recover(folder, directory)
+    expect(it.read("AGENTS.md")).toBe("사람이 고침")
+
+    // The engine looked at this one last a minute before the person wrote what is there now.
+    const other = start({ "AGENTS.md": "처음" })
+    await ScheduleBrought.begin(other.alone, "둘", "ses_run")
+    for (const name of readdirSync(other.folder)) utimesSync(path.join(other.folder, name), before, before)
+    other.end()
+    other.put("AGENTS.md", "사람이 고침")
+    await ScheduleBrought.recover(other.folder, other.directory)
+    expect([other.read("AGENTS.md"), other.aside()]).toEqual(["사람이 고침", []])
   })
 
   test("does not count one whose conversation has ended as at work", async () => {

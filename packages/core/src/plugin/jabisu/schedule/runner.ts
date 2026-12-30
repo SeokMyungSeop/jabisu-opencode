@@ -76,6 +76,8 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
   // A run this process's number is on was left by an earlier one that had the same. What it changed can still be put back.
   for (const run of store.abandoned(yield* Clock.currentTimeMillis, (pid) => pid !== process.pid && running(pid))) {
     const kept = path.join(folder(deps.global), String(run.id))
+    // What the command it was at brought and steers an AI would be followed by the next conversation there.
+    yield* Effect.promise(() => ScheduleBrought.recover(kept, run.directory).catch(() => undefined))
     if (!(yield* Effect.promise(() => settle(kept, run.directory).catch(() => false)))) continue
     const aside = yield* Effect.promise(() => ScheduleBrought.told(kept))
     const note = [store.run(run.id)?.note, ...aside].filter(Boolean).join("\n")
