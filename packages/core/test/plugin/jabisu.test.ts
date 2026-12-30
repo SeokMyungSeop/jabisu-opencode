@@ -267,10 +267,10 @@ const run = (
         },
         permission: {
           ...base.permission,
-          // SAFETY: the plugin registers only "evaluate" here, whose events the test makes.
-          hook: ((_name: string, callback: (event: PermissionEvaluation) => Effect.Effect<void>) =>
+          // SAFETY: only what "evaluate" is given is called, with the events the test makes.
+          hook: ((name: string, callback: (event: PermissionEvaluation) => Effect.Effect<void>) =>
             Effect.sync(() => {
-              evaluate.push(callback)
+              if (name === "evaluate") evaluate.push(callback)
 
               return { dispose: Effect.void }
             })) as unknown as Plugin.Context["permission"]["hook"],

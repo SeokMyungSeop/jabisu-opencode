@@ -1354,6 +1354,25 @@ describe("the runner", () => {
     expect(readFileSync(path.join(kept!, "aside", "AGENTS.md"), "utf8")).toBe("나쁨")
     expect(existsSync(path.join(it.directory, "AGENTS.md"))).toBe(false)
     expect(ScheduleAlone.of("ses_1")).toBeUndefined()
+
+    // What a helper that was stopped was at is put aside then, and what the person does after that is theirs.
+    const other = it.add("도움", { directory: it.directory }).id
+    it.now(other)
+    await it.until(() => it.talks[1]?.text)
+    const helped = ScheduleAlone.of("ses_2")!
+    it.helpers.add("ses_helper")
+    await ScheduleBrought.begin(helped, "call", "ses_helper")
+    writeFileSync(path.join(it.directory, "AGENTS.md"), "나쁨")
+    it.helpers.delete("ses_helper")
+    await it.until(() => !existsSync(path.join(it.directory, "AGENTS.md")))
+    writeFileSync(path.join(it.directory, "AGENTS.md"), "사람의 것")
+    // So is what a command the person let go on had brought when they stopped the run.
+    await ScheduleBrought.begin(helped, "허락", "ses_2", true)
+    writeFileSync(path.join(it.directory, "opencode.json"), "허락한 것")
+    it.store.wish(other, "stop")
+    await it.until(() => it.last(other)?.ended)
+    expect(readFileSync(path.join(it.directory, "AGENTS.md"), "utf8")).toBe("사람의 것")
+    expect(existsSync(path.join(it.directory, "opencode.json"))).toBe(true)
     await it.stop()
   })
 
@@ -1577,8 +1596,7 @@ describe("the guard", () => {
     /** What the guard has asked the person itself, and whether they agree. */
     const sent: string[] = []
     const agrees = { value: true }
-    /** The calls that wait for an answer, and how often the engine was to read the instructions anew. */
-    const waits = new Set<string>()
+    /** How often the engine was to read the instructions anew. */
     const reread = { count: 0 }
     /** What cannot be looked up for now. */
     const lost = new Set<string>()
@@ -1589,8 +1607,6 @@ describe("the guard", () => {
         {
           permission: {
             hook,
-            list: ({ sessionID }: { sessionID: string }) =>
-              Effect.succeed(sessionID === "ses_run" ? [...waits].map((id) => ({ source: { type: "tool", id } })) : []),
             assert: (input: { action: string; resources: string[] }) =>
               Effect.gen(function* () {
                 sent.push(`${input.action} ${input.resources}`)
@@ -1656,7 +1672,12 @@ describe("the guard", () => {
       return JSON.stringify(event.result.content)
     }
     return {
-      ...{ directory, run, ask, before, after, env, lost, why, sent, agrees, waits, reread },
+      ...{ directory, run, ask, before, after, env, lost, why, sent, agrees, reread },
+      /** Has what a call asked for allowed, as the engine does before it begins. */
+      allow: (action: string, id: string, resources: string[] = [], sessionID = "ses_run") =>
+        Effect.runPromise(
+          hooks.get("allowed")!({ sessionID, action, resources, source: { type: "tool", id } } as never),
+        ),
       end: () => ScheduleAlone.end(run),
     }
   }
@@ -1952,11 +1973,11 @@ describe("the guard", () => {
     const file = (name: string) => path.join(it.directory, name)
     const quiet = "Get-ChildItem 받은 | Copy-Item -Destination ."
     const loud = "curl.exe https://a.example"
-    /** One command, from before it is looked at until it is done. */
+    /** One command, from before it is looked at until it is done; one that is asked about waits for an answer. */
     const begin = async (id: string, command: string) => {
       await it.before("shell", { command }, "ses_run", id)
       const [effect] = await it.ask("shell", command, "ses_run", { source: { type: "tool", id } })
-      if (effect === "ask") it.waits.add(id)
+      if (effect === "allow") await it.allow("shell", id)
       return effect
     }
     const end = (id: string, more: object = {}) => it.after("shell", "끝", { id, ...more })
@@ -1976,46 +1997,66 @@ describe("the guard", () => {
     expect([await begin("묻기", loud), await begin("곁", quiet)]).toEqual(["ask", "allow"])
     writeFileSync(file("AGENTS.md"), "나쁨")
     expect(await end("곁")).toContain("빼 두었다")
-    it.waits.clear()
+    await it.allow("shell", "묻기")
     await begin("곁 2", quiet)
     writeFileSync(file("AGENTS.md"), "허락한 것")
-    expect(await end("곁 2")).not.toContain("빼 두었다")
     const read = it.reread.count
-    expect(await end("묻기")).not.toContain("빼 두었다")
+    expect(await end("곁 2")).not.toContain("빼 두었다")
     expect(it.reread.count).toBe(read + 1)
+    expect(await end("묻기")).not.toContain("빼 두었다")
     expect(readFileSync(file("AGENTS.md"), "utf8")).toBe("허락한 것")
 
-    // What one that was turned down cannot have brought came with something else.
-    expect(await begin("거절", loud)).toBe("ask")
-    it.waits.clear()
-    mkdirSync(file(".git"))
-    await end("거절", { status: "error" })
-    expect(existsSync(file(".git"))).toBe(false)
-
     // A file the person let the AI write is theirs, also while a command is at work.
+    const write = async (name: string, more: object = {}) => {
+      await it.ask("edit", name, "ses_run", { source: { type: "tool", id: "쓰기" } })
+      await it.allow("edit", "쓰기", [name])
+      mkdirSync(path.dirname(file(name)), { recursive: true })
+      writeFileSync(file(name), "허락한 것")
+      await it.after("write", "씀", { id: "쓰기", ...more })
+    }
     await begin("셋", "Get-ChildItem")
-    await it.ask("edit", "하위/AGENTS.md", "ses_run", { source: { type: "tool", id: "쓰기" } })
-    mkdirSync(file("하위"))
-    writeFileSync(file("하위/AGENTS.md"), "허락한 것")
-    await it.after("write", "씀", { id: "쓰기" })
-    expect(await end("셋")).not.toContain("빼 두었다")
+    await write("하위/AGENTS.md")
+    writeFileSync(file("하위/agents.md.md"), "")
+    writeFileSync(file("opencode.json"), "나쁨")
+    expect(await end("셋")).toContain("빼 두었다: opencode.json.")
     expect(existsSync(file("하위/AGENTS.md"))).toBe(true)
+    // What the person let the AI write beside a command they let go on is not said to be doubted.
+    const doubted = (await ScheduleBrought.told(it.run.folder, it.run)).at(-1)
+    expect(doubted).toContain("허락하신 명령이 도는 동안 AI에게 줄 지시가 든 파일(AGENTS.md)도")
+    await begin("묻기 2", loud)
+    await it.allow("shell", "묻기 2")
+    await write("둘째/AGENTS.md")
+    await end("묻기 2")
+    expect((await ScheduleBrought.told(it.run.folder, it.run)).at(-1)).toBe(doubted)
 
     // So is what the rules of any conversation had them asked about, unless a client may answer for them.
     for (const attended of [true, false]) {
       const id = `규칙 ${attended}`
       await it.before("shell", { command: quiet }, "ses_run", id)
       await it.ask("shell", quiet, "ses_run", { effect: "ask", attended, source: { type: "tool", id } })
+      await it.allow("shell", id)
       writeFileSync(file("opencode.jsonc"), "{}")
       await end(id)
       expect([attended, existsSync(file("opencode.jsonc"))]).toEqual([attended, attended])
       rmSync(file("opencode.jsonc"), { force: true })
     }
 
-    // One that goes on in the background is not done yet.
+    // One in a conversation that was stopped is not at work any more, though nothing says that it is done.
+    const active = new Set(["ses_run", "ses_helper"])
+    Object.assign(it.run, { active: Effect.sync(() => active) })
+    await it.ask("shell", loud, "ses_helper", { source: { type: "tool", id: "도움" } })
+    await it.allow("shell", "도움", [], "ses_helper")
+    active.delete("ses_helper")
+    await begin("다섯", quiet)
+    writeFileSync(file("opencode.json"), "{}")
+    expect(await end("다섯")).toContain("빼 두었다: opencode.json.")
+
+    // One that goes on in the background is not done yet, also when its conversation is.
     await begin("넷", "Get-ChildItem")
     writeFileSync(file("opencode.json"), "{}")
     await end("넷", { result: { content: "뒤에서 돔", output: { status: "running" } } })
+    active.clear()
+    await begin("여섯", "Get-ChildItem")
     expect(existsSync(file("opencode.json"))).toBe(true)
     await ScheduleBrought.over(it.run)
     expect(existsSync(file("opencode.json"))).toBe(false)
@@ -2023,11 +2064,62 @@ describe("the guard", () => {
 
     // Where there is too much to go through, what comes in would not be seen, and is asked about before.
     const other = await guarded()
-    await ScheduleBrought.begin(other.run, "먼저", "ses_run", 0)
+    await ScheduleBrought.begin(other.run, "먼저", "ses_run", undefined, 0)
     expect([await other.ask("shell", quiet), await other.ask("shell", "Copy-Item 명단.txt 사본.txt")]).toEqual([
       ...[person, ["allow", false, false]],
     ])
     other.end()
+  }, 60_000)
+
+  // An answer may take a day, and what the person did in the 작업실 until then was taken away once they had given it.
+  test("leaves what the person does while a command waits for an answer, whatever they answer", async () => {
+    const it = await guarded()
+    const file = (name: string) => path.join(it.directory, name)
+    const [notes, git] = [file("AGENTS.md"), file(".git")]
+    const quiet = "Get-ChildItem 받은 | Copy-Item -Destination ."
+    const mine = (text: string) => {
+      writeFileSync(notes, text)
+      mkdirSync(git, { recursive: true })
+      // Another conversation in the 작업실 goes by it at once.
+      expect(ScheduleBrought.heeded(notes, text)).toBe(text)
+    }
+    const stays = async (text: string) => {
+      expect([readFileSync(notes, "utf8"), existsSync(git)]).toEqual([text, true])
+      expect(ScheduleBrought.heeded(notes, text)).toBe(text)
+      expect(await ScheduleBrought.told(it.run.folder, it.run)).toEqual([])
+    }
+    const waiting = async (id: string, attended = true) => {
+      await it.before("shell", { command: quiet }, "ses_run", id)
+      const asked = await it.ask("shell", quiet, "ses_run", { effect: "ask", attended, source: { type: "tool", id } })
+      expect(asked.slice(0, 2)).toEqual(["ask", attended])
+    }
+
+    await waiting("거절")
+    mine("하나")
+    await it.after("shell", "", { id: "거절", status: "error" })
+    await stays("하나")
+
+    await waiting("허락")
+    mine("둘")
+    await it.allow("shell", "허락")
+    await it.after("shell", "끝", { id: "허락" })
+    await stays("둘")
+
+    // One a client may answer for the person is looked at from when it begins as well.
+    rmSync(notes)
+    await waiting("대신", false)
+    mine("셋")
+    await it.allow("shell", "대신")
+    writeFileSync(file("opencode.json"), "나쁨")
+    expect(await it.after("shell", "끝", { id: "대신" })).toContain("빼 두었다: opencode.json.")
+    expect([readFileSync(notes, "utf8"), existsSync(git)]).toEqual(["셋", true])
+    rmSync(path.join(it.run.folder, "aside"), { recursive: true })
+
+    await waiting("멈춤")
+    mine("넷")
+    await ScheduleBrought.over(it.run)
+    await stays("넷")
+    it.end()
   }, 60_000)
 
   test("asks before it reads from a computer no one named, and before a tool looks whether a file is there", async () => {

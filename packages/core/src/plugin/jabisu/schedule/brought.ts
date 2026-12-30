@@ -165,19 +165,30 @@ interface Found {
 }
 
 /** What steers an AI or a program in a folder, by its path there. */
-type There = ReadonlyMap<string, Found>
+type There = Map<string, Found>
+
+/** A command or an edit at work, which one that still waits for an answer is not. */
+interface Work {
+  readonly session: string
+  /** Set when the person let it go on: a command may do anything then, and an edit write these files. */
+  readonly agreed?: true | readonly string[]
+  /** Set when it goes on in the background, where its conversation may end before it does. */
+  going?: boolean
+}
 
 interface Watch {
-  /** What was there before the commands at work began; nothing when there was too much to go through. */
+  /**
+   * What was there before the commands no one was asked about began; nothing when there was too much to go through.
+   * While none of them is at work it is what once was, and what changes is the person's doing.
+   */
   there?: There
-  /** The commands at work, and the conversation of each. */
-  readonly working: Map<string, string>
+  readonly working: Map<string, Work>
   /** What could not be put aside yet, as when another program holds it open, and what was there in its place. */
   readonly left: Map<string, Found | undefined>
   /** What came in while a command the person let go on was at work beside another, so that either may have brought it. */
   readonly doubted: Set<string>
-  /** Set when a command was done while such a one was still at work. */
-  mixed?: boolean
+  /** Set when something that came in and was not heeded until then stays, so that the engine has to read it anew. */
+  unread?: boolean
   /** What each file that was put aside said, and what was there in its place. */
   readonly gone: Map<string, { readonly said?: string; readonly was?: string }>
   /** One look or clearing at a time. */
@@ -192,61 +203,88 @@ const next = <A>(watch: Watch, work: () => Promise<A>) => {
   return done
 }
 
-/** Looks through the 작업실 before a command begins, unless others are at work since an earlier look. */
-export async function begin(alone: ScheduleAlone.Alone, call: string, session: string, most = FULL) {
+const unasked = (watch: Watch) => [...watch.working.values()].some((work) => !work.agreed)
+
+/**
+ * Notes that something begins, which is only once it is allowed: the person may take a day to answer, and what they do
+ * in the 작업실 until then is theirs. Before a command no one was asked about, the 작업실 is looked through, unless
+ * others are at work since an earlier look.
+ */
+export async function begin(
+  alone: ScheduleAlone.Alone,
+  call: string,
+  session: string,
+  agreed?: Work["agreed"],
+  most = FULL,
+) {
   const watch: Watch = watches.get(alone) ?? {
     ...{ working: new Map(), left: new Map(), doubted: new Set(), gone: new Map(), last: Promise.resolve() },
   }
   watches.set(alone, watch)
-  const first = watch.working.size === 0
+  const first = !agreed && !unasked(watch)
   // What the person has let in since the last look is heeded while it is looked for.
   if (first) watch.there = undefined
-  watch.working.set(call, session)
-  await next(watch, () => (first ? note(alone, watch, most) : Promise.resolve()))
+  const files = typeof agreed === "object" ? agreed.flatMap((file) => ScheduleAlone.within(alone, file) ?? []) : agreed
+  watch.working.set(call, { session, ...(files ? { agreed: files } : {}) })
+  // One beside another waits for the look of that one, or what it brings would pass for what was there.
+  if (!agreed) await next(watch, async () => (first ? note(alone, watch, most) : undefined))
 }
 
-/** Whether there was too much in the 작업실 to go through, so that what comes in would not be seen. */
-export const full = (alone: ScheduleAlone.Alone) => {
+/** Whether there is too much in the 작업실 to go through, so that what comes in would not be seen. */
+export async function full(alone: ScheduleAlone.Alone) {
   const watch = watches.get(alone)
-  return watch !== undefined && watch.working.size > 0 && watch.there === undefined
+  // Another command may only have begun to look.
+  if (watch && unasked(watch)) return next(watch, async () => watch.there === undefined)
+  return (await look(alone.directory, undefined, FULL)) === undefined
 }
 
-/** The commands at work, and the conversation of each. */
-export const working = (alone: ScheduleAlone.Alone): ReadonlyMap<string, string> =>
-  watches.get(alone)?.working ?? new Map()
-
-/** Leaves what is in the 작업실 as it is when something the person let go on is done. */
-export async function agreed(alone: ScheduleAlone.Alone, call: string) {
+/** Puts aside what came in by the time something is done, unless the person let it go on, and says what. */
+export async function done(alone: ScheduleAlone.Alone, call: string, failed = false): Promise<readonly string[]> {
   const watch = watches.get(alone)
-  if (!watch) return
-  watch.working.delete(call)
-  if (!watch.working.size && !watch.mixed) return
-  await next(watch, async () => {
-    watch.mixed = false
-    for (const { name } of await came(alone, watch)) if (!watch.left.has(name)) watch.doubted.add(name)
-    await note(alone, watch)
-  })
-}
-
-/** Puts aside what came in by the time a command is done, and says what; `mixed` when the person let another go on. */
-export async function done(alone: ScheduleAlone.Alone, call: string, mixed = false): Promise<readonly string[]> {
-  const watch = watches.get(alone)
-  if (!watch?.working.has(call)) return []
-  if (mixed) watch.mixed = true
+  const work = watch?.working.get(call)
+  if (!watch || !work) return []
   // It counts as at work until then, so that what it brought is not heeded meanwhile.
-  return next(watch, async () => (mixed ? [] : clear(alone, watch))).finally(() => watch.working.delete(call))
+  return next(watch, async () => {
+    if (typeof work.agreed !== "object") return settle(alone, watch)
+    // An edit brings what the person was asked about and nothing else.
+    if (failed) return []
+    if (unasked(watch)) await came(alone, watch)
+    watch.unread = true
+    return []
+  }).finally(() => watch.working.delete(call))
 }
 
-/** The same once a run is over, for a command that was cut short or what could not be put aside before. */
+/** Whether the engine has to read anew what the files of instructions say; it is asked once. */
+export const unread = (alone: ScheduleAlone.Alone) => {
+  const watch = watches.get(alone)
+  if (!watch?.unread) return false
+  watch.unread = false
+  return true
+}
+
+/** Notes that a command goes on in the background. */
+export const goes = (alone: ScheduleAlone.Alone, call: string) => {
+  const work = watches.get(alone)?.working.get(call)
+  if (work) work.going = true
+}
+
+/** Does the same for what was cut short, which no one says is done: its conversation is no longer at work. */
+export async function cut(alone: ScheduleAlone.Alone, active: ReadonlySet<string>) {
+  for (const [call, work] of [...(watches.get(alone)?.working ?? [])])
+    if (!work.going && !active.has(work.session)) await done(alone, call)
+}
+
+/** The same once a run is over, for all that is still at work or could not be put aside before. */
 export async function over(alone: ScheduleAlone.Alone) {
   const watch = watches.get(alone)
-  if (watch && (watch.working.size || watch.left.size)) await next(watch, () => clear(alone, watch))
+  if (watch && (watch.working.size || watch.left.size))
+    await next(watch, () => settle(alone, watch)).finally(() => watch.working.clear())
 }
 
 /**
- * What a file of instructions is taken to say while a run is at work: what it said before the commands at work, which may
- * have brought or changed it, and nothing when it was not there. The engine reads it anew while they are still at work,
- * and notices only a moment later that it was put aside.
+ * What a file of instructions is taken to say while a run is at work: what it said before the commands at work that no
+ * one was asked about, which may have brought or changed it, and nothing when it was not there. The engine reads it anew
+ * while they are still at work, and notices only a moment later that it was put aside.
  */
 export function heeded(file: string, said: string) {
   // One of the internet has an address for its path.
@@ -258,7 +296,7 @@ export function heeded(file: string, said: string) {
     const gone = watch.gone.get(name)
     // The person may have brought it back since.
     if (gone?.said === said && now(file) !== said) return gone.was
-    if (!watch.left.has(name) && (!watch.working.size || !watch.there)) continue
+    if (!watch.left.has(name) && (!unasked(watch) || !watch.there)) continue
     const was = watch.left.get(name) ?? watch.there?.get(name)
     if (!was?.text) return was ? said : undefined
     return text(was.text)
@@ -307,28 +345,46 @@ const called = (names: readonly string[]) => {
 }
 
 async function note(alone: ScheduleAlone.Alone, watch: Watch, most = FULL) {
-  const there = await look(alone.directory, undefined, most)
-  // What is still to be put aside is not taken for something that was there.
-  for (const [name, was] of watch.left) was ? there?.set(name, was) : there?.delete(name)
-  watch.there = there
+  watch.there = await look(alone.directory, undefined, most)
 }
 
-/** What came in or was changed since the last look, and what was there in its place. */
-async function came(alone: ScheduleAlone.Alone, { there }: Watch) {
-  const now = there && (await look(alone.directory, there))
-  return [...(now ?? [])].flatMap(([name, found]) => {
-    const was = there!.get(name)
-    const same = was && (was.mark === found.mark || !was.text || (found.text && was.text.equals(found.text)))
-    return same ? [] : [{ name, found, was }]
-  })
+const same = (found: Found, was?: Found) =>
+  was !== undefined && (was.mark === found.mark || !was.text || (found.text && was.text.equals(found.text)))
+
+/** What came in or was changed since the last look, but for what the edits the person let go on write. */
+async function came(alone: ScheduleAlone.Alone, watch: Watch) {
+  const { there } = watch
+  if (!there) return []
+  const files = [...watch.working.values()].flatMap((work) => (typeof work.agreed === "object" ? work.agreed : []))
+  for (;;) {
+    const list = [...(await look(alone.directory, there))!].flatMap(([name, found]) => {
+      const was = there.get(name)
+      return same(found, was) ? [] : [{ name, found, was }]
+    })
+    // Theirs is there from then on. A new folder is all that is named of it, so what else is in it is looked for again.
+    const theirs = list.filter(({ name }) => files.some((file) => under(name, file)))
+    if (!theirs.length) return list.filter(({ name }) => !watch.left.has(name))
+    for (const { name, found } of theirs) there.set(name, found)
+  }
 }
 
-async function clear(alone: ScheduleAlone.Alone, watch: Watch) {
-  const cleared: string[] = []
-  const found = await came(alone, watch)
-  watch.mixed = false
+/** Puts aside what came in, or leaves it as it is when a command the person let go on may have brought it. */
+async function settle(alone: ScheduleAlone.Alone, watch: Watch) {
+  const found = unasked(watch) ? await came(alone, watch) : []
+  if ([...watch.working.values()].some((work) => work.agreed === true)) {
+    if (!found.length) return []
+    for (const { name } of found) watch.doubted.add(name)
+    watch.unread = true
+    await note(alone, watch)
+    return []
+  }
+  const stuck = await Promise.all(
+    [...watch.left].map(async ([name, was]) => ({ name, was, found: await state(path.join(alone.directory, name)) })),
+  )
   watch.left.clear()
-  for (const { name, found: now, was } of found) {
+  const cleared: string[] = []
+  for (const { name, found: now, was } of [...stuck, ...found]) {
+    if (!now || same(now, was)) continue
     if (!(await aside(alone, name, was?.text))) {
       watch.left.set(name, was)
       continue

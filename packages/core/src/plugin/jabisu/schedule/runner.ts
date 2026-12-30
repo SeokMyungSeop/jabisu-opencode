@@ -287,6 +287,8 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
         const at = yield* Clock.currentTimeMillis
 
         if (store.grant(schedule.id, "stop")) return "사람이 멈췄어요."
+        const active = yield* deps.sessions.active
+        yield* Effect.promise(() => ScheduleBrought.cut(alone, active))
         const pending = yield* Permission.Service.use((permission) => permission.list()).pipe(
           deps.instances.provide(session),
           Effect.orElseSucceed(() => []),

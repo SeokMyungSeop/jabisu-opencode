@@ -15,7 +15,7 @@ import { ScheduleAlone } from "./alone.js"
 import { ScheduleBrought } from "./brought.js"
 import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
-import { CHANGES, ELSEWHERE, unknown } from "./powershell.js"
+import { BRINGS, CHANGES, ELSEWHERE, unknown } from "./powershell.js"
 import { ScheduleRunner } from "./runner.js"
 
 // What holds for a conversation a schedule began, and for the helpers it hands work to: it is told that no one may be
@@ -43,6 +43,8 @@ const ATTENDED = /^(?:browser|devserver)/i
 /** What reads files, and which of it names the folder beside what it looks for. */
 const READS = new Set(["read", "glob", "grep", "external_directory"])
 const SEARCHES = new Set(["glob", "grep"])
+/** What may bring in what steers an AI or a program. */
+const BEGINS = new Set(["shell", "edit"])
 /** What goes on after it has answered; a run waits for it, or it would work on once the run is over. */
 const LASTS = new Set(["shell", "subagent"])
 
@@ -152,6 +154,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     if (yield* far(run, said.directory)) return { reason: ELSEWHERE, pythons: [] }
     // Why the last file asked after is not to be written to, which is why the command is asked about.
     let last: string | undefined
+    let unseen = false
     const named = yield* hosts(run)
     const inside = (file: string) => {
       const why = barred(run, file)
@@ -173,7 +176,10 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
           // Nothing is read as a setting from the folder for temporary files.
           if (into !== undefined && !under(deps.directory, into)) return false
           // What comes in unseen is put aside afterwards, but not where something was there that it may write over.
-          if (!files) return run.steers === true || ScheduleBrought.full(run)
+          if (!files) {
+            unseen = true
+            return run.steers === true
+          }
           if (ScheduleBrought.refilled(files, unpacks, puts)) return true
           return unpacks ? ScheduleBrought.unpacked(files) : ScheduleBrought.copied(files)
         },
@@ -185,6 +191,8 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       }),
     )
     if (found.reason) return { reason: reasoned(found.reason), pythons: found.pythons }
+    if (unseen && (yield* Effect.promise(() => ScheduleBrought.full(run))))
+      return { reason: BRINGS, pythons: found.pythons }
     // Where a script writes outside by a plain name is asked about before it runs rather than stopped while it does.
     const away = JabisuCommand.changes("python -", {
       ...{ powershell: false, kept: true, held: true },
@@ -316,15 +324,30 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     }),
   )
 
+  // What a command brings is looked for from when it begins, and not while it waits for an answer.
+  yield* ctx.permission.hook("allowed", (event) =>
+    Effect.gen(function* () {
+      if (event.source?.type !== "tool" || !BEGINS.has(event.action)) return
+      const run = yield* alone(event.sessionID)
+      if (!run) return
+      const call = event.source.id
+      const agreed = run.asked?.has(call) ? (event.action === "shell" ? true : event.resources) : undefined
+      // An edit no one was asked about is not of a file that steers an AI or a program.
+      if (event.action !== "shell" && !agreed) return
+      // What was cut short before is not at work beside it.
+      const active = yield* run.active ?? Effect.undefined
+      if (active) yield* Effect.promise(() => ScheduleBrought.cut(run, active))
+      yield* Effect.promise(() => ScheduleBrought.begin(run, call, event.sessionID, agreed))
+    }),
+  )
+
   yield* ctx.tool.hook("execute.before", (event) =>
     Effect.gen(function* () {
       const run = yield* alone(event.sessionID)
       if (!run) return
       // A command is looked at as a whole, with the folders in it.
-      if (event.tool === "shell") {
-        ;(run.reached ??= new Set()).add(event.id)
-        yield* Effect.promise(() => ScheduleBrought.begin(run, event.id, event.sessionID))
-      } else if (Predicate.isObject(event.input))
+      if (event.tool === "shell") (run.reached ??= new Set()).add(event.id)
+      else if (Predicate.isObject(event.input))
         // Asking whether a file is there reaches the computer it is on, so the person is asked before the tool looks.
         for (const file of [event.input.path, event.input.svg])
           if (typeof file === "string" && (yield* far(run, file))) {
@@ -356,29 +379,15 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     }),
   )
 
-  /** Whether a command the person let go on is at work, which may bring what it does as well. */
-  const others = Effect.fnUntraced(function* (run: ScheduleAlone.Alone, but: string) {
-    const calls = [...ScheduleBrought.working(run)].filter(([call]) => call !== but && run.asked?.has(call))
-    if (!calls.length) return false
-    // One in a conversation that has ended was cut short, and one that still waits for an answer has done nothing.
-    const active = yield* run.active ?? Effect.undefined
-    const waiting = yield* Effect.forEach(ScheduleAlone.members(run), (session) =>
-      ctx.permission.list({ sessionID: session as SessionSchema.ID }).pipe(Effect.orElseSucceed(() => [])),
-    )
-    const asked = new Set(waiting.flat().flatMap((request) => request.source?.id ?? []))
-    return calls.some(([call, session]) => active?.has(session) !== false && !asked.has(call))
-  })
-
   /** Puts aside what came in with a command no one was asked about and steers an AI or a program, and says what. */
   const cleared = Effect.fnUntraced(function* (run: ScheduleAlone.Alone, event: ToolHooks["execute.after"]) {
-    if (event.status === "completed" && run.asked?.has(event.id)) {
-      yield* Effect.promise(() => ScheduleBrought.agreed(run, event.id))
-      yield* deps.reread
+    if (event.status === "completed" && !run.asked?.has(event.id) && going(event.result)) {
+      ScheduleBrought.goes(run, event.id)
       return []
     }
-    if (event.tool !== "shell" || (event.status === "completed" && going(event.result))) return []
-    const mixed = yield* others(run, event.id)
-    return yield* Effect.promise(() => ScheduleBrought.done(run, event.id, mixed))
+    const aside = yield* Effect.promise(() => ScheduleBrought.done(run, event.id, event.status === "error"))
+    if (ScheduleBrought.unread(run)) yield* deps.reread
+    return aside
   })
 
   // Where a run may go on the internet follows from what it has searched for and read.

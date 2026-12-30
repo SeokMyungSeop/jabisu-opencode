@@ -248,6 +248,8 @@ const layer = Layer.effect(
       Effect.gen(function* () {
         if (closed) return yield* Effect.die(new DeclinedError())
         const result = yield* evaluateInput(input)
+        const { sessionID, action, resources, source } = input
+        const allowed = hooks.trigger("permission", "allowed", { sessionID, action, resources, source })
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (result.effect === "deny") {
@@ -258,21 +260,24 @@ const layer = Layer.effect(
                 reason: result.message,
               })
             }
-            if (result.effect === "allow") return
-            const item = yield* create(request(input, result), input.agent)
-            return yield* restore(Deferred.await(item.deferred)).pipe(
-              // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
-              // must not convert a user's decline into model-facing tool output. The decline
-              // resurfaces as a typed failure at SessionModelRequest.executeTool. A decline
-              // WITH feedback (CorrectedError) intentionally stays typed so the leaf can turn
-              // it into ToolFailure and the model continues.
-              Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  pending.delete(item.request.id)
-                }),
-              ),
-            )
+            if (result.effect === "ask") {
+              const item = yield* create(request(input, result), input.agent)
+              yield* restore(Deferred.await(item.deferred)).pipe(
+                // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
+                // must not convert a user's decline into model-facing tool output. The decline
+                // resurfaces as a typed failure at SessionModelRequest.executeTool. A decline
+                // WITH feedback (CorrectedError) intentionally stays typed so the leaf can turn
+                // it into ToolFailure and the model continues.
+                Effect.catchTag("Permission.DeclinedError", (error) => Effect.die(error)),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    pending.delete(item.request.id)
+                  }),
+                ),
+              )
+            }
+            // An answer may take a day, so what goes by when the action begins cannot go by the evaluation.
+            yield* restore(allowed)
           }),
         )
       }),

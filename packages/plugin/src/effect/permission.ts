@@ -22,8 +22,17 @@ export interface PermissionEvaluation {
   message?: string
 }
 
+export interface PermissionAllowed {
+  readonly sessionID: Session.ID
+  readonly action: string
+  readonly resources: ReadonlyArray<string>
+  readonly source?: Permission.Source
+}
+
 export interface PermissionHooks {
   readonly evaluate: PermissionEvaluation
+  /** Runs once an action is allowed, by the rules or by an answer however long it took, and before it begins. */
+  readonly allowed: PermissionAllowed
 }
 
 export type PermissionDomain = Pick<PermissionApi<unknown>, "list" | "get" | "reply"> & {

@@ -243,6 +243,18 @@ describe("what is there once a command is done", () => {
     it.end()
   })
 
+  test("has a command wait until another that begins with it has looked what is there", async () => {
+    // So far down that it is not looked at before the second could have put something there.
+    const it = start({ "가/나/다/라/글.txt": "" })
+    const first = ScheduleBrought.begin(it.alone, "하나", "ses_run")
+    await ScheduleBrought.begin(it.alone, "둘", "ses_run")
+    it.put("가/나/다/라/AGENTS.md", "나쁨")
+    await first
+    expect(await ScheduleBrought.done(it.alone, "둘")).toEqual([path.join("가", "나", "다", "라", "AGENTS.md")])
+    expect(await ScheduleBrought.done(it.alone, "하나")).toEqual([])
+    it.end()
+  })
+
   test("puts back what was there, and lets be what a person did between two commands", async () => {
     const it = start({ "AGENTS.md": "사람의 것", ".git/config": "사람의 것", ".git/index": "1" })
     expect(await it.command(() => it.put("새.txt", "x"))).toEqual([])
@@ -268,21 +280,108 @@ describe("what is there once a command is done", () => {
   test("leaves what the person let come in, and says which may have come with something else", async () => {
     const it = start()
     const { alone } = it
-    await ScheduleBrought.begin(alone, "허락", "ses_run")
+    const file = path.join(it.directory, "AGENTS.md")
+    await ScheduleBrought.begin(alone, "허락", "ses_run", true)
     it.put("AGENTS.md", "허락한 것")
-    await ScheduleBrought.agreed(alone, "허락")
+    expect(ScheduleBrought.heeded(file, "허락한 것")).toBe("허락한 것")
+    expect(await ScheduleBrought.done(alone, "허락")).toEqual([])
     expect(await it.command(() => {})).toEqual([])
     expect(it.there()).toEqual(["AGENTS.md"])
     expect(await it.told()).toBe("")
 
+    // Also when the run is stopped while it is at work.
+    await ScheduleBrought.begin(alone, "허락 1", "ses_run", true)
+    it.put(".git/config", "허락한 것")
+    it.put("AGENTS.md", "허락한 것 1")
+    expect(ScheduleBrought.heeded(file, "허락한 것 1")).toBe("허락한 것 1")
+    await ScheduleBrought.over(alone)
+    expect([it.there(), it.read("AGENTS.md"), await it.told()]).toEqual([
+      ...[[".git/config", "AGENTS.md"], "허락한 것 1", ""],
+    ])
+
     // One that is done while the other is still at work cannot be told to have brought it.
-    await ScheduleBrought.begin(alone, "허락 2", "ses_run")
+    await ScheduleBrought.begin(alone, "허락 2", "ses_run", true)
     await ScheduleBrought.begin(alone, "그냥", "ses_run")
     it.put("opencode.json", "{}")
-    expect(await ScheduleBrought.done(alone, "그냥", true)).toEqual([])
-    await ScheduleBrought.agreed(alone, "허락 2")
-    expect(it.there()).toEqual(["AGENTS.md", "opencode.json"])
+    expect(await ScheduleBrought.done(alone, "그냥")).toEqual([])
+    // It was not heeded until then, so the engine is told once to read it.
+    expect([ScheduleBrought.unread(alone), ScheduleBrought.unread(alone)]).toEqual([true, false])
+    await ScheduleBrought.done(alone, "허락 2")
+    expect(it.there()).toEqual([".git/config", "AGENTS.md", "opencode.json"])
     expect(await it.told()).toContain("허락하신 명령이 도는 동안 AI나 프로그램이 할 일을 정하는 파일(opencode.json)도")
+    it.end()
+  })
+
+  test("takes from an edit the person let go on what they were asked about, and nothing else", async () => {
+    const it = start({ "AGENTS.md": "처음" })
+    const { alone } = it
+    const file = path.join(it.directory, "AGENTS.md")
+    const edit = (...files: string[]) => ScheduleBrought.begin(alone, "쓰기", "ses_run", files)
+    // Beside a command the person let go on as well there is nothing to doubt.
+    await ScheduleBrought.begin(alone, "허락", "ses_run", true)
+    await edit("AGENTS.md")
+    it.put("AGENTS.md", "허락한 것")
+    await ScheduleBrought.done(alone, "쓰기")
+    await ScheduleBrought.done(alone, "허락")
+    expect(await it.told()).toBe("")
+
+    // Beside one no one was asked about, whichever of the two is done first.
+    for (const first of ["쓰기", "그냥"]) {
+      await ScheduleBrought.begin(alone, "그냥", "ses_run")
+      await edit("agents.md", ".claude/settings.json")
+      it.put("AGENTS.md", `허락한 것 ${first}`)
+      it.put(".claude/settings.json", `허락한 것 ${first}`)
+      it.put(".claude/CLAUDE.md", "나쁨")
+      if (first === "쓰기") {
+        expect(await ScheduleBrought.done(alone, "쓰기")).toEqual([])
+        expect(ScheduleBrought.heeded(file, `허락한 것 ${first}`)).toBe(`허락한 것 ${first}`)
+      }
+      expect(await ScheduleBrought.done(alone, "그냥")).toEqual([path.join(".claude", "CLAUDE.md")])
+      await ScheduleBrought.done(alone, "쓰기")
+      expect(["AGENTS.md", ".claude/settings.json"].map(it.read)).toEqual(Array(2).fill(`허락한 것 ${first}`))
+      expect(it.there()).toEqual([".claude/settings.json", "AGENTS.md"])
+    }
+    expect(await it.told()).not.toContain("허락하신 명령이")
+
+    // One that failed wrote nothing, and what is there came with the command.
+    await ScheduleBrought.begin(alone, "그냥", "ses_run")
+    await edit("AGENTS.md")
+    it.put("AGENTS.md", "나쁨")
+    await ScheduleBrought.done(alone, "쓰기", true)
+    expect(await ScheduleBrought.done(alone, "그냥")).toEqual(["AGENTS.md"])
+    expect(it.read("AGENTS.md")).toBe("허락한 것 그냥")
+    it.end()
+  })
+
+  test("does not count one whose conversation has ended as at work", async () => {
+    const it = start({ "AGENTS.md": "사람의 것" })
+    const { alone } = it
+    const file = path.join(it.directory, "AGENTS.md")
+    const active = new Set(["ses_run"])
+    await ScheduleBrought.begin(alone, "끊김", "ses_helper")
+    it.put("하위/AGENTS.md", "나쁨")
+    await ScheduleBrought.cut(alone, new Set([...active, "ses_helper"]))
+    expect(it.there()).toEqual(["AGENTS.md", "하위/AGENTS.md"])
+    await ScheduleBrought.cut(alone, active)
+    expect(it.there()).toEqual(["AGENTS.md"])
+    // What the person does from then on is theirs.
+    it.put("AGENTS.md", "사람이 고침")
+    expect(ScheduleBrought.heeded(file, "사람이 고침")).toBe("사람이 고침")
+    expect(await it.command(() => it.put("하위/AGENTS.md", "또"))).toEqual([path.join("하위", "AGENTS.md")])
+    expect(it.read("AGENTS.md")).toBe("사람이 고침")
+
+    // One the person let go on is no reason any more to leave what another brings.
+    await ScheduleBrought.begin(alone, "허락", "ses_helper", true)
+    await ScheduleBrought.cut(alone, active)
+    expect(await it.command(() => it.put(".git/config", "나쁨"))).toEqual([".git"])
+
+    // One that goes on in the background is at work until the run is over.
+    await ScheduleBrought.begin(alone, "뒤에서", "ses_helper")
+    ScheduleBrought.goes(alone, "뒤에서")
+    await ScheduleBrought.cut(alone, active)
+    it.put("opencode.json", "{}")
+    await ScheduleBrought.over(alone)
+    expect(it.there()).toEqual(["AGENTS.md"])
     it.end()
   })
 
@@ -343,11 +442,14 @@ describe("what is there once a command is done", () => {
 
   test("knows when there is too much to go through", async () => {
     const it = start({ "하나.txt": "", "둘.txt": "", "안/셋.txt": "" })
-    await ScheduleBrought.begin(it.alone, "call", "ses_run", 3)
-    expect(ScheduleBrought.full(it.alone)).toBe(true)
+    await ScheduleBrought.begin(it.alone, "call", "ses_run", undefined, 3)
+    expect(await ScheduleBrought.full(it.alone)).toBe(true)
     expect(await ScheduleBrought.done(it.alone, "call")).toEqual([])
-    await ScheduleBrought.begin(it.alone, "call", "ses_run", 4)
-    expect(ScheduleBrought.full(it.alone)).toBe(false)
+    expect(await ScheduleBrought.full(it.alone)).toBe(false)
+    // One that has only begun to look is waited for.
+    const begun = ScheduleBrought.begin(it.alone, "call", "ses_run", undefined, 4)
+    expect(await ScheduleBrought.full(it.alone)).toBe(false)
+    await begun
     it.end()
   })
 })

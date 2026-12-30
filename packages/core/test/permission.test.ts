@@ -14,6 +14,7 @@ import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionMessage } from "@opencode/core/session/message"
 import { SessionTable } from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { ShellParse } from "@opencode/core/shell/parse"
@@ -364,6 +365,51 @@ describe("Permission", () => {
       expect(seen[0]).toEqual(rules)
       yield* asked.service.reply({ requestID: asked.request.id, reply: "once" })
       yield* Fiber.join(asked.fiber)
+    }),
+  )
+
+  // What a plugin counts from the evaluation on also counts the day an answer may take, and what is then turned down.
+  it.effect("tells a hook once an action is allowed, by the rules or by an answer, and never when it is not", () =>
+    Effect.gen(function* () {
+      yield* setup([
+        { action: "shell", resource: "*", effect: "ask" },
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "read", resource: "secret", effect: "deny" },
+      ])
+      const hooks = yield* PluginHooks.Service
+      const seen: string[] = []
+      yield* hooks.register("permission", "allowed", ({ action, resources, source }) =>
+        Effect.sync(() => void seen.push([action, ...resources, source?.id].join(" "))),
+      )
+      const source = (id: string) => ({ type: "tool" as const, messageID: SessionMessage.ID.create(), id })
+
+      const service = yield* Permission.Service
+      yield* service.assert(assertion({ source: source("call_1") }))
+      expect(seen).toEqual(["read src/index.ts call_1"])
+      yield* service.assert(assertion({ resources: ["secret"] })).pipe(Effect.exit)
+      yield* service.ask(assertion())
+
+      const shell = (id: string) =>
+        waitForRequest({
+          id: Permission.ID.create(`per_${id}`),
+          action: "shell",
+          resources: ["ls"],
+          source: source(id),
+        })
+      const answered = yield* shell("call_2")
+      expect(seen).toHaveLength(1)
+      yield* service.reply({ requestID: answered.request.id, reply: "once" })
+      yield* Fiber.join(answered.fiber)
+      expect(seen).toEqual(["read src/index.ts call_1", "shell ls call_2"])
+
+      for (const message of [undefined, "하지 마세요"]) {
+        const declined = yield* shell("call_3")
+        yield* service.reply({ requestID: declined.request.id, reply: "reject", message })
+        yield* Fiber.await(declined.fiber)
+      }
+      const stopped = yield* shell("call_4")
+      yield* Fiber.interrupt(stopped.fiber)
+      expect(seen).toHaveLength(2)
     }),
   )
 
