@@ -698,6 +698,142 @@ describe("ReadTool documents", () => {
     )
   })
 
+  test("writes the numbers of every sheet as Excel in Korean shows them, in new workbooks and old, from 1900 or 1904", async () => {
+    const formats: readonly (readonly [code: string, value: number | string, text: string])[] = [
+      ["yyyy-mm-dd(aaa)", 46204, "2026-07-01(수)"],
+      ["yyyy. m. d.", 46204, "2026. 7. 1."],
+      ["[$-412]AM/PM h:mm", 46204.6, "오후 2:24"],
+      ["m/d/yy", 46204, "2026-07-01"],
+      ["m/d/yy h:mm", 46204.6, "2026-07-01 14:24"],
+      ["0건", 12, "12건"],
+      ["0h", 8, "8"],
+      ["@님", "홍길동", "홍길동님"],
+      // As they were read before: right by SheetJS, hidden on purpose, and a number that is no date, which was left out.
+      ["0.0%", 0.352, "35.2%"],
+      ["yyyy\\-mm\\-dd", 46204, "2026-07-01"],
+      [";;;", 12, ""],
+      ["yyyy.mm.dd", 20260701, "20260701"],
+      ["yyyy-mm-dd", 20260701, "20260701"],
+    ]
+    const workbook = (date1904: boolean) => {
+      const sheet = utils.aoa_to_sheet([["서식", "값"]])
+      formats.forEach(([code, value], index) => {
+        const early = date1904 && typeof value === "number" && value > 1462 && value < 1e6
+        sheet[`A${index + 2}`] = { t: "s", v: `${index}번` }
+        sheet[`B${index + 2}`] = {
+          t: typeof value === "string" ? "s" : "n",
+          v: early ? value - 1462 : value,
+          z: code,
+        }
+      })
+      // What a formula that failed shows is no date.
+      sheet[`B${formats.length + 2}`] = { t: "e", v: 42, w: "#N/A", z: "yyyy.mm.dd" }
+      sheet["!ref"] = `A1:B${formats.length + 2}`
+      const made = utils.book_new()
+      utils.book_append_sheet(made, sheet, "상반기")
+      utils.book_append_sheet(made, sheet, "하반기")
+      made.Workbook = { ...made.Workbook, WBProps: { date1904 } }
+      return made
+    }
+    const rows = ["서식,값", ...formats.map(([, , text], index) => `${index}번${text && ","}${text}`), ",#N/A"].join(
+      "\n",
+    )
+
+    for (const bookType of ["xlsx", "xlsb", "biff8"] as const)
+      for (const date1904 of [false, true])
+        expect([
+          bookType,
+          date1904,
+          await DocumentText.text("sheet", write(workbook(date1904), { type: "buffer", bookType })),
+        ]).toEqual([bookType, date1904, `## 시트: 상반기\n${rows}\n\n## 시트: 하반기\n${rows}`])
+  })
+
+  test("reads what the cells of an OpenDocument sheet show, whether or not they name their format", async () => {
+    const urn = "urn:oasis:names:tc:opendocument:xmlns"
+    const names = `xmlns:office="${urn}:office:1.0" xmlns:table="${urn}:table:1.0" xmlns:text="${urn}:text:1.0" xmlns:style="${urn}:style:1.0" xmlns:number="${urn}:datastyle:1.0"`
+    const cells: readonly (readonly [value: string, text: string])[] = [
+      [`office:value-type="date" office:date-value="2026-07-01T14:24:00"`, "2026-07-01 14:24"],
+      [`office:value-type="date" office:date-value="2026-07-01"`, "2026. 7. 1.(수)"],
+      [`office:value-type="time" office:time-value="PT14H24M00S"`, "오후 2:24"],
+      [`office:value-type="float" office:value="1234567"`, "1,234,567원"],
+      [`office:value-type="string"`, "미정"],
+    ]
+    const rows = (named: string) =>
+      cells
+        .map(
+          ([value, text]) =>
+            `<table:table-row><table:table-cell ${named} ${value}><text:p>${text}</text:p></table:table-cell></table:table-row>`,
+        )
+        .join("")
+    const sheet = (name: string, content: string) => `<table:table table:name="${name}">${content}</table:table>`
+    const days = `<number:date-style style:name="N1"><number:month/><number:text>.</number:text><number:day/></number:date-style><style:style style:name="ce1" style:family="table-cell" style:data-style-name="N1"/>`
+    const file = zip({
+      mimetype: "application/vnd.oasis.opendocument.spreadsheet",
+      "META-INF/manifest.xml": xml(`<manifest:manifest xmlns:manifest="${urn}:manifest:1.0"/>`),
+      "styles.xml": xml(`<office:document-styles ${names}/>`),
+      "content.xml": xml(
+        `<office:document-content ${names}><office:automatic-styles>${days}</office:automatic-styles><office:body><office:spreadsheet>${[
+          sheet("열", `<table:table-column table:default-cell-style-name="ce1"/>${rows("")}`),
+          sheet("칸", rows(`table:style-name="ce1"`)),
+          // A program may leave out what a cell shows.
+          sheet(
+            "값",
+            `<table:table-row><table:table-cell office:value-type="date" office:date-value="2026-07-01"></table:table-cell></table:table-row>`,
+          ),
+        ].join("")}</office:spreadsheet></office:body></office:document-content>`,
+      ),
+    })
+    const shown = cells.map(([, text]) => (text.includes(",") ? `"${text}"` : text)).join("\n")
+
+    expect(await DocumentText.text("sheet", file)).toBe(
+      `## 시트: 열\n${shown}\n\n## 시트: 칸\n${shown}\n\n## 시트: 값\n2026-07-01`,
+    )
+  })
+
+  test("knows the formats Excel in Korean has ready, of which a workbook gives only the numbers", async () => {
+    const texts = { 14: "2026-07-01", 31: "2026년 07월 01일", 34: "2026-07-01", 41: " 46,204 ", 3: "46,204" }
+    const entries = book({
+      예산: sheetOf(
+        `<row r="1">${Object.keys(texts)
+          .map((_, index) => `<c r="${"ABCDE"[index]}1" s="${index}"><v>46204</v></c>`)
+          .join("")}</row>`,
+      ),
+    })
+    const styled = {
+      ...entries,
+      "[Content_Types].xml": entries["[Content_Types].xml"].replace(
+        "</Types>",
+        `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+      ),
+      "xl/styles.xml": `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs>${Object.keys(
+        texts,
+      )
+        .map((number) => `<xf numFmtId="${number}"/>`)
+        .join("")}</cellXfs></styleSheet>`,
+    }
+    // The numbers stand in their order in an object.
+    const read = Object.values(texts).map((text) => (text.includes(",") ? `"${text}"` : text))
+    expect(await DocumentText.text("sheet", zip(styled))).toBe(`## 시트: 예산\n${read.join(",")}`)
+
+    // An old one, whose format 0.000 gets the number 31 in its cell's style and a number that is in no style.
+    const sheet = utils.aoa_to_sheet([[46204]])
+    sheet.A1.z = "0.000"
+    const old = utils.book_new()
+    utils.book_append_sheet(old, sheet, "예산")
+    const container = CFB.read(write(old, { type: "buffer", bookType: "biff8" }), { type: "buffer" })
+    const stream = Buffer.from(CFB.find(container, "/Workbook")!.content as Uint8Array)
+    let custom = 0
+    for (let at = 0; at + 4 <= stream.length; at += 4 + stream.readUInt16LE(at + 2)) {
+      const kind = stream.readUInt16LE(at)
+      if (kind === 0x41e && stream.subarray(at + 9, at + 19).equals(utf16("0.000"))) {
+        custom = stream.readUInt16LE(at + 4)
+        stream.writeUInt16LE(500, at + 4)
+      }
+      if (kind === 0xe0 && custom && stream.readUInt16LE(at + 6) === custom) stream.writeUInt16LE(31, at + 6)
+    }
+    expect(await DocumentText.text("sheet", compound({ Workbook: stream }))).toBe("## 시트: 예산\n2026년 07월 01일")
+  })
+
   // By its address alone, models took the comment for one on the line of that number, two rows further down.
   test("says which row of the sheet a comment is on and what that says, and which rows are left out", async () => {
     const workbook = utils.book_new()
@@ -2245,11 +2381,107 @@ describe("ReadDocument text to search", () => {
       expect.stringContaining("그 글자는 위의 글에서 빠졌어요."),
     ])
 
-    // PDF.js asks for the files of these two fonts as well, and nothing is left out without them.
+    // PDF.js asks for the file of this font as well, and nothing is left out without it.
     const helvetica = [standard("Helvetica"), Buffer.from("Report 2026").toString("hex")] as const
-    expect((await pdf(helvetica, [standard("Symbol"), "616263"], [standard("ZapfDingbats"), "6C"])).text).toBe(
-      "## 쪽 1\nReport 2026\n\n## 쪽 2\nαβχ\n\n## 쪽 3\nl",
-    )
+    expect((await pdf(helvetica, [standard("Symbol"), "616263"])).text).toBe("## 쪽 1\nReport 2026\n\n## 쪽 2\nαβχ")
+  })
+
+  test("reads the ticks and boxes of a form, drawn with letters of a font of signs, as what they show", async () => {
+    // The font may be in the file or not. A tick is a 4 there.
+    const read = async (font: string) => {
+      const text = [
+        "BT /F1 12 Tf 20 100 Td (Room 4, 44 people) Tj ET",
+        "BT /F2 12 Tf 20 80 Td (4) Tj /F1 12 Tf ( agreed) Tj ET",
+        "BT /F2 12 Tf 20 60 Td (8) Tj /F1 12 Tf ( refused) Tj ET",
+        "BT /F2 12 Tf 20 40 Td (nlo\\300) Tj /F1 12 Tf ( 4) Tj ET",
+      ].join(" ")
+      return ReadDocument.convert(
+        "pdf",
+        Buffer.from(
+          [
+            "%PDF-1.4",
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+            "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+            "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >> endobj",
+            `4 0 obj << /Length ${text.length} >> stream`,
+            text,
+            "endstream endobj",
+            "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+            `6 0 obj << /Type /Font /Subtype /Type1 ${font} >> endobj`,
+            "trailer << /Root 1 0 R >>",
+            "%%EOF",
+          ].join("\n"),
+        ),
+      ).then((converted) => converted.text)
+    }
+    const named = "/Encoding << /Type /Encoding /Differences [52 /a20 56 /a24 108 /a71 110 /a73 /a74 192 /a140] >>"
+    const signs = "## 쪽 1\nRoom 4, 44 people\n✔ agreed\n✘ refused\n■●❏➀ 4"
+
+    expect(await read("/BaseFont /ZapfDingbats")).toBe(signs)
+    expect(await read(`/BaseFont /ABCDEF+Dingbats ${named}`)).toBe(signs)
+    expect(await read("/BaseFont /Courier")).toBe("## 쪽 1\nRoom 4, 44 people\n4 agreed\n8 refused\nnlo 4")
+  })
+
+  test("reads the ticks on every page of forms put together, without unpacking the scans behind them", async () => {
+    const stream = (id: number, head: string, content: Buffer | string) => [
+      `${id} 0 obj << ${head} /Length ${content.length} >> stream\n`,
+      content,
+      "\nendstream endobj\n",
+    ]
+    // Each page has a font of its own, as in a file made of many.
+    const read = async (count: number, steps = "") => {
+      const pages = Array.from({ length: count }, (_, index) => index * 3 + 10)
+      const started = performance.now()
+      const { text } = await ReadDocument.convert(
+        "pdf",
+        Buffer.concat(
+          [
+            "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+            `2 0 obj << /Type /Pages /Kids [${pages.map((id) => `${id} 0 R`).join(" ")}] /Count ${count} >> endobj\n`,
+            "3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+            ...stream(
+              4,
+              "/Type /XObject /Subtype /Image /Width 16000 /Height 16000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+              scan,
+            ),
+            ...pages.flatMap((id) => [
+              `${id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${id + 1} 0 R /Resources << /XObject << /X 4 0 R >> /Font << /F1 3 0 R /F2 ${id + 2} 0 R >> >> >> endobj\n`,
+              ...stream(
+                id + 1,
+                "",
+                `${steps} /X Do BT /F2 12 Tf 20 80 Td (4) Tj /F1 12 Tf ( I agree to these 4 terms) Tj ET`,
+              ),
+              `${id + 2} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >> endobj\n`,
+            ]),
+            "trailer << /Root 1 0 R >>\n%%EOF",
+          ].map((part) => Buffer.from(part)),
+        ),
+      )
+      return { parts: text.split("\n\n"), time: performance.now() - started }
+    }
+    // A gray JPEG of 16,000 by 16,000 dots, each square of eight by eight in two bits that are zero.
+    const table = `ffc40014%0100${"00".repeat(15)}00`
+    const scan = Buffer.concat([
+      Buffer.from(
+        `ffd8 ffdb004300${"01".repeat(64)} ffc0000b083e803e800101 1100 ${table.replace("%", "00")} ${table.replace("%", "10")} ffda0008010100003f00`.replaceAll(
+          " ",
+          "",
+        ),
+        "hex",
+      ),
+      Buffer.alloc((2000 * 2000) / 4),
+      Buffer.from("ffd9", "hex"),
+    ])
+    const page = (index: number, sign = "✔") => `## 쪽 ${index + 1}\n${sign} I agree to these 4 terms`
+
+    const forms = await read(30)
+    expect(forms.parts).toEqual(Array.from({ length: 30 }, (_, index) => page(index)))
+    // About ten seconds with the scan unpacked, and a tenth of one without.
+    expect(forms.time).toBeLessThan(4_000)
+
+    // Pages of so many lines that their fonts are not all looked at: it says so.
+    const plans = await read(4, "0 w ".repeat(300_000))
+    expect(plans.parts).toEqual([page(0), page(1), page(2, "4"), page(3, "4"), expect.stringContaining("쪽 3부터는")])
   })
 
   test("reads what a PDF form was filled in with, even one with no other text", async () => {

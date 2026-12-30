@@ -7,10 +7,10 @@ const letter = 0.5
 
 /** The texts of a sheet's frame as they are painted, with the size of their letters in CSS pixels. */
 async function painted(input: { readonly head?: string; readonly rows: string; readonly x?: number }) {
-  const workbook = await openFixture([{ name: "처리", ...input }])
-  const info = workbook.sheetInfo()
+  const book = await openFixture([{ name: "처리", ...input }])
+  const info = book.workbook.sheetInfo()
   const viewport = { x: input.x ?? 0, y: 0, width: 400, height: 60 }
-  const frame = drawFrame({ workbook, sheet: 0 }, viewport, { rows: info.frozenRows, cols: info.frozenCols })
+  const frame = drawFrame({ ...book, sheet: 0 }, viewport, { rows: info.frozenRows, cols: info.frozenCols })
   const texts: { readonly text: string; readonly size: number }[] = []
 
   const state = { font: "" }

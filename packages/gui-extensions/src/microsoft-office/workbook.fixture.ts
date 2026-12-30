@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib"
-import { initWasm, openWorkbook } from "@betteroffice/xlsx"
+import { initWasm } from "@betteroffice/xlsx"
+import { openBook } from "./sheet-formats"
 
 type Sheet = {
   readonly name: string
@@ -9,37 +10,42 @@ type Sheet = {
   readonly rows?: string
 }
 
+/** A number format of Excel's by its number alone, or one a file has under a number. */
+type Format = { readonly number: number; readonly code?: string }
+
 const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 
 const links = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 const kinds = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 
-/**
- * An open Excel workbook. A cell of style 1 is a date as 2026-07-01, and one of style 2 the same in the middle; one of
- * style 3 a number as 1,234명, and one of style 4 the same on the left; and one of style 5 is on the right.
- */
-export async function openFixture(sheets: readonly Sheet[]) {
+/** An open workbook of `workbookBytes`. */
+export async function openFixture(...input: Parameters<typeof workbookBytes>) {
   // The tests' window fetches no file.
   const engine = new URL("./generated/xlsx_wasm_bg.wasm", import.meta.resolve("@betteroffice/xlsx"))
 
   await initWasm(await Bun.file(engine).arrayBuffer())
 
-  return openWorkbook(workbookBytes(sheets))
+  return openBook(workbookBytes(...input))
 }
 
-function workbookBytes(sheets: readonly Sheet[]) {
+/**
+ * An Excel workbook. A cell of style 1 is a date as 2026-07-01, and one of style 2 the same in the middle; one of
+ * style 3 a number as 1,234명, and one of style 4 the same on the left; and one of style 5 is on the right. Styles 6 and
+ * on are of the formats given.
+ */
+export function workbookBytes(sheets: readonly Sheet[], formats: readonly Format[] = [], date1904 = false) {
   const file = (index: number) => `worksheets/sheet${index + 1}.xml`
 
   return archive({
     "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${kinds}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${kinds}.styles+xml"/>${sheets.map((_, index) => `<Override PartName="/xl/${file(index)}" ContentType="${kinds}.worksheet+xml"/>`).join("")}</Types>`,
     "_rels/.rels": relationships([["officeDocument", "xl/workbook.xml"]]),
-    "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${links}"><sheets>${sheets.map((sheet, index) => `<sheet name="${sheet.name}" sheetId="${index + 1}" state="${sheet.state ?? "visible"}" r:id="rId${index + 1}"/>`).join("")}</sheets></workbook>`,
+    "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${links}">${date1904 ? '<workbookPr date1904="1"/>' : ""}<sheets>${sheets.map((sheet, index) => `<sheet name="${sheet.name}" sheetId="${index + 1}" state="${sheet.state ?? "visible"}" r:id="rId${index + 1}"/>`).join("")}</sheets></workbook>`,
     "xl/_rels/workbook.xml.rels": relationships([
       ...sheets.map((_, index) => ["worksheet", file(index)] as const),
       ["styles", "styles.xml"],
     ]),
-    "xl/styles.xml": `<styleSheet xmlns="${main}"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="#,##0&quot;명&quot;"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6"><xf/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs></styleSheet>`,
+    "xl/styles.xml": `<styleSheet xmlns="${main}"><numFmts><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="#,##0&quot;명&quot;"/>${formats.flatMap((format) => (format.code ? `<numFmt numFmtId="${format.number}" formatCode="${format.code.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"/>` : [])).join("")}</numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs><xf/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf applyAlignment="1"><alignment horizontal="right"/></xf>${formats.map((format) => `<xf numFmtId="${format.number}" applyNumberFormat="1"/>`).join("")}</cellXfs></styleSheet>`,
     ...Object.fromEntries(
       sheets.map((sheet, index) => [
         `xl/${file(index)}`,

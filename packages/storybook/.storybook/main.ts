@@ -66,6 +66,8 @@ export default defineMain({
           entry("./preview.tsx"),
         ],
         include: ["storybook/internal/preview/runtime"],
+        // It loads its wasm through `new URL(..., import.meta.url)`, which a pre-bundle would move away from the file.
+        exclude: ["@betteroffice/xlsx"],
       },
       resolve: {
         // Storybook declares @tanstack/solid-query itself, so dedupe resolves one copy under both bun linkers. A path
