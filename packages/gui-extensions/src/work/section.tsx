@@ -153,7 +153,9 @@ export default function WorkSection() {
                         disabled={save.isPending}
                         onClick={() => add("received", candidate.path)}
                       >
-                        {ctx.t("found.add", { name: ctx.t(`kind.${candidate.kind}`, { name: called(candidate.path) }) })}
+                        {ctx.t("found.add", {
+                          name: ctx.t(`kind.${candidate.kind}`, { name: called(candidate.path) }),
+                        })}
                       </Button>
                     )}
                   </For>
@@ -191,7 +193,13 @@ const tail = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ??
 // The host's settings row markup; its stylesheet is loaded with the settings screen. A nested row belongs to the
 // group row above it. The host keeps its controls on one line beside the text, so a stacked row puts a list of them
 // under the text, where it wraps instead of squeezing the text into a column one letter wide.
-function Row(props: { title: string; description: string; nested?: boolean; stacked?: boolean; children?: JSX.Element }) {
+function Row(props: {
+  title: string
+  description: string
+  nested?: boolean
+  stacked?: boolean
+  children?: JSX.Element
+}) {
   return (
     <div data-component="settings-row" classList={{ "pl-4": props.nested }}>
       <div data-slot="settings-row-copy">
