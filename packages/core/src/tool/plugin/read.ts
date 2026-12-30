@@ -53,7 +53,7 @@ export const Plugin = {
       process: yield* AppProcess.Service,
     }
 
-    const copy = ctx.app.channel === "jabisu" ? ReadCopy.keep(fs, ReadCopy.folder(global)) : undefined
+    const keep = ctx.app.channel === "jabisu" ? ReadCopy.keep(fs, ReadCopy.folder(global)) : undefined
 
     // A PDF reads as its text for a model without PDF input; an unknown model keeps the PDF itself.
     const pdfAsText = (sessionID: Parameters<typeof sessions.get>[0]) =>
@@ -82,7 +82,7 @@ export const Plugin = {
                   { offset: input.offset, limit: input.limit },
                   {
                     pdfAsText: pdfAsText(context.sessionID),
-                    ...(copy ? { copy } : {}),
+                    ...(keep ? { copy: (text) => keep(context.sessionID, text) } : {}),
                     transcript: (path) =>
                       Transcribe.transcript(transcribeDeps, path).pipe(
                         Effect.mapError(
@@ -217,7 +217,14 @@ export const Plugin = {
 export const toModelContent = (path: string, offset: number | undefined, output: typeof Output.Type) => {
   if (output.type === "file" && output.encoding === "base64")
     return [
-      { type: "text", text: output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully" },
+      {
+        type: "text",
+        text:
+          (output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully") +
+          (output.copy === undefined
+            ? ""
+            : `\n[Its text is also in ${output.copy} (UTF-8 with a byte order mark: encoding="utf-8-sig" in Python). When asked to count, add up or compare what it says, go through that file with a program at once, before counting any of it by eye. For all else look at the PDF itself: scans, ticks, charts and the lines of tables are not in that file.]`),
+      },
       {
         type: "file",
         uri: `data:${output.mime};base64,${output.content}`,

@@ -1335,6 +1335,41 @@ describe("ReadTool documents", () => {
     }),
   )
 
+  test("reads the footers and formulas of a Hangul document whose list of parts is damaged, and says it is", async () => {
+    const paragraph = (inside: string) => `<hp:p><hp:run>${inside}</hp:run></hp:p>`
+    const footer = `<hp:ctrl><hp:footer id="1" applyPageType="BOTH"><hp:subList>${paragraph("<hp:t>담당 김민수</hp:t>")}</hp:subList></hp:footer></hp:ctrl>`
+    const parts = {
+      mimetype: "application/hwp+zip",
+      "version.xml": xml(`<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" major="5"/>`),
+      "Contents/content.hpf": xml(
+        `<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>`,
+      ),
+      "Contents/header.xml": xml(`<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"/>`),
+      "Contents/section0.xml": xml(`<hs:sec ${HP}>${paragraph(`${footer}<hp:t>본문</hp:t>`)}</hs:sec>`),
+    }
+    const file = zip(parts)
+    const whole = await ReadDocument.text("hwpx", file)
+    expect(whole).toContain("담당 김민수")
+    expect(whole).not.toContain("망가져")
+
+    // The last holds nothing the document says, nor how it hangs together.
+    for (const name of ["Contents/content.hpf", "Contents/header.xml", "version.xml"]) {
+      const inside = Buffer.from(file)
+      const at = inside.indexOf(name) + name.length
+      for (let index = 0; index < 8; index++) inside[at + 20 + index] ^= 0x5a
+      expect([name, await ReadDocument.text("hwpx", inside)]).toEqual([
+        name,
+        name.startsWith("Contents/") ? `${whole}\n\n${DAMAGED}` : whole,
+      ])
+      // The mark before a part, or how large it says that is, all of which is there itself.
+      for (const place of [30, 5]) {
+        const before = Buffer.from(file)
+        before[before.indexOf(name) - place] ^= 0xff
+        expect([name, place, await ReadDocument.text("hwpx", before)]).toEqual([name, place, whole])
+      }
+    }
+  })
+
   // What reads a whole HWP document drops all that comes after damage in the middle, so that what was left was counted as
   // all there is.
   test("says of an HWP document with damage in the middle that its texts may be missing", async () => {
@@ -1459,11 +1494,16 @@ describe("ReadTool documents", () => {
       const file = hwpOf([VISITS])
       const emptied = Buffer.from(file)
       emptied.fill(0xff, file.indexOf(HWP_PACKED.checked(hwpRecordsOf(VISITS))), file.length - 512)
-      for (const bytes of [file.subarray(0, 400), file.subarray(0, file.length * 0.7), emptied]) {
+      // 한글 writes what a preview shows first, so that a download that broke off may have nothing else.
+      const preview = compound({ "/PrvText": utf16("방문 0"), "/PrvImage": Buffer.alloc(5_000, 1) })
+      for (const bytes of [file.subarray(0, 400), file.subarray(0, file.length * 0.7), emptied, preview]) {
         const error = yield* readDocument("방문.hwp", bytes).pipe(Effect.flip)
         expect(error).toBeInstanceOf(ReadToolFileSystem.DocumentError)
         expect(error.message).toContain("끊겼거나 망가진 파일")
+        expect(error.message).toContain("downloaded or sent again")
       }
+      const other = yield* readDocument("방문.hwp", compound({ "/Workbook": Buffer.alloc(5_000) })).pipe(Effect.flip)
+      expect(other.message).toContain("or not an HWP document")
     }),
   )
 
@@ -2171,7 +2211,7 @@ describe("ReadTool documents", () => {
               `<w:document ${W}><w:body>${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`,
             ),
           }),
-          { copy: (_, text) => Effect.sync(() => (handed.push(text), "copy.txt")) },
+          { copy: (text) => Effect.sync(() => (handed.push(text), "copy.txt")) },
           page,
         )
       const long = "가나다 ".repeat(1_000).trim()
@@ -2188,9 +2228,127 @@ describe("ReadTool documents", () => {
     Effect.gen(function* () {
       const media = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(false) })
       const text = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(true) })
+      const cut = yield* Effect.flip(
+        readDocument("notice.pdf", PDF.subarray(0, PDF.length * 0.7), { pdfAsText: Effect.succeed(true) }),
+      )
 
+      expect(cut.message).toContain("cut short or damaged (끊겼거나 망가진 파일)")
       expect(media).toMatchObject({ type: "file", encoding: "base64", mime: "application/pdf" })
       expect(text).toMatchObject({ type: "text-page", document: "PDF", content: "## 쪽 1\nHello PDF" })
+    }),
+  )
+
+  it.live(
+    "tells where the text of a long PDF is that a model takes in as it is, and hands it none it cannot open",
+    () =>
+      Effect.gen(function* () {
+        const handed: string[] = []
+        const read = (bytes: Uint8Array) =>
+          readDocument("record.pdf", bytes, {
+            pdfAsText: Effect.succeed(false),
+            copy: (text) => Effect.sync(() => (handed.push(text), "copy.txt")),
+          })
+        const drawn = (text: string) =>
+          Buffer.from(
+            PDF.toString().replace(PDF_TEXT, text).replace(`/Length ${PDF_TEXT.length}`, `/Length ${text.length}`),
+          )
+        const long = drawn(
+          `BT /F1 0.4 Tf 20 140 Td ${Array.from({ length: 250 }, (_, index) => `(Visit ${index + 1}) Tj 0 -0.5 Td`).join(" ")} ET`,
+        )
+
+        expect(yield* read(long)).toMatchObject({ type: "file", mime: "application/pdf", copy: "copy.txt" })
+        expect(handed.map((text) => text.match(/Visit \d+/g)?.length)).toEqual([250])
+        // A short one, and one of scans, of which the model sees more than is read here.
+        expect(yield* read(PDF)).not.toHaveProperty("copy")
+        const scan = yield* read(drawn("0 0 m 9 9 l S"))
+        expect(scan).toMatchObject({ type: "file", mime: "application/pdf" })
+        expect(scan).not.toHaveProperty("copy")
+        expect(handed).toHaveLength(1)
+
+        const cut = yield* Effect.flip(read(long.subarray(0, long.length * 0.7)))
+        expect(cut.message).toContain("cut short or damaged (끊겼거나 망가진 파일)")
+        expect(cut.message).toContain("downloaded or sent again")
+      }),
+  )
+
+  it.live("reads a PDF whose table is wrong about a part, and all but the pages that are damaged themselves", () =>
+    Effect.gen(function* () {
+      const lines = Array.from({ length: 250 }, (_, index) => `(Visit ${index + 1}) Tj 0 -0.5 Td`).join(" ")
+      const page = (contents: number) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${contents} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`
+      const drawn = (text: string) => `<< /Length ${text.length} >> stream\n${text}\nendstream`
+      const first = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        page(5),
+        drawn(`BT /F1 0.4 Tf 20 140 Td ${lines} ET`),
+      ]
+      const later = [page(7), drawn(PDF_TEXT), page(9), drawn("BT /F1 18 Tf 20 100 Td (The end) Tj ET")]
+      const sound = listedPdf([first, later])
+      const convert = (bytes: Uint8Array) => Effect.promise(() => ReadDocument.convert("pdf", bytes))
+      // As a model that takes in a PDF as it is, and one that does not.
+      const read = (bytes: Uint8Array, pdfAsText = false) =>
+        readDocument("record.pdf", bytes, {
+          pdfAsText: Effect.succeed(pdfAsText),
+          copy: () => Effect.succeed("copy.txt"),
+        })
+      const whole = yield* convert(sound)
+      expect(whole.text).toContain("Visit 250\n\n## 쪽 2\nHello PDF\n\n## 쪽 3\nThe end")
+
+      const wrong = listedPdf([first, later], 7)
+      expect(yield* convert(wrong)).toEqual({ text: `${whole.text}\n\n${DAMAGED}`, blank: [] })
+      expect(yield* read(wrong)).toMatchObject({ type: "file", mime: "application/pdf", copy: "copy.txt" })
+
+      // A program would count too few in the text of one with a page left out, and the model may see that page.
+      const torn = listedPdf([first, later.with(1, later[1].replace("/Length", "/L)ngth"))])
+      const without = yield* convert(torn)
+      expect(without).toMatchObject({ blank: [2], broken: "pages" })
+      expect(without.text).toMatch(/^\(주의: 이 PDF는 일부가 망가져 있어서 쪽 2의 글을 읽지 못했어요\. 아래/)
+      expect(without.text).toEndWith("## 쪽 2\n(이 쪽은 망가져 있어서 읽지 못했어요.)\n\n## 쪽 3\nThe end")
+      const seen = yield* read(torn)
+      expect(seen).toMatchObject({ type: "file", mime: "application/pdf" })
+      expect(seen).not.toHaveProperty("copy")
+
+      // Where the pages break off a provider may refuse it all, so that every model gets what can be read.
+      const short = listedPdf([first.with(1, first[1].replace("6 0 R", "99 0 R")), later])
+      for (const pdfAsText of [true, false])
+        expect(yield* read(short, pdfAsText)).toMatchObject({
+          type: "text-page",
+          document: "PDF",
+          copy: "copy.txt",
+          content: expect.stringContaining("그 뒤에 쪽이 더 있었을 수도 있어요."),
+        })
+
+      // One of scans with a damaged page among them is still for a model that sees them.
+      const scans = [first.with(4, drawn("0 0 m 9 9 l S")), later.with(3, drawn("0 0 m 9 9 l S"))] as const
+      expect(
+        yield* read(listedPdf([scans[0], scans[1].with(1, scans[1][1].replace("/Length", "/L)ngth"))])),
+      ).toMatchObject({ type: "file" })
+
+      // A download that broke off after the end the first part has of its own.
+      const cut = yield* Effect.flip(read(sound.subarray(0, sound.indexOf("8 0 obj")), true))
+      expect(cut.message).toContain("cut short or damaged (끊겼거나 망가진 파일)")
+    }),
+  )
+
+  it.live("says that a PDF is locked, in whichever way, and hands it to no model", () =>
+    Effect.gen(function* () {
+      const key = "0123456789abcdef".repeat(4)
+      const locked = (how: string) =>
+        Buffer.from(PDF.toString().replace("/Root 1 0 R", `/Root 1 0 R /ID [<${key}> <${key}>] /Encrypt << ${how} >>`))
+      for (const [how, reason] of [
+        [`/Filter /Standard /V 1 /R 2 /P -4 /O <${key}> /U <${key}>`, "it is password-protected (encrypted)"],
+        ["/Filter /Adobe.PubSec /V 2 /Length 128", "it is encrypted in a way that cannot be read here"],
+      ])
+        for (const pdfAsText of [true, false]) {
+          const error = yield* readDocument("record.pdf", locked(how), {
+            pdfAsText: Effect.succeed(pdfAsText),
+            copy: () => Effect.succeed("copy.txt"),
+          }).pipe(Effect.flip)
+          expect(error.message).toStartWith(`Cannot read record.pdf: ${reason}`)
+          expect(error.message).toContain("do not ask for the password")
+        }
     }),
   )
 
@@ -2371,6 +2529,10 @@ describe("ReadDocument text to search", () => {
     for (const [encoding, letters] of Object.entries(written))
       expect([encoding, (await pdf([named(encoding), letters])).text]).toEqual([encoding, "## 쪽 1\n가족 증명"])
 
+    // The older encodings of half as wide letters have an overline by name where Korean fonts draw this.
+    for (const encoding of ["KSC-EUC-H", "KSCms-UHC-HW-H"])
+      expect((await pdf([named(encoding), "B0A17EB0A1"])).text).toBe("## 쪽 1\n가~가")
+
     const japanese = [named("90ms-RKSJ-H", "Japan1"), "93FA967B8CEA"] as const
     await expect(pdf(japanese)).rejects.toThrow("in a font that cannot be read here")
     const mixed = await pdf([named("KSCms-UHC-H"), written["KSCms-UHC-H"]], japanese)
@@ -2380,6 +2542,23 @@ describe("ReadDocument text to search", () => {
       "## 쪽 2\n(no text on this page; it may be a scanned image or in a font that cannot be read here)",
       expect.stringContaining("그 글자는 위의 글에서 빠졌어요."),
     ])
+    // Blanks of such a font leave nothing out: the narrow one and the wide one, as each way of writing names it.
+    const korean = [named("KSCms-UHC-H"), written["KSCms-UHC-H"]] as const
+    for (const [encoding, ordering, blanks] of [
+      ["90ms-RKSJ-H", "Japan1", "208140"],
+      ["GBK-EUC-H", "GB1", "20A1A1"],
+      ["ETen-B5-H", "CNS1", "20A140"],
+      ["UniGB-UTF16-H", "GB1", "00203000"],
+      // By its number among the letters of the font.
+      ["Identity-H", "GB1", "0001"],
+    ]) {
+      expect((await pdf(korean, [named(encoding, ordering), blanks])).text).toBe(
+        "## 쪽 1\n가족 증명\n\n## 쪽 2\n(no text on this page; it may be a scanned image)",
+      )
+      expect((await pdf(korean, [named(encoding, ordering), `${blanks}B0EC`])).text).toContain("위의 글에서 빠졌어요.")
+    }
+    // A Korean way of writing that the PDF format does not name, of which the letters are lost all the same.
+    await expect(pdf([named("UniKS-UTF8-H"), "EAB080"])).rejects.toThrow("in a font that cannot be read here")
 
     // PDF.js asks for the file of this font as well, and nothing is left out without it.
     const helvetica = [standard("Helvetica"), Buffer.from("Report 2026").toString("hex")] as const
@@ -2994,3 +3173,23 @@ const PDF = Buffer.from(
     "%%EOF",
   ].join("\n"),
 )
+
+/**
+ * A PDF of these parts with tables of where each stands: those of a second list come after the end of the first, as in
+ * one that was changed later. The table is some bytes off about one that is `wrong`.
+ */
+function listedPdf(lists: readonly (readonly string[])[], wrong?: number) {
+  let [file, id, before] = ["%PDF-1.4\n", 1, ""]
+  for (const parts of lists) {
+    const first = id
+    const places = parts.map((part) => {
+      const place = file.length + (id === wrong ? 7 : 0)
+      file += `${id++} 0 obj ${part} endobj\n`
+      return `${String(place).padStart(10, "0")} 00000 n \n`
+    })
+    const table = file.length
+    file += `xref\n${first} ${parts.length}\n${places.join("")}trailer << /Size ${id} /Root 1 0 R${before} >>\nstartxref\n${table}\n%%EOF\n`
+    before = ` /Prev ${table}`
+  }
+  return Buffer.from(file)
+}

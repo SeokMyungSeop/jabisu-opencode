@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { utils, write as writeWorkbook } from "xlsx"
 import { openWorkDatabase } from "#jabisu-work-database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { WorkCard } from "@opencode/core/plugin/jabisu/work/card-tool"
+import { WorkIndexer } from "@opencode/core/plugin/jabisu/work/indexer"
 import { WorkDuties } from "@opencode/core/plugin/jabisu/work/duties"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
@@ -187,6 +189,68 @@ describe("WorkIndex", () => {
     }),
   )
 
+  it.live("reads a file that could not be opened again when told to, and not before", () =>
+    Effect.gen(function* () {
+      const { folder, db } = yield* setup
+      const [fresh, older] = [path.join(folder, "새 보고.txt"), path.join(folder, "옛 보고.txt")]
+      const saved = new Date(2026, 6, 1)
+      const place = write(fresh, "새로 적은 내용", saved).pipe(Effect.andThen(write(older, "다시 읽은 내용", saved)))
+      const search = (word: string) => names(WorkIndex.search(db, { words: [word], where: "content", limit: 10 }))
+      yield* place
+      yield* WorkIndex.scan(db, folder)
+      // The one has the text of an older index. Neither can be opened now, and nothing tells when that is over.
+      db.run("insert into texts (rowid, body) select id, '전에 읽은 내용' from files where path = ?", older)
+      yield* Effect.promise(() => Promise.all([fs.rm(fresh), fs.rm(older)]))
+      yield* indexAll(db)
+      yield* place
+      expect((yield* WorkIndex.scan(db, folder)).changed).toBe(0)
+      expect(yield* WorkIndex.extractNext(db)).toBe(false)
+      expect([search("새로 적은"), search("전에 읽은")]).toEqual([[], ["옛 보고.txt"]])
+      expect(WorkIndex.stats(db)).toMatchObject([{ ready: 1, pending: 0 }])
+
+      WorkIndex.again(db)
+      yield* indexAll(db)
+      expect([search("새로 적은"), search("다시 읽은"), search("전에 읽은")]).toEqual([
+        ["새 보고.txt"],
+        ["옛 보고.txt"],
+        [],
+      ])
+      // Those that were read are not read once more.
+      WorkIndex.again(db)
+      expect(yield* WorkIndex.extractNext(db)).toBe(false)
+    }),
+  )
+
+  it.effect("tries a file that could not be opened as the engine starts, and then every few minutes", () =>
+    Effect.gen(function* () {
+      const { folder, global, db } = yield* setup
+      yield* write(path.join(folder, "잡힌 보고.txt"), "읽힌 내용")
+      yield* WorkIndex.scan(db, folder)
+      const hold = Effect.sync(() =>
+        db.run("update files set text_state = 'unreadable', text_reason = 'it cannot be read'"),
+      )
+      const state = () => db.get<{ text_state: string }>("select text_state from files")?.text_state
+      /** Lets the clock go on by steps the indexer keeps up with, for so long or until the file is read. */
+      const pass = (minutes: number) =>
+        Effect.gen(function* () {
+          for (let step = 0; step < minutes * 6 && state() !== "ready"; step++) {
+            yield* TestClock.adjust("10 seconds")
+            yield* Effect.promise(() => Bun.sleep(5))
+          }
+          return state()
+        })
+      yield* hold
+      const deps = { fs: yield* FSUtil.Service, global: Global.make({ ...global, home: (yield* tmpdirScoped()).path }) }
+      yield* WorkSettings.write(deps, { received: [], saved: [folder] })
+      yield* Effect.forkScoped(WorkIndexer.run(deps), { startImmediately: true })
+      expect(yield* pass(2)).toBe("ready")
+
+      yield* hold
+      expect(yield* pass(2)).toBe("unreadable")
+      expect(yield* pass(10)).toBe("ready")
+    }),
+  )
+
   it.live("lists the newest files, filtered by type and date, without words", () =>
     Effect.gen(function* () {
       const { folder, db } = yield* setup
@@ -259,8 +323,8 @@ describe("WorkIndex", () => {
       yield* WorkIndex.extractNext(db)
 
       expect(WorkIndex.stats(db)).toEqual([
-        { folder: received, role: "received", files: 0, documents: 0, ready: 0, pending: 0 },
-        { folder, role: "saved", files: 3, documents: 2, ready: 1, pending: 1 },
+        { folder: received, role: "received", files: 0, documents: 0, ready: 0, pending: 0, earlier: 0 },
+        { folder, role: "saved", files: 3, documents: 2, ready: 1, pending: 1, earlier: 0 },
       ])
 
       yield* WorkIndex.scan(db, received)
@@ -285,7 +349,7 @@ describe("WorkIndex", () => {
       const tool = WorkSearch.tool(global)
       const before = yield* tool.execute({ query: "실증사업", where: "content" })
       expect(before.output.hits).toEqual([])
-      expect(before.content).toContain("not indexed yet")
+      expect(before.content).toContain("1 documents' text not indexed yet, found by name only")
 
       yield* indexAll(db)
       const after = yield* tool.execute({ query: "실증사업" })
@@ -295,6 +359,16 @@ describe("WorkIndex", () => {
       // The line of what it says is not one more file.
       expect(after.output.hits[0]).toHaveProperty("snippet")
       expect(after.content).toStartWith("1 files ")
+
+      // One read again, as after an update, is found by the text it had, which is not by its name only.
+      db.run("update files set text_state = 'pending'")
+      yield* write(path.join(folder, "새 공문.txt"), "새 협조 요청")
+      yield* WorkIndex.scan(db, folder)
+      const again = yield* tool.execute({ query: "실증사업", where: "content" })
+      expect(again.output.hits.map((hit) => path.basename(hit.path))).toEqual(["공문.txt"])
+      expect(again.content).toContain(
+        "2 documents (1 documents' text not indexed yet, found by name only; 1 documents being read again, until then found by the text they had)",
+      )
 
       const empty = yield* WorkSearch.tool({ data: (yield* tmpdirScoped()).path, config: global.config }).execute({
         query: "실증사업",

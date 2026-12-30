@@ -263,6 +263,15 @@ export const track = (db: WorkDatabase, roots: readonly { folder: string; role: 
     db.run("delete from files where folder not in (select folder from roots)")
   })
 
+/** Why a file that could not be opened has no text, or only the text it had before. */
+const HELD = "it cannot be read"
+
+/**
+ * Puts the files that could not be opened back among those waiting. Another program may have kept one to itself, and the
+ * file is as it was when it lets go, so no change tells of that.
+ */
+export const again = (db: WorkDatabase) => db.run("update files set text_state = 'pending' where text_reason = ?", HELD)
+
 /** Reads the text of the newest document still waiting. Returns false when none is waiting. */
 export const extractNext = Effect.fn("WorkIndex.extractNext")(function* (db: WorkDatabase) {
   const row = db.get<{ id: number; path: string; size: number }>(
@@ -295,8 +304,8 @@ export const extractNext = Effect.fn("WorkIndex.extractNext")(function* (db: Wor
   if (!bytes) {
     // One that only an older index had read again keeps the text it had, as while another program holds it.
     if (db.get("select 1 from texts where rowid = ?", row.id))
-      db.run("update files set text_state = 'ready' where id = ?", row.id)
-    else settle("unreadable", "it cannot be read")
+      db.run("update files set text_state = 'ready', text_reason = ? where id = ?", HELD, row.id)
+    else settle("unreadable", HELD)
 
     return true
   }
@@ -309,7 +318,10 @@ export const extractNext = Effect.fn("WorkIndex.extractNext")(function* (db: Wor
   return true
 })
 
-/** Per tracked folder, in the order given: its role, files, documents, and how many documents' text is indexed or waiting. */
+/**
+ * Per tracked folder, in the order given: its role, files, documents, and how many documents' text is indexed or waiting,
+ * and of the waiting how many are found by the text they had before.
+ */
 export function stats(db: WorkDatabase) {
   return db.all<{
     folder: string
@@ -318,11 +330,14 @@ export function stats(db: WorkDatabase) {
     documents: number
     ready: number
     pending: number
+    earlier: number
   }>(
     `select r.folder, r.role, count(f.id) as files,
        sum(case when f.text_state is null or f.text_state = 'none' then 0 else 1 end) as documents,
        sum(case when f.text_state = 'ready' then 1 else 0 end) as ready,
-       sum(case when f.text_state = 'pending' then 1 else 0 end) as pending
+       sum(case when f.text_state = 'pending' then 1 else 0 end) as pending,
+       sum(case when f.text_state = 'pending' and exists (select 1 from texts where texts.rowid = f.id) then 1 else 0 end)
+         as earlier
      from roots r left join files f on f.folder = r.folder group by r.folder order by min(r.rowid)`,
   )
 }

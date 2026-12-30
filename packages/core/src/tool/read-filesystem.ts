@@ -92,6 +92,8 @@ export type PageInput = typeof PageInput.Type
 export const FileContent = Schema.Struct({
   type: Schema.Literal("file"),
   ...FileSystem.Content.fields,
+  /** Where the text of a long PDF is as a plain text file, for a program to go through. */
+  copy: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReadTool.FileContent" })
 export type FileContent = typeof FileContent.Type
 
@@ -127,7 +129,7 @@ export interface ReadOptions {
   /** A recording's transcript, for audio and video files; without it they read as other binary files do. */
   readonly transcript?: (path: AbsolutePath) => Effect.Effect<string, DocumentError>
   /** Puts a long document's text into a file of its own and says where, for a program cannot read the document. */
-  readonly copy?: (path: AbsolutePath, text: string) => Effect.Effect<string | undefined>
+  readonly copy?: (text: string) => Effect.Effect<string | undefined>
 }
 
 export interface Interface {
@@ -176,6 +178,12 @@ export const read = Effect.fn("ReadTool.read")(function* (
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)
+    const seen = media === "application/pdf" && options.copy ? yield* pdfText(whole.bytes, resource) : undefined
+    // A provider may refuse one whose pages break off, or show a blank page in place of what it cannot open.
+    if (seen?.broken === "rest")
+      return yield* converted(input, resource, seen.text, ReadDocument.LABELS.pdf, page, options)
+    // A program would leave out the pages that are not in its text, and count too few.
+    const copy = seen && !seen.broken ? yield* copied(seen.text, options) : undefined
     return {
       type: "file" as const,
       uri: pathToFileURL(input).href,
@@ -183,6 +191,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
       content: Buffer.from(whole.bytes).toString("base64"),
       encoding: "base64" as const,
       mime: media,
+      ...(copy === undefined ? {} : { copy }),
     }
   }
 
@@ -334,20 +343,57 @@ const document = Effect.fnUntraced(function* (
   const content = yield* Effect.tryPromise({
     try: () => ReadDocument.text(format, bytes),
     catch: (cause) =>
-      new DocumentError({
-        resource,
-        reason:
-          cause instanceof DocumentText.Unreadable
-            ? cause.kind === "locked"
-              ? `${cause.message}; do not ask for the password, but say to save a copy without one in the program it was made with`
-              : cause.message
-            : `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
-      }),
+      cause instanceof DocumentText.Unreadable
+        ? unreadable(resource, cause)
+        : new DocumentError({
+            resource,
+            reason: `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
+          }),
   })
-  const lines = content.split("\n")
-  const copy = lines.length > LONG_DOCUMENT_LINES && options.copy ? yield* options.copy(input, content) : undefined
-  return yield* textDocument(input, resource, lines.flatMap(wrapped).join("\n"), label, page, copy)
+  return yield* converted(input, resource, content, label, page, options)
 })
+
+/** A page of a converted document's text, and where all of a long one is. */
+const converted = Effect.fnUntraced(function* (
+  input: AbsolutePath,
+  resource: string,
+  content: string,
+  label: string,
+  page: PageInput,
+  options: ReadOptions,
+) {
+  const text = content.split("\n").flatMap(wrapped).join("\n")
+  return yield* textDocument(input, resource, text, label, page, yield* copied(content, options))
+})
+
+const copied = (content: string, options: ReadOptions) =>
+  content.split("\n").length > LONG_DOCUMENT_LINES && options.copy ? options.copy(content) : Effect.succeed(undefined)
+
+const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
+  new DocumentError({
+    resource,
+    reason:
+      cause.kind === "locked"
+        ? `${cause.message}; do not ask for the password, but say to save a copy without one in the program it was made with`
+        : cause.message,
+  })
+
+/**
+ * What can be read of a PDF that the model takes in as it is, or nothing of one it sees more of, such as scans. One that
+ * is locked, or of which nothing can be read, is not for it to take in: its provider refuses the whole request, and the
+ * person gets no answer.
+ */
+const pdfText = (bytes: Uint8Array, resource: string) =>
+  Effect.tryPromise({
+    try: () => ReadDocument.convert("pdf", bytes),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.catch((cause) =>
+      cause instanceof DocumentText.Unreadable && !(cause instanceof ReadDocument.Wordless)
+        ? Effect.fail(unreadable(resource, cause))
+        : Effect.succeed(undefined),
+    ),
+  )
 
 /**
  * A line of a converted document, going on in the next when it is too long to show. A cell of a table is on one line

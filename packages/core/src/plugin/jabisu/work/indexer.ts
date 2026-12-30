@@ -1,7 +1,7 @@
 export * as WorkIndexer from "./indexer.js"
 
 import { openWorkDatabase } from "#jabisu-work-database"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { watch, type FSWatcher } from "node:fs"
 import path from "path"
 import { WorkIndex } from "./index.js"
@@ -16,6 +16,8 @@ import { WorkSettings } from "./settings.js"
 const IDLE_MS = 2_000
 // A full rescan in case the watcher missed changes, such as while its buffer overflowed.
 const RESCAN_MS = 30 * 60_000
+// How long a file that could not be opened is left alone before it is tried again.
+const RETRY_MS = 5 * 60_000
 // Documents read per round before changes and settings are looked at again.
 const TEXT_BATCH = 4
 
@@ -31,7 +33,7 @@ export const run = Effect.fn("WorkIndexer.run")(function* (deps: WorkSettings.De
   const watchers = new Map<string, FSWatcher>()
   const changed = new Map<string, Set<string>>()
   const scanned = new Map<string, number>()
-  const tracked = { roots: "" }
+  const tracked = { roots: "", retried: -Infinity }
 
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -80,12 +82,12 @@ export const run = Effect.fn("WorkIndexer.run")(function* (deps: WorkSettings.De
       tracked.roots = signature
     }
 
-    const now = Date.now()
+    const now = yield* Clock.currentTimeMillis
 
     for (const folder of folders) {
       if (!watchers.has(folder)) follow(folder)
 
-      if (now - (scanned.get(folder) ?? 0) > RESCAN_MS) {
+      if (now - (scanned.get(folder) ?? -Infinity) > RESCAN_MS) {
         changed.delete(folder)
         yield* WorkIndex.scan(db, folder)
         scanned.set(folder, now)
@@ -97,6 +99,11 @@ export const run = Effect.fn("WorkIndexer.run")(function* (deps: WorkSettings.De
       changed.set(folder, new Set())
 
       for (const target of pending) yield* WorkIndex.change(db, folder, target)
+    }
+
+    if (now - tracked.retried > RETRY_MS) {
+      WorkIndex.again(db)
+      tracked.retried = now
     }
 
     let read = 0

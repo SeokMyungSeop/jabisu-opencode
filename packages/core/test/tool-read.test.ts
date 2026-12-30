@@ -665,7 +665,7 @@ describe("ReadTool", () => {
           offset,
           truncated: false,
           document: "HWP document",
-          copy: "C:\\Temp\\documents\\대장.hwp-0123abcd.txt",
+          copy: "C:\\Temp\\documents\\chat-4567cdef\\0123abcd.txt",
         })
         return executeTool(registry, {
           sessionID,
@@ -674,8 +674,37 @@ describe("ReadTool", () => {
         }).pipe(Effect.map((result) => JSON.stringify(result.content)))
       }
 
-      expect(yield* said(1)).toContain(JSON.stringify("C:\\Temp\\documents\\대장.hwp-0123abcd.txt").slice(1, -1))
+      expect(yield* said(1)).toContain(JSON.stringify("C:\\Temp\\documents\\chat-4567cdef\\0123abcd.txt").slice(1, -1))
       expect(yield* said(2)).not.toContain("0123abcd")
+    }),
+  )
+
+  // A model that takes in a PDF counted 900 lines of one by eye, for half a minute and at times wrong.
+  it.effect("tells beside a long PDF where its text is for a program", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const said = (copy?: string) => {
+        readResult = {
+          type: "file",
+          uri: "file:///record.pdf",
+          name: "record.pdf",
+          content: "JVBERg==",
+          encoding: "base64",
+          mime: "application/pdf",
+          ...(copy === undefined ? {} : { copy }),
+        }
+        return executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-pdf", name: "read", input: { path: "record.pdf" } },
+        }).pipe(Effect.map((result) => result.content))
+      }
+
+      expect(yield* said("C:\\Temp\\0123abcd.txt")).toMatchObject([
+        { type: "text", text: expect.stringContaining("C:\\Temp\\0123abcd.txt") },
+        { type: "file", mime: "application/pdf" },
+      ])
+      expect(yield* said()).toMatchObject([{ type: "text", text: "PDF read successfully" }, { type: "file" }])
     }),
   )
 
@@ -1129,7 +1158,9 @@ describe("ReadTool", () => {
         expect([yield* read(3), copy !== undefined]).toEqual([undefined, channel === "jabisu"])
         if (!copy) return
         const file: string = JSON.parse(`"${copy}"`)
-        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(file, { force: true })))
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(() => fs.rm(path.dirname(file), { recursive: true, force: true })),
+        )
         expect((yield* Effect.promise(() => fs.readFile(file, "utf8"))).match(/손님 \d+/g)).toHaveLength(300)
       }),
     )

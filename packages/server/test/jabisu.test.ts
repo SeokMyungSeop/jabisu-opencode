@@ -8,6 +8,8 @@ import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { ReadCopy } from "@opencode/core/tool/read-copy"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { startServer } from "./fixture/server"
 
@@ -245,18 +247,16 @@ it.live("lets go of what an earlier engine kept of a long document for programs"
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-copies-")))
     const folder = ReadCopy.folder(Global.make())
-    const [old, fresh] = ["0123abcd", "4567cdef"].map((mark) =>
-      path.join(folder, `${path.basename(tmp.path)}-${mark}.txt`),
-    )
+    const files = yield* FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node)))
+    const keep = ReadCopy.keep(files, folder)
+    const [old, fresh] = [(yield* keep(`${tmp.path} old`, "가나다"))!, (yield* keep(`${tmp.path} fresh`, "가나다"))!]
     yield* Effect.addFinalizer(() =>
-      Effect.promise(() => Promise.all([old, fresh].map((file) => fs.rm(file, { force: true })))),
+      Effect.promise(() =>
+        Promise.all([old, fresh].map((file) => fs.rm(path.dirname(file), { recursive: true, force: true }))),
+      ),
     )
-    yield* Effect.promise(async () => {
-      await fs.mkdir(folder, { recursive: true })
-      for (const file of [old, fresh]) await fs.writeFile(file, "가나다")
-      const before = new Date(Date.now() - 25 * 60 * 60 * 1000)
-      await fs.utimes(old, before, before)
-    })
+    const before = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    yield* Effect.promise(() => fs.utimes(old, before, before))
     yield* startServer(tmp.path)
     const there = (file: string) =>
       Effect.promise(() =>

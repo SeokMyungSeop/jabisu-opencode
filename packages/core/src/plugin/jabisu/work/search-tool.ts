@@ -58,6 +58,7 @@ export const Output = Schema.Struct({
       files: Schema.Number,
       documents: Schema.Number,
       pending: Schema.Number,
+      earlier: Schema.Number,
     }),
   ),
   hits: Schema.Array(
@@ -96,10 +97,14 @@ export function toModelContent(result: typeof Output.Type) {
     return "No work folders are indexed yet. Ask the user to add folders in Settings → Preferences (환경 설정) → 업무 비서; until then, use the other file tools."
 
   const coverage = result.folders
-    .map(
-      (item) =>
-        `${item.folder} (${ROLE_NAMES[item.role]}): ${item.files} files, ${item.documents} documents${item.pending ? ` (${item.pending} documents' text not indexed yet, found by name only)` : ""}`,
-    )
+    .map((item) => {
+      const unread = item.pending - item.earlier
+      const waiting = [
+        ...(unread ? [`${unread} documents' text not indexed yet, found by name only`] : []),
+        ...(item.earlier ? [`${item.earlier} documents being read again, until then found by the text they had`] : []),
+      ]
+      return `${item.folder} (${ROLE_NAMES[item.role]}): ${item.files} files, ${item.documents} documents${waiting.length ? ` (${waiting.join("; ")})` : ""}`
+    })
     .join("\n")
   const hits = result.hits.flatMap((hit) => [
     `${hit.modified} · ${size(hit.size)} · ${hit.match} · ${hit.path}`,

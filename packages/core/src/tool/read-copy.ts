@@ -4,6 +4,7 @@ import type { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
 import { Clock, Effect, Option } from "effect"
+import { rmdir } from "node:fs/promises"
 import path from "path"
 
 // A long document's text as a file of its own. A model that is asked to count or add up what a Hangul document says would
@@ -14,34 +15,52 @@ const KEPT = 24 * 60 * 60 * 1000
 
 export const folder = (global: Pick<Global.Interface, "tmp">) => path.join(global.tmp, "documents")
 
+const mark = (text: string) => Hash.fast(text).slice(0, 8)
+
 /**
  * Lets go of the texts older than a day for as long as the engine runs, also of those an earlier one left. A 작업실 is
  * closed after an hour without a word, so none of them can see to it.
  */
 export const sweep = Effect.fn("ReadCopy.sweep")(function* (fs: FSUtil.Interface, folder: string) {
+  const names = (folder: string) => fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []))
   yield* Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
-    const names = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []))
+    const old = (file: string) =>
+      fs.stat(file).pipe(Effect.map(({ mtime }) => Option.isSome(mtime) && now - mtime.value.getTime() > KEPT))
     yield* Effect.forEach(
-      names.filter((name) => /-[0-9a-f]{8}\.txt$/.test(name)),
+      yield* names(folder),
       (name) =>
         Effect.gen(function* () {
-          const file = path.join(folder, name)
-          const { mtime } = yield* fs.stat(file)
-          if (Option.isSome(mtime) && now - mtime.value.getTime() > KEPT) yield* fs.remove(file)
+          const place = path.join(folder, name)
+          if (/^chat-[0-9a-f]{8}$/.test(name)) {
+            for (const text of (yield* names(place)).filter((name) => /^[0-9a-f]{8}\.txt$/.test(name))) {
+              const file = path.join(place, text)
+              if (yield* old(file)) yield* fs.remove(file)
+            }
+            // This does nothing while anything is left there.
+            yield* Effect.tryPromise(() => rmdir(place))
+            return
+          }
+          // They once stood here together, each named for its document and what it says. The end of a name may as well be
+          // a date, so only one that says what it is named for is ours.
+          const said = /-([0-9a-f]{8})\.txt$/.exec(name)?.[1]
+          if (!said || !(yield* old(place))) return
+          if (mark(yield* fs.readFileString(place)) === said) yield* fs.remove(place)
         }).pipe(Effect.ignore),
       { concurrency: 8, discard: true },
     )
   }).pipe(Effect.andThen(Effect.sleep("1 hour")), Effect.forever)
 })
 
-/** Where a document's text is from then on, one file however often it is read; nothing when it could not be written. */
+/**
+ * Where a document's text is from then on, one file however often it is read; nothing when it could not be written. Each
+ * conversation has a folder of its own, for a model that lost the name takes what it finds there, and the name is of
+ * plain letters, for those of a Korean one break in a script that Windows PowerShell reads.
+ */
 export const keep = (fs: FSUtil.Interface, folder: string) =>
   Effect.fn("ReadCopy.keep")(
-    function* (document: string, text: string) {
-      // What a command line would take for something else is left out of the name.
-      const name = path.basename(document).replace(/[^\p{L}\p{N}._-]+/gu, "_")
-      const file = path.join(folder, `${name.slice(-60)}-${Hash.fast(text).slice(0, 8)}.txt`)
+    function* (sessionID: string, text: string) {
+      const file = path.join(folder, `chat-${mark(sessionID)}`, `${mark(text)}.txt`)
       // Windows PowerShell reads a file as UTF-8 only by this mark.
       yield* fs.writeWithDirs(file, `\ufeff${text}`)
       return file
