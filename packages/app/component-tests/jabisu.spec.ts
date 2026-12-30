@@ -338,8 +338,10 @@ story("keeps a schedule's name and when it runs to be read in a narrow window", 
   expect((await box(last)).y).toBe((await box(first)).y)
   await page.setViewportSize({ width: 480, height: 760 })
   const long = detail.getByText("매주 월·수요일 오전 9시·오후 2시 30분")
+  // One that waits for an answer has the longest word before when it was, and what it cost after it.
+  const past = detail.locator('[data-slot="schedule-run"]').first().getByText("오후 5:00")
 
-  for (const shown of [name, long])
+  for (const shown of [name, long, past])
     expect(
       await shown.evaluate((item) => item.scrollWidth <= item.clientWidth && item.scrollHeight <= item.clientHeight),
     ).toBe(true)

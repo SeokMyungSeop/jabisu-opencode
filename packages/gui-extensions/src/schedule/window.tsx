@@ -360,7 +360,8 @@ function RunRow(props: {
 
   return (
     <li class="flex flex-col gap-1.5 rounded-[8px] border border-border-base p-3" data-slot="schedule-run">
-      <div class="flex items-center gap-2 text-13-regular">
+      {/* When it was and what it cost go to the next line where they would not be read whole. */}
+      <div class="flex flex-wrap items-center gap-x-2 break-keep text-13-regular">
         <span
           class="font-[600]"
           classList={{
@@ -370,7 +371,7 @@ function RunRow(props: {
         >
           {t(`outcome.${props.run.outcome}`)}
         </span>
-        <span class="min-w-0 flex-1 truncate text-text-weak">{props.say(props.run.started)}</span>
+        <span class="min-w-0 flex-auto text-text-weak">{props.say(props.run.started)}</span>
         <Show when={props.kind === "work" && props.run.cost > 0}>
           <span class="shrink-0 text-12-regular text-text-weak">{t("detail.won", { won: won(props.run.cost) })}</span>
         </Show>
