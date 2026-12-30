@@ -85,7 +85,11 @@ const localDate = (ms: number) => {
 }
 
 const size = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 * 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 export function toModelContent(result: typeof Output.Type) {
   if (!result.available)
@@ -103,7 +107,9 @@ export function toModelContent(result: typeof Output.Type) {
   ])
 
   return [
-    hits.length ? `${hits.length} files (newest or best first):` : "No matching files. Try fewer or shorter words.",
+    hits.length
+      ? `${result.hits.length} files (newest or best first):`
+      : "No matching files. Try fewer or shorter words.",
     ...hits,
     "",
     "Indexed folders:",

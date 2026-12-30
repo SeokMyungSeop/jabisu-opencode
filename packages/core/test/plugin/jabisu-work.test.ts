@@ -123,6 +123,44 @@ describe("WorkIndex", () => {
     }),
   )
 
+  it.live("reads again a PDF of which an older index left out the letters of a font that is not in it", () =>
+    Effect.gen(function* () {
+      const { folder, db } = yield* setup
+      const search = (word: string) => names(WorkIndex.search(db, { words: [word], where: "content", limit: 10 }))
+      const text = "BT /F1 12 Tf 20 100 Td (Budget 2026) Tj /F2 12 Tf 0 -20 Td <BB34C9C0AC1CB2E4B9AC> Tj ET"
+      const pdf = [
+        "%PDF-1.4",
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+        "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 8 0 R /F2 5 0 R >> >> >> endobj",
+        `4 0 obj << /Length ${text.length} >> stream`,
+        text,
+        "endstream endobj",
+        "5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /Dotum /Encoding /UniKS-UTF16-H /DescendantFonts [6 0 R] >> endobj",
+        "6 0 obj << /Type /Font /Subtype /CIDFontType2 /BaseFont /Dotum /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 1 >> /FontDescriptor 7 0 R >> endobj",
+        "7 0 obj << /Type /FontDescriptor /FontName /Dotum /Flags 6 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 850 /Descent -150 /CapHeight 700 /StemV 80 >> endobj",
+        "8 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+        "trailer << /Root 1 0 R >>",
+        "%%EOF",
+      ].join("\n")
+      yield* write(path.join(folder, "계획.pdf"), pdf)
+      yield* write(path.join(folder, "잡힌 것.pdf"), pdf)
+      yield* WorkIndex.scan(db, folder)
+      yield* indexAll(db)
+      expect(search("무지개다리")).toEqual(["계획.pdf", "잡힌 것.pdf"])
+
+      // What version 3 had of them. Until they are read again, and when one cannot be just then, they are found by it.
+      db.run("update texts set body = 'Budget 2026'")
+      db.run("update meta set value = '3' where key = 'version'")
+      WorkIndex.migrate(db)
+      expect([search("무지개다리"), search("Budget")]).toEqual([[], ["계획.pdf", "잡힌 것.pdf"]])
+      yield* Effect.promise(() => fs.rm(path.join(folder, "잡힌 것.pdf")))
+      yield* indexAll(db)
+      expect([search("무지개다리"), search("Budget")]).toEqual([["계획.pdf"], ["계획.pdf", "잡힌 것.pdf"]])
+      expect(WorkIndex.stats(db)).toMatchObject([{ ready: 2, pending: 0 }])
+    }),
+  )
+
   it.live("lists the newest files, filtered by type and date, without words", () =>
     Effect.gen(function* () {
       const { folder, db } = yield* setup
@@ -228,6 +266,9 @@ describe("WorkIndex", () => {
       expect(after.output.hits.map((hit) => path.basename(hit.path))).toEqual(["공문.txt"])
       expect(after.content).toContain(path.join(folder, "공문.txt"))
       expect(after.content).toContain("saved work")
+      // The line of what it says is not one more file.
+      expect(after.output.hits[0]).toHaveProperty("snippet")
+      expect(after.content).toStartWith("1 files ")
 
       const empty = yield* WorkSearch.tool({ data: (yield* tmpdirScoped()).path, config: global.config }).execute({
         query: "실증사업",

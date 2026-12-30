@@ -80,8 +80,12 @@ export function migrate(db: WorkDatabase) {
             exists (select 1 from texts where texts.rowid = files.id and instr(texts.body, char(65533)))
           )`,
         )
-      // Version 3 took a PDF whose Korean font is not in it for a scan, and refused a workbook that was cut short.
-      db.run("update files set text_state = 'pending', text_reason = null where text_state = 'unreadable'")
+      // Version 3 took a PDF whose Korean font is not in it for a scan, or left those letters out of what else it says
+      // without a word, and refused a workbook that was cut short. A PDF is found by what it had until it is read.
+      db.run(
+        `update files set text_state = 'pending', text_reason = null
+         where text_state = 'unreadable' or (ext = 'pdf' and text_state = 'ready')`,
+      )
       db.run("insert or replace into meta (key, value) values ('version', ?)", String(VERSION))
     })
 
@@ -288,7 +292,10 @@ export const extractNext = Effect.fn("WorkIndex.extractNext")(function* (db: Wor
   )
 
   if (!bytes) {
-    settle("unreadable", "it cannot be read")
+    // One that only an older index had read again keeps the text it had, as while another program holds it.
+    if (db.get("select 1 from texts where rowid = ?", row.id))
+      db.run("update files set text_state = 'ready' where id = ?", row.id)
+    else settle("unreadable", "it cannot be read")
 
     return true
   }
