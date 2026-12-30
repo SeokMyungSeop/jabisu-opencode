@@ -171,7 +171,10 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
           ]
         : []),
       ...(damaged && !unread.length ? [DocumentText.DAMAGED] : []),
-    ].join("\n\n"),
+    ]
+      .join("\n\n")
+      // PDF.js gives this for a letter that its font has no picture of. A file with one is taken for no text at all.
+      .replaceAll("\0", "□"),
     blank,
     pages: pages.length,
     ...(unread.length ? { broken: rest ? ("rest" as const) : ("pages" as const) } : {}),
