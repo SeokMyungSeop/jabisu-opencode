@@ -19,7 +19,11 @@ export class Unreadable extends Error {
 }
 
 const locked = () => new Unreadable("it is password-protected (encrypted)", "locked")
-const ruined = () => new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), so its text cannot be read")
+// A model that is not told what to do takes the file apart for a minute, though the person may have it whole again.
+export const ruined = () =>
+  new Unreadable(
+    "it is cut short or damaged (끊겼거나 망가진 파일), so its text cannot be read; say so and that it should be downloaded or sent again, and take it apart for what is left only when the user asks for that",
+  )
 
 /**
  * What a plain text file says when it is in an older encoding than UTF-8, and which one that is. Notepad's and Excel's
@@ -1462,7 +1466,10 @@ const HWP_CHARACTERS = new Map([
 function hwpFlags(streams: Map<string, Uint8Array>) {
   const header = streams.get("/FileHeader")
   if (!header || header.length < 40 || !startsWith(header, HWP_MAGIC))
-    throw new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), or not an HWP document")
+    // The names of a Hangul document's streams may be all that is left to tell that it is one.
+    throw header || [...streams.keys()].some((name) => name.startsWith("/BodyText/"))
+      ? ruined()
+      : new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), or not an HWP document")
   return view(header).getUint32(36, true)
 }
 
@@ -2428,7 +2435,7 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = M
 
 class Damaged extends Unreadable {}
 
-const DAMAGED = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
+export const DAMAGED = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
 const CUT =
   "(이 파일은 끝부분이 잘렸거나 망가져 있어서 남아 있는 데까지만 읽었어요. 빠지거나 틀린 글이 있을 수 있으니, 이것이 전부라고 보면 안 돼요.)"
 // Past the damage a text goes on with other letters and digits in their places, which look right.
@@ -2449,7 +2456,22 @@ export async function torn(bytes: Uint8Array) {
   if (!startsWith(bytes, ZIP_MAGIC)) return false
   const archive = zip(bytes)
   for await (const _ of archive.parts(/^Contents\/section\d+\.xml$/i));
-  return archive.damaged() || archive.askew
+  return archive.damaged()
+}
+
+/**
+ * A HWPX document of its whole parts alone, when one that holds nothing it says is damaged, such as the list of them, or
+ * what stands before one. Another reader gives up over that, and does without a part that is not there. `lost` is whether
+ * it may miss something, as it goes by the list and the styles beside the sections.
+ */
+export async function mended(bytes: Uint8Array) {
+  if (!startsWith(bytes, ZIP_MAGIC)) return
+  const archive = zip(bytes)
+  for await (const _ of archive.parts(/^(?!BinData\/|Contents\/section\d)/i));
+  if (!archive.torn.size && !archive.askew) return
+  const parts = new Map<string, Uint8Array>()
+  for await (const [name, content] of archive.parts(/./)) if (!archive.torn.has(name)) parts.set(name, content)
+  return { bytes: store(parts), lost: [...archive.torn.keys()].some((name) => name.startsWith("Contents/")) }
 }
 
 /** A canonical Huffman code: how many codes have each length, and the symbols in the order of their codes. */

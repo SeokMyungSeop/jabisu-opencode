@@ -1335,6 +1335,39 @@ describe("ReadTool documents", () => {
     }),
   )
 
+  test("reads the footers and formulas of a Hangul document whose list of parts is damaged, and says it is", async () => {
+    const paragraph = (inside: string) => `<hp:p><hp:run>${inside}</hp:run></hp:p>`
+    const footer = `<hp:ctrl><hp:footer id="1" applyPageType="BOTH"><hp:subList>${paragraph("<hp:t>담당 김민수</hp:t>")}</hp:subList></hp:footer></hp:ctrl>`
+    const parts = {
+      mimetype: "application/hwp+zip",
+      "version.xml": xml(`<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" major="5"/>`),
+      "Contents/content.hpf": xml(
+        `<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>`,
+      ),
+      "Contents/header.xml": xml(`<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head"/>`),
+      "Contents/section0.xml": xml(`<hs:sec ${HP}>${paragraph(`${footer}<hp:t>본문</hp:t>`)}</hs:sec>`),
+    }
+    const file = zip(parts)
+    const whole = await ReadDocument.text("hwpx", file)
+    expect(whole).toContain("담당 김민수")
+    expect(whole).not.toContain("망가져")
+
+    // The last holds nothing the document says, nor how it hangs together.
+    for (const name of ["Contents/content.hpf", "Contents/header.xml", "version.xml"]) {
+      const inside = Buffer.from(file)
+      const at = inside.indexOf(name) + name.length
+      for (let index = 0; index < 8; index++) inside[at + 20 + index] ^= 0x5a
+      expect([name, await ReadDocument.text("hwpx", inside)]).toEqual([
+        name,
+        name.startsWith("Contents/") ? `${whole}\n\n${DAMAGED}` : whole,
+      ])
+      // The mark before a part, all of which is there.
+      const before = Buffer.from(file)
+      before[before.indexOf(name) - 30] ^= 0xff
+      expect([name, await ReadDocument.text("hwpx", before)]).toEqual([name, whole])
+    }
+  })
+
   // What reads a whole HWP document drops all that comes after damage in the middle, so that what was left was counted as
   // all there is.
   test("says of an HWP document with damage in the middle that its texts may be missing", async () => {
@@ -1463,6 +1496,7 @@ describe("ReadTool documents", () => {
         const error = yield* readDocument("방문.hwp", bytes).pipe(Effect.flip)
         expect(error).toBeInstanceOf(ReadToolFileSystem.DocumentError)
         expect(error.message).toContain("끊겼거나 망가진 파일")
+        expect(error.message).toContain("downloaded or sent again")
       }
     }),
   )
@@ -2188,7 +2222,11 @@ describe("ReadTool documents", () => {
     Effect.gen(function* () {
       const media = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(false) })
       const text = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(true) })
+      const cut = yield* Effect.flip(
+        readDocument("notice.pdf", PDF.subarray(0, PDF.length * 0.7), { pdfAsText: Effect.succeed(true) }),
+      )
 
+      expect(cut.message).toContain("cut short or damaged (끊겼거나 망가진 파일)")
       expect(media).toMatchObject({ type: "file", encoding: "base64", mime: "application/pdf" })
       expect(text).toMatchObject({ type: "text-page", document: "PDF", content: "## 쪽 1\nHello PDF" })
     }),
@@ -2371,6 +2409,10 @@ describe("ReadDocument text to search", () => {
     for (const [encoding, letters] of Object.entries(written))
       expect([encoding, (await pdf([named(encoding), letters])).text]).toEqual([encoding, "## 쪽 1\n가족 증명"])
 
+    // The older encodings of half as wide letters have an overline by name where Korean fonts draw this.
+    for (const encoding of ["KSC-EUC-H", "KSCms-UHC-HW-H"])
+      expect((await pdf([named(encoding), "B0A17EB0A1"])).text).toBe("## 쪽 1\n가~가")
+
     const japanese = [named("90ms-RKSJ-H", "Japan1"), "93FA967B8CEA"] as const
     await expect(pdf(japanese)).rejects.toThrow("in a font that cannot be read here")
     const mixed = await pdf([named("KSCms-UHC-H"), written["KSCms-UHC-H"]], japanese)
@@ -2380,6 +2422,21 @@ describe("ReadDocument text to search", () => {
       "## 쪽 2\n(no text on this page; it may be a scanned image or in a font that cannot be read here)",
       expect.stringContaining("그 글자는 위의 글에서 빠졌어요."),
     ])
+    // Blanks of such a font leave nothing out: the narrow one and the wide one, as each way of writing names it.
+    const korean = [named("KSCms-UHC-H"), written["KSCms-UHC-H"]] as const
+    for (const [encoding, ordering, blanks] of [
+      ["90ms-RKSJ-H", "Japan1", "208140"],
+      ["GBK-EUC-H", "GB1", "20A1A1"],
+      ["ETen-B5-H", "CNS1", "20A140"],
+      ["UniGB-UTF16-H", "GB1", "00203000"],
+    ]) {
+      expect((await pdf(korean, [named(encoding, ordering), blanks])).text).toBe(
+        "## 쪽 1\n가족 증명\n\n## 쪽 2\n(no text on this page; it may be a scanned image)",
+      )
+      expect((await pdf(korean, [named(encoding, ordering), `${blanks}B0EC`])).text).toContain("위의 글에서 빠졌어요.")
+    }
+    // A Korean way of writing that the PDF format does not name, of which the letters are lost all the same.
+    await expect(pdf([named("UniKS-UTF8-H"), "EAB080"])).rejects.toThrow("in a font that cannot be read here")
 
     // PDF.js asks for the file of this font as well, and nothing is left out without it.
     const helvetica = [standard("Helvetica"), Buffer.from("Report 2026").toString("hex")] as const

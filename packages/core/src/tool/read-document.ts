@@ -16,17 +16,27 @@ export interface Converted {
   readonly blank: readonly number[]
 }
 
+/** A sound document that says nothing here. A model that takes in its pages may see what it shows. */
+export class Wordless extends DocumentText.Unreadable {}
+
 // Text a reader can search has a letter, or numbers such as a table's; a page number alone is not enough.
 const readable = (text: string) => /\p{L}/u.test(text) || (text.match(/\p{N}/gu)?.length ?? 0) >= 4
 
 export async function convert(format: Format, bytes: Uint8Array): Promise<Converted> {
-  if (format === "pdf") return pdf(bytes)
+  if (format === "pdf")
+    return pdf(bytes).catch((error: unknown) => {
+      if (error instanceof DocumentText.Unreadable || !(error instanceof Error)) throw error
+      if (error.name === "PasswordException")
+        throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
+      // It says which way of locking it does not know. All else it stops at is a file it cannot take apart.
+      throw /encryption/.test(error.message) ? error : DocumentText.ruined()
+    })
   const text =
     format === "hwp" || format === "hwpx" ? await hangul(format, bytes) : await DocumentText.text(format, bytes)
 
   // A document made only of pictures, such as scans pasted into a Hangul file, has nothing to read.
   if (!readable(text))
-    throw new DocumentText.Unreadable(
+    throw new Wordless(
       "it has no text: it is empty or only pictures such as scans; a model that accepts image input can read those",
     )
 
@@ -43,19 +53,20 @@ export const text = (format: Format, bytes: Uint8Array) => convert(format, bytes
 async function hangul(format: "hwp" | "hwpx", bytes: Uint8Array) {
   // It leaves out what a damaged file lost, and does not say so.
   if (await DocumentText.torn(bytes)) return DocumentText.text(format, bytes)
+  const mended = await DocumentText.mended(bytes)
   // Its OCR and formula models are not shipped and would be downloaded, so both stay off.
   const result = await import("kordoc")
-    .then(({ parse }) => parse(Buffer.from(bytes), { ocr: false, formulaOcr: false, plain: true }))
+    .then(({ parse }) => parse(Buffer.from(mended?.bytes ?? bytes), { ocr: false, formulaOcr: false, plain: true }))
     .catch(() => undefined)
-  if (result?.success && result.markdown.trim()) return result.markdown.trim()
-  return DocumentText.text(format, bytes)
+  const text =
+    result?.success && result.markdown.trim() ? result.markdown.trim() : await DocumentText.text(format, bytes)
+  return mended?.lost ? `${text}\n\n${DocumentText.DAMAGED}` : text
 }
 
 /**
  * What the letters of a Korean font are when the file only names it, as many forms of public offices do and count on the
  * PC having it. PDF.js asks for these tables of Adobe's by name, and unpdf brings none: without them the letters are
- * left out as if they were not there. `missing` is told of those not here, which are mostly of Chinese and Japanese
- * fonts.
+ * left out as if they were not there. `missing` is told of the few Korean ones not here.
  */
 const letters = (missing: Set<string>) =>
   class {
@@ -66,10 +77,38 @@ const letters = (missing: Set<string>) =>
       const name = filename.replace(/\.bcmap$/, "")
       const table = tables[name]
       if (table) return new Uint8Array(Buffer.from(table, "base64"))
+      if (!/^(?:KSC|UniKS)/.test(name)) return new Uint8Array(unknown(name))
       missing.add(name)
       throw new Error(`no table of the letters of ${name}`)
     }
   }
+
+/** What stands for a letter of a font whose table is not here: half of a pair, which no text has alone. */
+const LOST = /[\ud800-\ud8ff]/gu
+
+/**
+ * Stands in for a table that is not here, which is mostly one of a Chinese or Japanese font, in the form PDF.js packs
+ * them in. It tells a letter from a blank and no more: a table from codes to numbers leaves each as it is, and one from
+ * those numbers to letters has a blank for what is one in some encoding, and `LOST` for all else.
+ */
+function unknown(name: string) {
+  const pair = (value: number) => [value >> 8, value & 0xff]
+  const length = (value: number) => [(value >> 14) | 0x80, ((value >> 7) & 0x7f) | 0x80, value & 0x7f]
+  if (/^Adobe-.*-UCS2$/.test(name))
+    return [
+      0,
+      ...Array.from({ length: 0x100 }, (_, high) => [0xa1, 1, high, 0, ...length(0xff), 0xd8, 0]).flat(),
+      ...[0x20, 0x3000, 0x8140, 0xa140, 0xa1a1].flatMap((blank) => [0x81, 1, ...pair(blank), 0, 0x20]),
+    ]
+  const codes = (from: number, to: number) => [
+    ...[0x01, 1, ...pair(from), ...length(to - from)],
+    ...[0x61, 1, ...pair(from), ...length(to - from), ...length(from)],
+  ]
+  return /UCS2|UTF16/.test(name)
+    ? [0, ...codes(0, 0xffff)]
+    : // Up to 0x80 a code is one byte.
+      [0, 0x00, 1, 0, ...length(0x80), 0x60, 1, 0, ...length(0x80), 0, ...codes(0x8100, 0xffff)]
+}
 
 /** Each page's text, and the pages without any. */
 async function pdf(bytes: Uint8Array): Promise<Converted> {
@@ -82,10 +121,6 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
     BinaryDataFactory: letters(missing),
     // Only text is read here. Otherwise PDF.js unpacks every scan on a page that is asked for its fonts.
     maxImageSize: 0,
-  }).catch((error: unknown) => {
-    if (error instanceof Error && error.name === "PasswordException")
-      throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
-    throw error
   })
   const [{ texts, unsure }, answers] = await Promise.all([
     pageTexts(document),
@@ -95,14 +130,15 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       .then(async (fields) => formAnswers(fields, await severalChosen(document, fields)))
       .catch(() => []),
   ]).finally(() => document.loadingTask.destroy())
-  const pages = texts.map((page) => page.trim())
+  const pages = texts.map((page) => page.replace(LOST, "").trim())
+  const lost = missing.size > 0 || texts.some((page) => page.search(LOST) >= 0)
   if (!pages.some(readable) && !answers.length)
-    throw new DocumentText.Unreadable(
-      missing.size
+    throw new Wordless(
+      lost
         ? "its letters are in a font that cannot be read here, often a Chinese or Japanese one; a model that accepts PDF input can read it"
         : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
     )
-  const none = `(no text on this page; it may be a scanned image${missing.size ? " or in a font that cannot be read here" : ""})`
+  const none = `(no text on this page; it may be a scanned image${lost ? " or in a font that cannot be read here" : ""})`
   return {
     text: [
       ...pages.map((page, index) => `## 쪽 ${index + 1}\n${readable(page) ? page : none}`),
@@ -112,7 +148,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
             `(이 PDF는 그림이 많아 글꼴을 끝까지 확인하지 못했어요. 쪽 ${unsure}부터는 따로 적힌 4, 8, n, l 같은 글자가 체크 표시(✔)나 네모(■) 같은 기호일 수도 있어요.)`,
           ]
         : []),
-      ...(missing.size
+      ...(lost
         ? [
             "(이 PDF에는 여기서 읽지 못하는 글꼴로 쓴 글자가 있어서, 그 글자는 위의 글에서 빠졌어요. 중국어나 일본어 글자일 때가 많아요.)",
           ]
