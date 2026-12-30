@@ -1182,7 +1182,7 @@ describe("the runner", () => {
     await it.stop()
   })
 
-  // A schedule made in the window works with the AI last talked with, so only these steps lead to another one.
+  // The buttons as the 「예약」 window has them, in the order they are pressed.
   test("says how to go on when the AI it was made with cannot be used", async () => {
     const it = await start({ outcome: "failed", error: "Model unavailable: openrouter/gone/model" })
     const { id } = it.add("없는 AI")
@@ -1191,7 +1191,7 @@ describe("the runner", () => {
     it.talks[0]!.end()
     await it.until(() => it.last(id)?.ended)
     expect(it.last(id)?.note).toMatch(
-      /설정 → 공급자.*다른 AI로 대화를 한 번.*예약을 새로 만들고.*이 예약은 지워.*Model unavailable/,
+      /설정 → 공급자.*「예약」 창에서.*「고치기」.*「쓸 AI」.*「저장」.*「다시 시작」.*Model unavailable/,
     )
     await it.stop()
   })
@@ -1505,6 +1505,8 @@ describe("the tools", () => {
     ] as const)
       expect((await change(input))._tag).toBe("Success")
     expect([cards, store.get(id)?.name, store.wanted()]).toEqual([[], "물", [id]])
+    // Asked for another AI, a model sends what the tool does not take, and must not hear that it was done.
+    expect(JSON.stringify(await change({ action: "edit" }))).toContain("「쓸 AI」")
     agrees = true
     expect((await change({ action: "remove" }))._tag).toBe("Success")
     expect(store.list()).toEqual([])
@@ -1532,6 +1534,7 @@ describe("the list of schedules", () => {
     store.add({ ...made, name: "정리", services: [] }, 2)
     store.close()
     const lines = (await said()).split("\n")
+    expect(lines.at(-1)).toMatch(/「고치기」.*「쓸 AI」.*「저장」/)
     expect(lines.find((line) => line.includes("「소식」"))).toContain("묻지 않고 쓸 서비스: gmail")
     expect(lines.find((line) => line.includes("「정리」"))).not.toContain("서비스")
     // SAFETY: the window looks up the last conversations, and there are none here.

@@ -1,6 +1,6 @@
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import { createMemo, createResource, createSignal, For, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import type { JabisuSchedule, JabisuScheduleWhen } from "@opencode/client/promise"
+import type { JabisuSchedule, JabisuScheduleModel, JabisuScheduleWhen } from "@opencode/client/promise"
 import { Button } from "@opencode/ui/button"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Icon } from "@opencode/ui/icon"
@@ -19,6 +19,8 @@ export interface Draft {
   readonly text: string
   readonly directory: string
   readonly choice: Choice
+  /** What the AI it works with is called. */
+  readonly model?: string
   /** Whether it reminds of a deadline the day before, so that the form says which day that is. */
   readonly deadline?: boolean
 }
@@ -30,6 +32,7 @@ export interface Saved {
   readonly text: string
   readonly directory: string
   readonly when: JabisuScheduleWhen
+  readonly model?: Pick<JabisuScheduleModel, "providerID" | "id">
 }
 
 export const draftOf = (schedule: JabisuSchedule, now: Date): Draft => ({
@@ -39,21 +42,24 @@ export const draftOf = (schedule: JabisuSchedule, now: Date): Draft => ({
   text: schedule.text,
   directory: schedule.directory,
   choice: choiceOf(schedule.when, now),
+  ...(schedule.model ? { model: schedule.model } : {}),
 })
 
 const APART = [10, 15, 30, 60, 120, 180, 360, 720]
 
 const DATES = [...Array.from({ length: 31 }, (_, index) => index + 1), 0]
 
-/** Makes a schedule, or changes one: what, in which 작업실, and when. */
+/** Makes a schedule, or changes one: what, in which 작업실, with which AI, and when. */
 export function ScheduleForm(props: {
   draft: Draft
   t: Say
   busy: boolean
   now: () => Date
   locale: string
-  /** The AI a new one works with. */
+  /** What the AI is called that a new one works with unless another is chosen. */
   model?: string
+  /** The AIs to choose from, the one it works with first; nothing when they cannot be read. */
+  models: (id?: string) => Promise<readonly JabisuScheduleModel[] | undefined>
   pick: () => Promise<string | undefined>
   onSave: (value: Saved) => void
   onCancel: () => void
@@ -67,6 +73,17 @@ export function ScheduleForm(props: {
   const set = (changes: Partial<Choice>) => setDraft("choice", (old) => ({ ...old, ...changes }))
   const when = createMemo(() => whenOf(choice()))
   const [touched, setTouched] = createSignal(false)
+  const [picked, setPicked] = createSignal<JabisuScheduleModel>()
+
+  const [models] = createResource(
+    () => draft.kind === "work",
+    () => props.models(props.draft.id),
+  )
+
+  // Read while it loads, it would hide the whole window until then.
+  const offered = () => (models.loading ? undefined : models())
+  const model = () => picked() ?? offered()?.[0]
+  const called = () => props.draft.model ?? props.model
 
   const ready = () =>
     !!when() && !!draft.name.trim() && !!draft.text.trim() && (draft.kind === "remind" || !!draft.directory)
@@ -84,6 +101,7 @@ export function ScheduleForm(props: {
         const time = when()
 
         if (!ready() || !time || props.busy) return
+        const ai = draft.kind === "work" && model()
         props.onSave({
           ...(draft.id ? { id: draft.id } : {}),
           kind: draft.kind,
@@ -91,6 +109,7 @@ export function ScheduleForm(props: {
           text: draft.text.trim(),
           directory: draft.directory,
           when: time,
+          ...(ai ? { model: { providerID: ai.providerID, id: ai.id } } : {}),
         })
       }}
     >
@@ -271,11 +290,26 @@ export function ScheduleForm(props: {
               </Button>
             </div>
           </Labelled>
-          <Show when={!draft.id}>
-            <p class="text-12-regular text-text-weak">
-              {props.model ? props.t("form.model", { model: props.model }) : props.t("form.model.none")}
-            </p>
-          </Show>
+          <Labelled label={props.t("form.model")}>
+            <Show
+              when={model() || called()}
+              fallback={<p class="text-12-regular text-text-weak">{props.t("form.model.none")}</p>}
+            >
+              <Select<JabisuScheduleModel>
+                aria-label={props.t("form.model")}
+                placement="bottom-start"
+                options={[...(offered() ?? [])]}
+                current={model()}
+                placeholder={called()}
+                disabled={!offered()}
+                invalid={model()?.usable === false}
+                value={(item) => `${item.providerID}/${item.id}`}
+                label={(item) => (item.usable ? item.name : props.t("form.model.gone", { model: item.name }))}
+                onSelect={(item) => item && setPicked(item)}
+              />
+              <p class="text-12-regular text-text-weak">{props.t("form.model.hint")}</p>
+            </Show>
+          </Labelled>
         </Show>
       </div>
       <div class="flex shrink-0 justify-end gap-2 pt-3">

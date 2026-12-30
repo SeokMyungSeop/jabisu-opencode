@@ -16366,7 +16366,7 @@
             }
           }
         },
-        "description": "Make a schedule or change one. A new one works with the model last used in a conversation; a changed one keeps its own.",
+        "description": "Make a schedule or change one. Without a model, a new one works with the one last used in a conversation and a changed one keeps its own. One that cannot be used now is refused.",
         "summary": "Keep a schedule",
         "requestBody": {
           "content": {
@@ -16399,6 +16399,26 @@
                   },
                   "directory": {
                     "type": "string"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "providerID": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["providerID", "id"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": ["kind", "name", "text", "when", "directory"],
@@ -16408,6 +16428,107 @@
           },
           "required": true
         }
+      }
+    },
+    "/api/jabisu/schedule/models": {
+      "get": {
+        "tags": ["jabisu"],
+        "operationId": "jabisu.schedule.models",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JabisuScheduleModel"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Return the models of the latest conversations and the one a first conversation starts with. The first is the one the schedule works with unless another is chosen.",
+        "summary": "List the models a schedule may work with"
       }
     },
     "/api/jabisu/schedule/act": {
@@ -19925,6 +20046,25 @@
           }
         },
         "required": ["schedules", "spent"],
+        "additionalProperties": false
+      },
+      "JabisuScheduleModel": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "usable": {
+            "type": "boolean"
+          }
+        },
+        "required": ["providerID", "id", "name", "usable"],
         "additionalProperties": false
       },
       "JabisuScheduleNews": {

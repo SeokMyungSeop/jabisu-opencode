@@ -347,3 +347,67 @@ it.live("keeps schedules, shows a reminder once when it is due, and says why one
     expect((yield* call("POST", "/act", { id: item.id, action: "now" })).status).toBe(400)
   }),
 )
+
+it.live("lets the person choose the AI of a schedule among those they talked with", () =>
+  Effect.gen(function* () {
+    yield* withoutOpenRouterKey
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-schedule-model-")))
+    const project = path.join(tmp.path, "project")
+    const provider = (name: string, models: object) => ({
+      name,
+      package: "aisdk:@ai-sdk/openai-compatible",
+      settings: { apiKey: "secret" },
+      models,
+    })
+    yield* Effect.promise(async () => {
+      await fs.mkdir(project, { recursive: true })
+      await fs.writeFile(
+        path.join(tmp.path, "opencode.json"),
+        JSON.stringify({
+          model: "one/start",
+          providers: {
+            one: provider("하나", {
+              start: { name: "처음 AI" },
+              chat: { name: "대화 AI" },
+              talked: { name: "말한 AI" },
+            }),
+            two: provider("둘", { chat: { name: "대화 AI" } }),
+          },
+        }),
+      )
+    })
+    const server = yield* startServer(tmp.path)
+    const call = (route: string, body?: object, query: Record<string, string> = {}) =>
+      Effect.promise(async () => {
+        const url = new URL(`/api${route}`, server.base)
+        for (const [name, value] of Object.entries({ "location[directory]": project, ...query }))
+          url.searchParams.set(name, value)
+        const response = await fetch(url, {
+          method: body ? "POST" : "GET",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: body && JSON.stringify(body),
+        })
+        return { status: response.status, body: await response.json() }
+      })
+    for (const id of ["chat", "talked"])
+      yield* call("/session", { location: { directory: project }, model: { providerID: "one", id } })
+
+    const start = { providerID: "one", id: "start", name: "처음 AI", usable: true }
+    const chat = { providerID: "one", id: "chat", name: "대화 AI (하나)", usable: true }
+    const talked = { providerID: "one", id: "talked", name: "말한 AI", usable: true }
+    expect(yield* call("/jabisu/schedule/models")).toEqual({ status: 200, body: [talked, chat, start] })
+
+    const when = { type: "days", days: ["월"], times: ["09:00"] }
+    const work = { kind: "work", name: "정리", text: "정리해 줘", when, directory: project }
+    const gone = yield* call("/jabisu/schedule", { ...work, model: { providerID: "three", id: "chat" } })
+    expect([gone.status, gone.body.message]).toEqual([400, expect.stringContaining("고른 AI를 지금 쓸 수 없어요")])
+    // One who chooses nothing gets the one last talked with.
+    const left = yield* call("/jabisu/schedule", work)
+    expect(left.body.schedules[0].model).toBe("말한 AI")
+    const { id } = left.body.schedules[0]
+    const changed = yield* call("/jabisu/schedule", { ...work, id, model: { providerID: "one", id: "chat" } })
+    expect(changed.body.schedules).toMatchObject([{ id, model: "대화 AI (하나)" }])
+    expect((yield* call("/jabisu/schedule/models", undefined, { id })).body).toEqual([chat, talked, start])
+    expect((yield* call("/jabisu/schedule/models", undefined, { id: "sch_none" })).status).toBe(400)
+  }),
+)

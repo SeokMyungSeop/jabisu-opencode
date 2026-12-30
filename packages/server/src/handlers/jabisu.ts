@@ -17,6 +17,7 @@ import { WorkIndexer } from "@opencode/core/plugin/jabisu/work/indexer"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { WorkSettings } from "@opencode/core/plugin/jabisu/work/settings"
 import { Workroom } from "@opencode/core/plugin/jabisu/workroom"
+import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionTransfer } from "@opencode/core/session/transfer"
@@ -168,12 +169,27 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
     const chosen = Effect.gen(function* () {
       const plugins = yield* Plugin.Service
       const models = yield* Model.Service
+      const providers = yield* Provider.Service
       const initial = plugins.awaitActivation.pipe(
         Effect.andThen(models.default()),
         Effect.map((model) => model && { providerID: model.providerID, id: model.id }),
       )
       const offered = plugins.awaitActivation.pipe(Effect.andThen(models.available()))
-      return { ...schedules, initial, offered }
+      // A provider that is no longer connected still tells what its models are called.
+      const called = plugins.awaitActivation.pipe(
+        Effect.andThen(Effect.all([models.all(), providers.snapshot()])),
+        Effect.map(
+          ([all, { records }]): Effect.Success<NonNullable<ScheduleView.Dependencies["called"]>> =>
+            (item) => {
+              const record = records.get(Provider.ID.make(item.providerID))
+              const model =
+                all.find((model) => model.providerID === item.providerID && model.id === item.id) ??
+                record?.models.get(Model.ID.make(item.id))
+              return model && record && { name: model.name, provider: record.provider.name }
+            },
+        ),
+      )
+      return { ...schedules, initial, offered, called }
     })
 
     // The file of memory brought from another AI, as the settings screen shows it.
@@ -325,6 +341,12 @@ export const JabisuHandler = HttpApiBuilder.group(Api, "server.jabisu", (handler
       .handle("jabisu.schedule.save", (ctx) =>
         chosen.pipe(
           Effect.flatMap((deps) => ScheduleView.save(deps, ctx.payload)),
+          Effect.mapError(invalid("jabisu_schedule")),
+        ),
+      )
+      .handle("jabisu.schedule.models", (ctx) =>
+        chosen.pipe(
+          Effect.flatMap((deps) => ScheduleView.models(deps, ctx.query.id)),
           Effect.mapError(invalid("jabisu_schedule")),
         ),
       )

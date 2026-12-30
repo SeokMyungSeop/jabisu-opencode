@@ -111,6 +111,10 @@ export function problem(input: Pick<typeof AddInput.Type, "name" | "text" | "whe
   return kept ? undefined : ScheduleWhen.problem(input.when, now)
 }
 
+// Said where it is needed and not in what the tools take, which every conversation pays for.
+const OTHER_AI =
+  "예약에 쓸 AI를 바꿔 달라고 할 때만 알린다: 대화에서는 바꿀 수 없다. 예약을 새로 만들거나 지우지 말고, 왼쪽 목록의 「예약」에서 그 예약의 「고치기」를 누르고 「쓸 AI」를 바꾼 뒤 「저장」을 누르라고 알려 준다."
+
 /** An AI by its own name, without that of its maker before it. */
 export const named = (model: string) => model.replace(/^.*\//, "")
 
@@ -220,16 +224,17 @@ export function tools(deps: Dependencies) {
           return {
             output: { schedules },
             content: schedules.length
-              ? schedules
-                  .map((item) =>
+              ? [
+                  ...schedules.map((item) =>
                     [
                       `- 「${item.name}」 (${item.id}) ${item.when}`,
                       item.status === "active" ? `다음: ${item.next}` : item.status === "paused" ? "멈춰 둠" : "끝남",
                       ...(item.last ? [`지난번: ${item.last}`] : []),
                       ...(item.unasked ? [`묻지 않고 쓸 서비스: ${item.unasked.join(", ")}`] : []),
                     ].join(" · "),
-                  )
-                  .join("\n")
+                  ),
+                  ...(schedules.some((item) => item.kind === "work") ? [OTHER_AI] : []),
+                ].join("\n")
               : "예약이 하나도 없다. 어느 작업실에서 만든 것이든 모두 여기에 나온다. 폴더나 대화 저장 파일을 뒤지지 말고, 왼쪽 목록의 「예약」에 저장된 것이 없다고 알린 뒤 무엇을 말하는지 묻는다. 창을 닫거나 PC를 꺼도 예약은 지워지지 않는다.",
           }
         }),
@@ -270,6 +275,9 @@ export function tools(deps: Dependencies) {
               store.wish(schedule.id, "now")
               return done(schedule.status, `「${schedule.name}」을(를) 새 대화에서 지금 한 번 시작한다.`)
             case "edit": {
+              // What it cannot take is dropped from its input, and nothing done would be told as done.
+              if (input.name === undefined && input.text === undefined && input.when === undefined)
+                return yield* new ToolFailure({ message: `바꿀 이름, 시간, 할 일이 없다. ${OTHER_AI}` })
               const next = {
                 name: input.name ?? schedule.name,
                 text: input.text ?? schedule.text,

@@ -65,6 +65,12 @@ export default function Manager(props: { dialog: DialogHandle }) {
       room={ctx.sessions.current()?.directory ?? work.latest?.jabisu.path ?? ""}
       busy={change.isPending}
       pick={async () => ctx.desktop?.chooseFolder(ctx.t("form.room.pick"))}
+      models={async (id) => {
+        const server = builtin(ctx.servers)
+
+        // Without them it is kept with the AI it has, or would have had.
+        return server?.client.jabisu.schedule.models({ location: locationOf(server), id }).catch(() => undefined)
+      }}
       open={open}
       act={(schedule, action) =>
         void run((server) =>

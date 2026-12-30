@@ -1,5 +1,10 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
-import type { JabisuSchedule, JabisuScheduleList, JabisuScheduleRun } from "@opencode/client/promise"
+import type {
+  JabisuSchedule,
+  JabisuScheduleList,
+  JabisuScheduleModel,
+  JabisuScheduleRun,
+} from "@opencode/client/promise"
 import { Button } from "@opencode/ui/button"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Loader } from "@opencode/ui/loader"
@@ -23,6 +28,8 @@ export interface WindowProps {
   readonly resume: (run: JabisuScheduleRun) => void
   readonly open: (session: string) => void
   readonly pick: () => Promise<string | undefined>
+  /** The AIs to choose from for a schedule, or for a new one. */
+  readonly models: (id?: string) => Promise<readonly JabisuScheduleModel[] | undefined>
 }
 
 const KINDS = Object.keys(TEMPLATES) as Template[]
@@ -180,6 +187,7 @@ export function ScheduleWindow(props: WindowProps) {
                     now={props.now}
                     locale={props.locale}
                     model={props.data?.model}
+                    models={props.models}
                     pick={props.pick}
                     onCancel={() => setDraft(undefined)}
                     onSave={(saved) => void props.save(saved).then((id) => id && show(id))}

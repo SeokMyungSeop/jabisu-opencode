@@ -372,6 +372,8 @@ export type JabisuScheduleRun = {
   back: boolean
 }
 
+export type JabisuScheduleModel = { providerID: string; id: string; name: string; usable: boolean }
+
 export type JabisuScheduleNews = {
   schedule: string
   name: string
@@ -6374,6 +6376,7 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["id"]
   readonly kind: {
     readonly id?: string | undefined
@@ -6396,6 +6399,7 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["kind"]
   readonly name: {
     readonly id?: string | undefined
@@ -6418,6 +6422,7 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["name"]
   readonly text: {
     readonly id?: string | undefined
@@ -6440,6 +6445,7 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["text"]
   readonly when: {
     readonly id?: string | undefined
@@ -6462,6 +6468,7 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["when"]
   readonly directory: {
     readonly id?: string | undefined
@@ -6484,10 +6491,47 @@ export type JabisuScheduleSaveInput = {
           readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
         }
     readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
   }["directory"]
+  readonly model?: {
+    readonly id?: string | undefined
+    readonly kind: "work" | "remind"
+    readonly name: string
+    readonly text: string
+    readonly when:
+      | { readonly type: "once"; readonly at: string }
+      | {
+          readonly type: "days"
+          readonly days: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일">
+          readonly times: ReadonlyArray<string>
+        }
+      | { readonly type: "month"; readonly dates: ReadonlyArray<number>; readonly times: ReadonlyArray<string> }
+      | {
+          readonly type: "every"
+          readonly minutes: number
+          readonly from?: string | undefined
+          readonly to?: string | undefined
+          readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
+        }
+    readonly directory: string
+    readonly model?: { readonly providerID: string; readonly id: string } | undefined
+  }["model"]
 }
 
 export type JabisuScheduleSaveOutput = JabisuScheduleList
+
+export type JabisuScheduleModelsInput = {
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly id?: string | undefined
+  }["location"]
+  readonly id?: {
+    readonly location?: { readonly directory?: string | undefined } | undefined
+    readonly id?: string | undefined
+  }["id"]
+}
+
+export type JabisuScheduleModelsOutput = Array<JabisuScheduleModel>
 
 export type JabisuScheduleActInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

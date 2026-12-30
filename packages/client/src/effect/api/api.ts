@@ -2766,6 +2766,7 @@ export type JabisuScheduleSaveInput = {
         readonly days?: ReadonlyArray<"월" | "화" | "수" | "목" | "금" | "토" | "일"> | undefined
       }
   readonly directory: string
+  readonly model?: { readonly providerID: string; readonly id: string } | undefined
 }
 export type JabisuScheduleSaveOutput = {
   readonly schedules: ReadonlyArray<{
@@ -2825,6 +2826,20 @@ export type JabisuScheduleSaveOutput = {
 export type JabisuScheduleSaveOperation<E = never> = (
   input: JabisuScheduleSaveInput,
 ) => Effect.Effect<JabisuScheduleSaveOutput, E>
+
+export type JabisuScheduleModelsInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id?: string | undefined
+}
+export type JabisuScheduleModelsOutput = ReadonlyArray<{
+  readonly providerID: string
+  readonly id: string
+  readonly name: string
+  readonly usable: boolean
+}>
+export type JabisuScheduleModelsOperation<E = never> = (
+  input?: JabisuScheduleModelsInput,
+) => Effect.Effect<JabisuScheduleModelsOutput, E>
 
 export type JabisuScheduleActInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
@@ -2964,6 +2979,7 @@ export interface JabisuApi<E = never> {
   readonly schedule: {
     readonly list: JabisuScheduleListOperation<E>
     readonly save: JabisuScheduleSaveOperation<E>
+    readonly models: JabisuScheduleModelsOperation<E>
     readonly act: JabisuScheduleActOperation<E>
     readonly restore: JabisuScheduleRestoreOperation<E>
     readonly continue: JabisuScheduleContinueOperation<E>

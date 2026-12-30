@@ -331,6 +331,8 @@ import type {
   JabisuScheduleListOutput,
   JabisuScheduleSaveInput,
   JabisuScheduleSaveOutput,
+  JabisuScheduleModelsInput,
+  JabisuScheduleModelsOutput,
   JabisuScheduleActInput,
   JabisuScheduleActOutput,
   JabisuScheduleRestoreInput,
@@ -1915,8 +1917,16 @@ const EndpointJabisuScheduleSave = (raw: RawClient["server.jabisu"]) => (input: 
         text: input["text"],
         when: input["when"],
         directory: input["directory"],
+        model: input["model"],
       },
     }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointJabisuScheduleModels = (raw: RawClient["server.jabisu"]) => (input?: JabisuScheduleModelsInput) =>
+  preserveEffect<JabisuScheduleModelsOutput>()(
+    raw["jabisu.schedule.models"]({ query: { location: input?.["location"], id: input?.["id"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointJabisuScheduleAct = (raw: RawClient["server.jabisu"]) => (input: JabisuScheduleActInput) =>
@@ -1972,6 +1982,7 @@ const adaptGroupJabisu = (raw: RawClient["server.jabisu"]) => ({
   schedule: {
     list: EndpointJabisuScheduleList(raw),
     save: EndpointJabisuScheduleSave(raw),
+    models: EndpointJabisuScheduleModels(raw),
     act: EndpointJabisuScheduleAct(raw),
     restore: EndpointJabisuScheduleRestore(raw),
     continue: EndpointJabisuScheduleContinue(raw),
