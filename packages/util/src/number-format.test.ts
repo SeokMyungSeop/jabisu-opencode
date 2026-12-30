@@ -60,6 +60,12 @@ describe("NumberFormat.write", () => {
     // The dates that Excel writes as the PC does.
     ["m/d/yy", day, "2026-07-01"],
     ["m/d/yy h:mm", time, "2026-07-01 14:24"],
+    // A unit with a letter that asks for a part of a date, which Excel does not take. SheetJS wrote 80 for 8.
+    ["0h", 8, "8"],
+    ["#,##0cm", 180, "180"],
+    ["#,##0m;-#,##0m", -1234567, "-1234567"],
+    ["0.0;[Red]-0.0m", 5.25, "5.25"],
+    ["USD #,##0", 12, "12"],
   ] as const)("writes %s of %d as Excel does", (code, value, text) => {
     expect(NumberFormat.write(code, value)).toBe(text)
     expect(NumberFormat.misread(code)).toBe(true)
@@ -74,6 +80,9 @@ describe("NumberFormat.write", () => {
     ['yyyy"년" m"월" d"일";@', day, "2026년 7월 1일"],
     ["yyyy\\.\\ m\\.\\ d\\.", day, "2026. 7. 1."],
     ["mm:ss.0", 0.01234, "17:46.2"],
+    ["[h]:mm:ss.00", 1.6, "38:24:00.00"],
+    ["#,##0;h:mm", 1234, "1,234"],
+    ['0"h"', 8, "8h"],
     ["[h]:mm:ss", 1.6, "38:24:00"],
     ["#,##0;[Red]-#,##0", -1234, "-1,234"],
     ["[Blue]#,##0.00_);[Red]\\(#,##0.00\\)", -1234.5, "(1,234.50)"],
@@ -101,7 +110,6 @@ describe("NumberFormat.write", () => {
     expect(NumberFormat.write("yyyy.mm.dd", -1)).toBeUndefined()
     // A word alone, and what Excel would not take.
     expect(NumberFormat.write("숫자", 12)).toBeUndefined()
-    expect(NumberFormat.write("USD #,##0", 12)).toBeUndefined()
     expect(NumberFormat.write('0"건', 12)).toBeUndefined()
   })
 

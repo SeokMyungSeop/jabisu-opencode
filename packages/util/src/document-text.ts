@@ -435,8 +435,11 @@ async function sheet(bytes: Uint8Array) {
   if (!workbook.SheetNames.length) throw ruined()
   let far = false
   const date1904 = !!workbook.Workbook?.WBProps?.date1904
+  const openDocument = workbook.bookType === "ods"
   const said = (cell: SheetCell | undefined) => {
     if (cell === undefined || cell.v === undefined || cell.v === null) return ""
+    // Such a file holds what each cell shows, and SheetJS makes up a format for a date whose own it does not find.
+    if (openDocument && cell.w) return cell.w
     const { t: type, v: value } = cell
     const code = say(String(cell.z ?? "General"))
     if (type === "n" && typeof value === "number" && (!cell.w || NumberFormat.misread(code)))

@@ -80,12 +80,14 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   const document = await getDocumentProxy(new Uint8Array(bytes), {
     verbosity: 0,
     BinaryDataFactory: letters(missing),
+    // Only text is read here. Otherwise PDF.js unpacks every scan on a page that is asked for its fonts.
+    maxImageSize: 0,
   }).catch((error: unknown) => {
     if (error instanceof Error && error.name === "PasswordException")
       throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
     throw error
   })
-  const [texts, answers] = await Promise.all([
+  const [{ texts, unsure }, answers] = await Promise.all([
     pageTexts(document),
     // A form's answers are drawn over the page and are not part of its text.
     document
@@ -105,6 +107,11 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
     text: [
       ...pages.map((page, index) => `## 쪽 ${index + 1}\n${readable(page) ? page : none}`),
       ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
+      ...(unsure
+        ? [
+            `(이 PDF는 그림이 많아 글꼴을 끝까지 확인하지 못했어요. 쪽 ${unsure}부터는 따로 적힌 4, 8, n, l 같은 글자가 체크 표시(✔)나 네모(■) 같은 기호일 수도 있어요.)`,
+          ]
+        : []),
       ...(missing.size
         ? [
             "(이 PDF에는 여기서 읽지 못하는 글꼴로 쓴 글자가 있어서, 그 글자는 위의 글에서 빠졌어요. 중국어나 일본어 글자일 때가 많아요.)",
@@ -115,7 +122,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   }
 }
 
-/** What is written on each page. */
+/** What is written on each page, and the first page, from 1, from which on signs may stand there as letters. */
 async function pageTexts(document: PDFDocumentProxy) {
   const pages = await Promise.all(
     Array.from({ length: document.numPages }, (_, index) =>
@@ -125,10 +132,11 @@ async function pageTexts(document: PDFDocumentProxy) {
       }),
     ),
   )
-  const drawn = await dingbats(pages).catch(() => new Set<string>())
-  return pages.map(({ items }) =>
+  const { drawn, unsure } = await dingbats(pages)
+  const texts = pages.map(({ items }) =>
     items.map((item) => (drawn.has(item.fontName) ? signs(item.str) : item.str) + (item.hasEOL ? "\n" : "")).join(""),
   )
+  return { texts, unsure }
 }
 
 interface PageText {
@@ -137,8 +145,11 @@ interface PageText {
   readonly items: readonly { readonly str: string; readonly fontName: string }[]
 }
 
-/** The most pages looked at for the names of fonts, as each is read once more for it. */
-const MAX_NAMED_PAGES = 20
+/**
+ * How many steps of drawing are gone through for the names of fonts, which takes a second or two. A page of a form has
+ * up to two thousand, and one of a building's plans tens of thousands.
+ */
+const MAX_STEPS = 500_000
 
 /**
  * Those of the fonts, by PDF.js's own names for them, whose letters are drawn as signs: a tick in a form is a 4 of
@@ -159,8 +170,22 @@ async function dingbats(pages: readonly PageText[]) {
       })
     }
   const asked = new Map([...fonts].flatMap(([name, { page, maybe }]) => (maybe ? [[name, page] as const] : [])))
-  for (const page of [...new Set(asked.values())].slice(0, MAX_NAMED_PAGES)) await page.getOperatorList()
-  return new Set(
+  let steps = 0
+  let unsure: number | undefined
+  // In the order of the pages, as the fonts are.
+  for (const page of new Set(asked.values())) {
+    if (steps > MAX_STEPS) {
+      unsure = page.pageNumber
+      break
+    }
+    steps += await page.getOperatorList().then(
+      (list) => list.fnArray.length,
+      () => 0,
+    )
+    // It would keep every step, with what it draws.
+    page.cleanup()
+  }
+  const drawn = new Set(
     [...asked].flatMap(([name, page]) => {
       const font: unknown = page.commonObjs.has(name) ? page.commonObjs.get(name) : undefined
       const title = font && typeof font === "object" && "name" in font ? String(font.name) : ""
@@ -168,6 +193,7 @@ async function dingbats(pages: readonly PageText[]) {
       return /dingbats|^(?:[A-Z]{6}\+)?D050000L/i.test(title) ? [name] : []
     }),
   )
+  return { drawn, unsure }
 }
 
 /** The signs of ZapfDingbats that stand elsewhere in Unicode than the others, which are in the order of its letters. */
