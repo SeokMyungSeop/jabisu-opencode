@@ -41,6 +41,10 @@ describe("Jiphyeonjeon", () => {
       yield* writeText(path.join(directory, "자료", "계획.txt"), "예산")
       yield* make(root, "빈 곳")
       yield* Effect.promise(() => fs.mkdir(path.join(root, "그냥 폴더"), { recursive: true }))
+      // Another tool's instructions; listing a 집현전 brings its AGENTS.md up to date, so this one must not count as one.
+      const other = path.join(root, "다른 도구의 폴더", "AGENTS.md")
+      yield* Effect.promise(() => fs.mkdir(path.dirname(other), { recursive: true }))
+      yield* writeText(other, "# 내 규칙\n\n## 지침\n\n영어로 답한다.\n")
 
       const agents = yield* Effect.promise(() => fs.readFile(path.join(directory, "AGENTS.md"), "utf8"))
       expect(agents).toContain("source_search")
@@ -53,6 +57,7 @@ describe("Jiphyeonjeon", () => {
           { name: "사업 계획", directory, instructions: "보고서 말투로 답한다.", sources: ["계획.txt"] },
         ],
       })
+      expect(yield* Effect.promise(() => fs.readFile(other, "utf8"))).toBe("# 내 규칙\n\n## 지침\n\n영어로 답한다.\n")
     }),
   )
 
