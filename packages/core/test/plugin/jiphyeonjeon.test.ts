@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Effect, Exit } from "effect"
+import { Effect } from "effect"
 import { CFB, utils, write } from "xlsx"
 import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { SourceSearch } from "@opencode/core/plugin/jabisu/source-search"
@@ -25,55 +25,46 @@ const setup = Effect.gen(function* () {
 
 const writeText = (file: string, text: string) => Effect.promise(() => fs.writeFile(file, text))
 
+// A 집현전 as the versions before 1.7 made it.
+const make = Effect.fnUntraced(function* (root: string, name: string, instructions = "") {
+  const directory = path.join(root, name)
+  yield* Effect.promise(() => fs.mkdir(path.join(directory, "자료"), { recursive: true }))
+  yield* writeText(path.join(directory, "AGENTS.md"), Jiphyeonjeon.agents(name, instructions))
+  return directory
+})
+
 describe("Jiphyeonjeon", () => {
-  it.live("makes a 집현전 with its rules and keeps the user's instructions under them", () =>
+  it.live("lists the folders with the marker, each with the user's instructions and its sources", () =>
     Effect.gen(function* () {
       const { deps, root } = yield* setup
-      const created = yield* Jiphyeonjeon.create(deps, { name: " 사업 계획 " })
+      const directory = yield* make(root, "사업 계획", "보고서 말투로 답한다.\n")
+      yield* writeText(path.join(directory, "자료", "계획.txt"), "예산")
+      yield* make(root, "빈 곳")
+      yield* Effect.promise(() => fs.mkdir(path.join(root, "그냥 폴더"), { recursive: true }))
+      // Another tool's instructions; listing a 집현전 brings its AGENTS.md up to date, so this one must not count as one.
+      const other = path.join(root, "다른 도구의 폴더", "AGENTS.md")
+      yield* Effect.promise(() => fs.mkdir(path.dirname(other), { recursive: true }))
+      yield* writeText(other, "# 내 규칙\n\n## 지침\n\n영어로 답한다.\n")
 
-      expect(created).toEqual({
-        name: "사업 계획",
-        directory: path.join(root, "사업 계획"),
-        instructions: "",
-        sources: [],
-      })
-      expect((yield* Effect.promise(() => fs.stat(path.join(root, "사업 계획", "자료")))).isDirectory()).toBe(true)
-
-      const instructed = yield* Jiphyeonjeon.instruct(deps, {
-        name: "사업 계획",
-        instructions: "보고서 말투로 답한다.\n",
-      })
-      const agents = yield* Effect.promise(() => fs.readFile(path.join(root, "사업 계획", "AGENTS.md"), "utf8"))
-
-      expect(instructed.instructions).toBe("보고서 말투로 답한다.")
-      expect(agents.startsWith(Jiphyeonjeon.MARKER)).toBe(true)
+      const agents = yield* Effect.promise(() => fs.readFile(path.join(directory, "AGENTS.md"), "utf8"))
       expect(agents).toContain("source_search")
       expect(agents.trimEnd().endsWith("## 지침\n\n보고서 말투로 답한다.")).toBe(true)
 
-      // A folder without the marker is left out of the list.
-      yield* Effect.promise(() => fs.mkdir(path.join(root, "그냥 폴더"), { recursive: true }))
-      expect((yield* Jiphyeonjeon.list(deps)).items.map((item) => item.name)).toEqual(["사업 계획"])
-    }),
-  )
-
-  it.live("refuses names that cannot name a folder and names already taken", () =>
-    Effect.gen(function* () {
-      const { deps } = yield* setup
-      yield* Jiphyeonjeon.create(deps, { name: "회의" })
-
-      for (const name of ["", "a/b", "보고서?", "CON", "끝.", ".숨김"]) {
-        const exit = yield* Jiphyeonjeon.create(deps, { name }).pipe(Effect.exit)
-        expect(Exit.isFailure(exit)).toBe(true)
-      }
-      const taken = yield* Jiphyeonjeon.create(deps, { name: "회의" }).pipe(Effect.flip)
-      expect(taken.reason).toBe("회의 already exists")
+      expect(yield* Jiphyeonjeon.list(deps)).toEqual({
+        root,
+        items: [
+          { name: "빈 곳", directory: path.join(root, "빈 곳"), instructions: "", sources: [] },
+          { name: "사업 계획", directory, instructions: "보고서 말투로 답한다.", sources: ["계획.txt"] },
+        ],
+      })
+      expect(yield* Effect.promise(() => fs.readFile(other, "utf8"))).toBe("# 내 규칙\n\n## 지침\n\n영어로 답한다.\n")
     }),
   )
 
   it.live("finds words in text and documents with the link to cite, and says which sources it cannot read", () =>
     Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "예산" })
+      const { deps, root } = yield* setup
+      const directory = yield* make(root, "예산")
       const sources = path.join(directory, "자료")
       const workbook = utils.book_new()
       utils.book_append_sheet(
@@ -107,23 +98,20 @@ describe("Jiphyeonjeon", () => {
         { file: "자료/표/예산.xlsx", matches: 1 },
       ])
       expect(result.searched).toBe(2)
-      expect(result.skipped.map((item) => item.file)).toEqual(["자료/그림.png", "자료/회의.m4a"])
+      expect(result.skipped).toEqual([
+        { file: "자료/그림.png", reason: "not a document or text file" },
+        { file: "자료/회의.m4a", reason: "not transcribed yet; read it once with the read tool" },
+      ])
       expect(SourceSearch.toModelContent(result)).toContain(
         "자료/표/예산.xlsx - cite as [예산.xlsx · 위치](<자료/표/예산.xlsx>)\n  시트 총괄, line 3: 인건비 예산,1500000",
       )
-      expect(yield* Jiphyeonjeon.sources(deps, { name: "예산" })).toEqual([
-        { path: "그림.png", status: "unsupported", reason: "not a document or text file" },
-        { path: "메모.txt", status: "ready" },
-        { path: "표/예산.xlsx", status: "ready" },
-        { path: "회의.m4a", status: "pending", reason: "not transcribed yet; read it once with the read tool" },
-      ])
     }),
   )
 
   it.live("cites the page, chapter and article or numbered heading above a line, and takes sources in turn", () =>
     Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "계약" })
+      const { deps, root } = yield* setup
+      const directory = yield* make(root, "계약")
       const sources = path.join(directory, "자료")
       yield* writeText(
         path.join(sources, "[개정] 기준.txt"),
@@ -161,8 +149,8 @@ describe("Jiphyeonjeon", () => {
 
   it.live("cites the page of a PDF and the slide of a presentation as they are converted", () =>
     Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "행사" })
+      const { deps, root } = yield* setup
+      const directory = yield* make(root, "행사")
       const page = (id: number, text: string) => {
         const content = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`
         return [
@@ -210,8 +198,8 @@ describe("Jiphyeonjeon", () => {
 
   it.live("reads chapters and sections marked as Markdown headings, as Hangul documents read", () =>
     Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "기준" })
+      const { deps, root } = yield* setup
+      const directory = yield* make(root, "기준")
       yield* writeText(
         path.join(directory, "자료", "기준.txt"),
         [
@@ -231,8 +219,8 @@ describe("Jiphyeonjeon", () => {
 
   it.live("brings an older 집현전's rules up to date and keeps the user's instructions", () =>
     Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "옛 집현전" })
+      const { deps, root } = yield* setup
+      const directory = yield* make(root, "옛 집현전")
       const file = path.join(directory, "AGENTS.md")
       yield* writeText(
         file,
@@ -247,36 +235,6 @@ describe("Jiphyeonjeon", () => {
       expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(
         Jiphyeonjeon.agents("옛 집현전", "짧게 답한다."),
       )
-    }),
-  )
-
-  it.live("asks the model for P-C-T-F instructions written from the sources, without saving them", () =>
-    Effect.gen(function* () {
-      const { deps } = yield* setup
-      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "계약" })
-      yield* writeText(
-        path.join(directory, "자료", "기준.txt"),
-        "제5장 수의계약 운영요령\n제25조(수의계약) 2천만 원 이하",
-      )
-      const prompts: string[] = []
-      const answer = ["P(역할): 지방계약 전문가", "C(맥락): 계약 담당자", "T(작업): 조문 확인", "F(답변 양식): □ 결론"]
-
-      const text = yield* Jiphyeonjeon.suggest(deps, { name: "계약" }, (prompt) => {
-        prompts.push(prompt)
-        return Effect.succeed(["```", ...answer, "```"].join("\n"))
-      })
-
-      expect(text).toBe(answer.join("\n"))
-      expect(prompts[0]).toContain("## 기준.txt\n제5장 수의계약 운영요령\n제25조(수의계약) 2천만 원 이하")
-      expect(prompts[0]).toContain("F(답변 양식)")
-      const agents = yield* Effect.promise(() => fs.readFile(path.join(directory, "AGENTS.md"), "utf8"))
-      expect(Jiphyeonjeon.instructions(agents)).toBe("")
-
-      const empty = yield* Jiphyeonjeon.create(deps, { name: "빈 곳" })
-      const refused = yield* Jiphyeonjeon.suggest(deps, { name: empty.name }, () => Effect.succeed("")).pipe(
-        Effect.flip,
-      )
-      expect(refused.reason).toContain("add sources first")
     }),
   )
 })

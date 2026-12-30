@@ -390,7 +390,7 @@ const reason = (deps: Dependencies, session: SessionSchema.ID) =>
 const TROUBLES: readonly [RegExp, string][] = [
   [
     /model (?:unavailable|not found)|no endpoints found|not a valid model|does not exist/i,
-    "정해 둔 AI 모델을 지금 쓸 수 없어요. 다른 모델로 예약을 새로 만들어 주세요.",
+    "정해 둔 AI를 지금 쓸 수 없어요. 먼저 설정 → 공급자에서 AI가 연결돼 있는지 봐 주세요. 연결돼 있는데도 안 되면 다른 AI로 대화를 한 번 한 뒤에 예약을 새로 만들고, 이 예약은 지워 주세요.",
   ],
   [
     /insufficient|credits?\b|quota|limit exceeded|\b402\b/i,

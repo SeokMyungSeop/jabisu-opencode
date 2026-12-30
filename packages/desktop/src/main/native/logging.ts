@@ -1,5 +1,6 @@
 export * as DesktopLogging from "./logging"
 
+import { userFolder } from "@opencode/gui-extensions/user-folder"
 import log from "electron-log/main.js"
 import { app, crashReporter, netLog, shell } from "electron"
 import { Context, Effect, FileSystem, Layer, Logger, Option, Path, References, Stream } from "effect"
@@ -77,10 +78,9 @@ const nativeLogger = Logger.make((options) => {
     }
 
     const messages = Array.isArray(options.message) ? options.message : [options.message]
-    log.scope(safeLogName(scope))[methods[options.logLevel]](
-      ...messages,
-      ...(Object.keys(context).length === 0 ? [] : [context]),
-    )
+    log
+      .scope(safeLogName(scope))
+      [methods[options.logLevel]](...messages, ...(Object.keys(context).length === 0 ? [] : [context]))
   } catch {
     // Logging must not interrupt application work.
   }
@@ -137,13 +137,15 @@ function startNetLog(path: Path.Path) {
   const target = path.join(run, "network.netlog")
   netLogPath = target
 
-  return Effect.tryPromise(() => netLog.startLogging(target, { captureMode: "default", maxFileSize: NET_LOG_SIZE })).pipe(
-    Effect.tap(() => scoped("network", Effect.logInfo("net log started", { path: target }))),
-  )
+  return Effect.tryPromise(() =>
+    netLog.startLogging(target, { captureMode: "default", maxFileSize: NET_LOG_SIZE }),
+  ).pipe(Effect.tap(() => scoped("network", Effect.logInfo("net log started", { path: target }))))
 }
 
 function exportDebugLogsEffect(fs: FileSystem.FileSystem, path: Path.Path) {
   return Effect.gen(function* () {
+    const downloads = yield* Effect.promise(() => userFolder("downloads"))
+    const output = path.join(downloads, `opencode-debug-${stamp()}.zip`)
     const restartNetLog = netLog.currentlyLogging
 
     if (restartNetLog) {
@@ -151,8 +153,6 @@ function exportDebugLogsEffect(fs: FileSystem.FileSystem, path: Path.Path) {
         Effect.catch((error) => scoped("network", Effect.logWarning("failed to stop net log", { error }))),
       )
     }
-
-    const output = path.join(app.getPath("downloads"), `opencode-debug-${stamp()}.zip`)
 
     return yield* Effect.gen(function* () {
       yield* Effect.logInfo("exporting debug logs", { output })
@@ -175,9 +175,7 @@ function exportDebugLogsEffect(fs: FileSystem.FileSystem, path: Path.Path) {
       Effect.ensuring(
         restartNetLog
           ? startNetLog(path).pipe(
-              Effect.catch((error) =>
-                scoped("network", Effect.logWarning("failed to restart net log", { error })),
-              ),
+              Effect.catch((error) => scoped("network", Effect.logWarning("failed to restart net log", { error }))),
             )
           : Effect.void,
       ),
@@ -258,9 +256,7 @@ function manifest(path: Path.Path) {
 function serverLogRoots(path: Path.Path) {
   const xdgData = process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share")
 
-  return [
-    ...new Set([path.join(xdgData, "opencode", "log"), path.join(app.getPath("userData"), "opencode", "log")]),
-  ]
+  return [...new Set([path.join(xdgData, "opencode", "log"), path.join(app.getPath("userData"), "opencode", "log")])]
 }
 
 type Entry = { name: string; path: string; offset: number } | { name: string; data: Uint8Array }

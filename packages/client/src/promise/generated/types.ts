@@ -324,13 +324,6 @@ export type JabisuTranscription = { enabled: boolean; model: string; defaultMode
 
 export type Jiphyeonjeon = { name: string; directory: string; instructions: string; sources: Array<string> }
 
-export type JiphyeonjeonSource = {
-  path: string
-  status: "ready" | "pending" | "unsupported" | "unreadable"
-  reason?: string | undefined
-  blank?: Array<number> | undefined
-}
-
 export type JabisuSkill = {
   name: string
   description: string
@@ -940,7 +933,7 @@ export type ConfigModelCapabilities = {
   reasoning?: ConfigModelReasoning
 }
 
-export type JiphyeonjeonList = { root: string; items: Array<Jiphyeonjeon>; openrouter: boolean; suggestModel: string }
+export type JiphyeonjeonList = { root: string; items: Array<Jiphyeonjeon> }
 
 export type JabisuSkillList = { folder: string; backups: string; skills: Array<JabisuSkill> }
 
@@ -6205,42 +6198,6 @@ export type JabisuJiphyeonjeonListInput = {
 }
 
 export type JabisuJiphyeonjeonListOutput = JiphyeonjeonList
-
-export type JabisuJiphyeonjeonCreateInput = {
-  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
-  readonly name: { readonly name: string }["name"]
-}
-
-export type JabisuJiphyeonjeonCreateOutput = Jiphyeonjeon
-
-export type JabisuJiphyeonjeonInstructInput = {
-  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
-  readonly name: { readonly name: string; readonly instructions: string }["name"]
-  readonly instructions: { readonly name: string; readonly instructions: string }["instructions"]
-}
-
-export type JabisuJiphyeonjeonInstructOutput = Jiphyeonjeon
-
-export type JabisuJiphyeonjeonSourcesInput = {
-  readonly location?: {
-    readonly location?: { readonly directory?: string | undefined } | undefined
-    readonly name: string
-  }["location"]
-  readonly name: {
-    readonly location?: { readonly directory?: string | undefined } | undefined
-    readonly name: string
-  }["name"]
-}
-
-export type JabisuJiphyeonjeonSourcesOutput = Array<JiphyeonjeonSource>
-
-export type JabisuJiphyeonjeonSuggestInput = {
-  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
-  readonly name: { readonly name: string; readonly openrouter?: boolean | undefined }["name"]
-  readonly openrouter?: { readonly name: string; readonly openrouter?: boolean | undefined }["openrouter"]
-}
-
-export type JabisuJiphyeonjeonSuggestOutput = { instructions: string }
 
 export type JabisuSkillsListInput = {
   readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]

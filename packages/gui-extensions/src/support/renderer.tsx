@@ -34,7 +34,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     if (!file) return
     showToast({
       title: ctx.t("capture.saved"),
-      description: ctx.t("capture.attach", { name: file.split(/[\\/]/).at(-1) ?? file }),
+      description: ctx.t("capture.attach", { file }),
       persistent: true,
       actions: [
         { label: ctx.t("capture.folder"), onClick: () => void ctx.desktop?.reveal(file) },

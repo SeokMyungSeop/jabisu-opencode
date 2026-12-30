@@ -15,7 +15,8 @@
     "./support": "./src/support/form.ts",
     "./support/capture": "./src/support/contract.ts",
     "./quick-call": "./src/quick-call/call.ts",
-    "./account": "./src/sync/account.ts"
+    "./account": "./src/sync/account.ts",
+    "./user-folder": "./src/user-folder.ts"
   },
   "scripts": {
     "typecheck": "tsc -b",
