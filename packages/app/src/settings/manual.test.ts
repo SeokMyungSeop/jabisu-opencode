@@ -430,8 +430,8 @@ test("the manual knows what the last update brought", () => {
   const charts = line("SKILL.md", "PDF 속 그림·도표나 스캔한 PDF도 보나")
   for (const said of [
     `글이 든 PDF가 ${pages}쪽을 넘으면 글만 읽고 그림은 못 보니, 볼 쪽만 뽑은 PDF를 새 대화에 붙이게 한다`,
-    // Without this a model said of a long scan that it cannot be seen either.
-    "글자가 없는 스캔은 넘어도 본다",
+    // Without this a model said of a long scan that it cannot be seen either, or that one of 450 pages goes in whole.
+    "글자가 없는 스캔은 넘어도 보지만, 수백 쪽이면 나눠 붙이게 한다",
   ])
     expect(charts).toContain(said)
   expect(line("trouble.md", "PDF나 스캔한 문서를 못 읽는다")).toMatch(
