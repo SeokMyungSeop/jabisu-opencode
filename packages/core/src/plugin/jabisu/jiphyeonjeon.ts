@@ -246,8 +246,8 @@ export const sources = Effect.fn("Jiphyeonjeon.sources")(function* (
 
 // Where a line sits in converted text, to cite it: the page, slide or sheet it is on, the chapter and the article or
 // numbered heading above it, or a transcript line's own time. Contents lines with dot leaders are not headings.
-const PAGE = /^## Page (\d+)$/
-const SLIDE = /^## Slide (\d+)/
+const PAGE = /^## 쪽 (\d+)$/
+const SLIDE = /^## 슬라이드 (\d+)/
 const SHEET = /^## 시트: (.+?)(?: \(숨김\))?$/
 const CHAPTER = /^제\s*(\d+)\s*장(?:\s|$)/
 const SECTION = /^제\s*(\d+)\s*절(?:\s|$)/

@@ -42,7 +42,7 @@ export const text = (format: Format, bytes: Uint8Array) => convert(format, bytes
  */
 async function hangul(format: "hwp" | "hwpx", bytes: Uint8Array) {
   // It leaves out what a damaged file lost, and does not say so.
-  if (format === "hwpx" && (await DocumentText.torn(bytes))) return DocumentText.text(format, bytes)
+  if (await DocumentText.torn(bytes)) return DocumentText.text(format, bytes)
   // Its OCR and formula models are not shipped and would be downloaded, so both stay off.
   const result = await import("kordoc")
     .then(({ parse }) => parse(Buffer.from(bytes), { ocr: false, formulaOcr: false, plain: true }))
@@ -78,7 +78,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
     text: [
       ...pages.map(
         (page, index) =>
-          `## Page ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
+          `## 쪽 ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
       ),
       ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
     ].join("\n\n"),

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import path from "path"
-import { constants, crc32, deflateRawSync, type ZlibOptions } from "zlib"
+import { constants, crc32, deflateRawSync, deflateSync, type ZlibOptions } from "zlib"
 import { Environment } from "@opencode/core/environment/index"
 import { AbsolutePath } from "@opencode/core/schema"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
@@ -429,7 +429,7 @@ describe("ReadTool documents", () => {
       )
 
       expect(result).toMatchObject({
-        content: ["## Slide 1: 집행 현황", "신청", "심사", "", ...CHARTED, "", "### 메모", "- 금액 다시 볼 것"].join(
+        content: ["## 슬라이드 1: 집행 현황", "신청", "심사", "", ...CHARTED, "", "### 메모", "- 금액 다시 볼 것"].join(
           "\n",
         ),
       })
@@ -930,9 +930,76 @@ describe("ReadTool documents", () => {
       expect(read).toContain("원래 몇 행까지 있었는지는 알 수 없으니, 여기서 끝나는 시트라고 보면 안 돼요.")
       expect(read).not.toContain("있던 시트인데")
     }
-    expect(DocumentText.text("sheet", Buffer.from("PK\x03\x04 nothing of a file"))).rejects.toMatchObject({
+    await expect(DocumentText.text("sheet", Buffer.from("PK\x03\x04 nothing of a file"))).rejects.toMatchObject({
       message: "it is not a valid ZIP-based document; it may be damaged",
     })
+  })
+
+  // openpyxl and others put the list of sheets after them and what kind each part is last, and one without was refused.
+  test("reads the sheets of a workbook whose download broke off before the list of them", async () => {
+    const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    const text = (at: string, value: string) => `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`
+    const parts = book({
+      접수: sheetOf(`<row r="1">${text("A1", "도토리")}<c r="B1" s="1"><v>46204</v></c></row>`),
+      단가: sheetOf(`<row r="1">${text("A1", "참솔")}<c r="B1"><v>38400</v></c></row>`),
+      수량: sheetOf(`<row r="1">${text("A1", "의자")}<c r="B1"><v>12</v></c></row>`),
+    })
+    const sheets = [1, 2, 3].map((index) => `xl/worksheets/sheet${index}.xml`)
+    const file = zip({
+      ...Object.fromEntries(sheets.map((name) => [name, parts[name]])),
+      "xl/styles.xml": xml(
+        `<styleSheet xmlns="${main}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+      ),
+      "xl/workbook.xml": parts["xl/workbook.xml"].replace('name="단가"', 'name="단가" state="hidden"'),
+      "xl/_rels/workbook.xml.rels": parts["xl/_rels/workbook.xml.rels"],
+      "[Content_Types].xml": parts["[Content_Types].xml"].replace(
+        "</Types>",
+        `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+      ),
+    })
+    const before = (name: string, more = 0) => file.subarray(0, file.indexOf(name) - 30 + more)
+    const read = (bytes: Uint8Array) => DocumentText.text("sheet", bytes)
+    const dated = "도토리,2026-07-01"
+    const numbered = [
+      `## 시트: 시트 1\n${UNNAMED}\n${dated}`,
+      `## 시트: 시트 2\n${UNNAMED}\n참솔,38400`,
+      `## 시트: 시트 3\n${UNNAMED}\n의자,12`,
+      UNLISTED,
+    ]
+    const named = [`## 시트: 접수\n${dated}`, "## 시트: 단가 (숨김)\n참솔,38400", "## 시트: 수량\n의자,12"]
+    const cut = (sheets: readonly string[]) => [CUT, ...sheets, CUT].join("\n\n")
+
+    expect(await read(file)).toBe(named.join("\n\n"))
+    // With the list, whatever comes after it is not needed.
+    for (const name of ["[Content_Types].xml", "xl/_rels/workbook.xml.rels"]) {
+      expect(await read(before(name))).toBe(cut(named))
+      expect(await read(before(name, 60))).toBe(cut(named))
+    }
+    expect(await read(before("xl/workbook.xml"))).toBe(cut(numbered))
+    expect(await DocumentText.sniff(before("xl/workbook.xml"))).toBe("sheet")
+    // Without the styles a date is but a number.
+    expect(await read(before("xl/styles.xml"))).toBe(
+      cut([
+        `## 시트: 시트 1\n${UNNAMED}\n(칸의 모양이 적힌 곳이 망가져서, 날짜나 시각이 46204 같은 숫자로 보일 수 있어요.)\n도토리,46204`,
+        ...numbered.slice(1),
+      ]),
+    )
+    // The names there are stay, and a sheet called what a nameless one would be is not taken for it.
+    const listed = parts["xl/workbook.xml"].slice(0, parts["xl/workbook.xml"].indexOf('<sheet name="단가"'))
+    const half = zip({
+      ...Object.fromEntries(sheets.map((name) => [name, parts[name]])),
+      "xl/workbook.xml": listed.replace("접수", "시트 2"),
+      "xl/other.xml": "",
+    })
+    expect((await read(half.subarray(0, half.indexOf("xl/other.xml")))).match(/## 시트: .*/g)).toEqual([
+      "## 시트: 시트 2",
+      "## 시트: 시트 2 (이름 모름)",
+      "## 시트: 시트 3",
+    ])
+    // With no sheet at all there is nothing to read.
+    const late = zip({ "docProps/app.xml": "<Properties/>", ...parts })
+    const none = late.subarray(0, late.indexOf("[Content_Types].xml") - 30)
+    await expect(read(none)).rejects.toMatchObject({ kind: "damaged", message: expect.stringContaining("끊겼거나") })
   })
 
   // Excel puts the list of texts after the sheets, so that is what a broken download loses first.
@@ -1010,7 +1077,7 @@ describe("ReadTool documents", () => {
         expect(lines.slice(0, -1)).toEqual(said.slice(0, lines.length - 1))
         if (format === "pptx")
           expect(half).toContain(
-            "\n(이 슬라이드는 여기까지만 읽었어요.)\n\n## Slide 2\n(이 슬라이드는 읽지 못했어요.)\n",
+            "\n(이 슬라이드는 여기까지만 읽었어요.)\n\n## 슬라이드 2\n(이 슬라이드는 읽지 못했어요.)\n",
           )
       }
     // A number or a letter cut in two is marked, and so is not taken for another.
@@ -1039,23 +1106,165 @@ describe("ReadTool documents", () => {
     expect(await DocumentText.text("docx", inside.subarray(0, list))).toBe(`${CUT}\n\n${said.join("\n")}\n\n${CUT}`)
   })
 
-  // What reads a whole Hangul document gives the first of one cut short, and nothing to tell it from the whole.
+  // What reads a whole Hangul document gives the first of one cut short, and nothing to tell it from the whole. It gives
+  // up one cut in its only section, so only one of several sections shows that.
   it.live("says of a Hangul document whose download broke off that it is not all there", () =>
     Effect.gen(function* () {
       const lines = Array.from({ length: 900 }, (_, index) => `방문 ${index}: 손님 ${(index * 7919) % 10007}명`)
       const paragraph = (text: string) => `<hp:p><hp:run><hp:t>${text}</hp:t></hp:run></hp:p>`
+      const sections = [0, 1, 2]
       const file = zip({
         mimetype: "application/hwp+zip",
         "Contents/content.hpf": xml(
-          `<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>`,
+          `<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:manifest>${sections.map((index) => `<opf:item id="section${index}" href="Contents/section${index}.xml" media-type="application/xml"/>`).join("")}</opf:manifest><opf:spine>${sections.map((index) => `<opf:itemref idref="section${index}"/>`).join("")}</opf:spine></opf:package>`,
         ),
-        "Contents/section0.xml": xml(`<hs:sec ${HP}>${lines.map(paragraph).join("")}</hs:sec>`),
+        ...Object.fromEntries(
+          sections.map((index) => [
+            `Contents/section${index}.xml`,
+            xml(
+              `<hs:sec ${HP}>${lines
+                .slice(index * 300, index * 300 + 300)
+                .map(paragraph)
+                .join("")}</hs:sec>`,
+            ),
+          ]),
+        ),
       })
       const shown = (bytes: Uint8Array) =>
         readDocument("방문.hwpx", bytes, undefined, { limit: 5 }).pipe(Effect.map((page) => JSON.stringify(page)))
-      const [whole, cut] = [yield* shown(file), yield* shown(file.subarray(0, file.length * 0.8))]
-      for (const page of [whole, cut]) expect(page).toContain("방문 0: 손님 0명")
-      expect([whole.includes(CUT), cut.includes(CUT)]).toEqual([false, true])
+      const whole = yield* shown(file)
+      const cut = [yield* shown(file.subarray(0, file.length * 0.9)), yield* shown(file.subarray(0, -22))]
+      for (const page of [whole, ...cut]) expect(page).toContain("방문 0: 손님 0명")
+      expect([whole, ...cut].map((page) => page.includes(CUT))).toEqual([false, true, true])
+
+      // One whose section has lost its mark or its name before it, all of which is there.
+      const at = file.indexOf("Contents/section1.xml")
+      for (const place of [at - 30, at]) {
+        const copy = Buffer.from(file)
+        copy[place] ^= 0xff
+        expect(visits(yield* Effect.promise(() => ReadDocument.text("hwpx", copy)))).toEqual(lines)
+      }
+    }),
+  )
+
+  // What reads a whole HWP document drops all that comes after damage in the middle, so that what was left was counted as
+  // all there is.
+  test("says of an HWP document with damage in the middle that its texts may be missing", async () => {
+    for (const pack of [HWP_PACKED.checked, HWP_PACKED.bare]) {
+      const file = hwpOf([VISITS.slice(0, 200), VISITS.slice(200, 400), VISITS.slice(400)], { pack })
+      expect(visits(await ReadDocument.text("hwp", file))).toEqual(VISITS)
+      let told = 0
+
+      for (let seed = 1; seed <= 120; seed++) {
+        const copy = Buffer.from(file)
+        const at = 512 + ((seed * 7919) % (file.length - 520))
+        for (let index = 0; index < 4; index++)
+          copy[at + index] = (seed * 167 + index * 59 + copy[at + index] * 7) % 256
+        const read = await ReadDocument.text("hwp", copy).catch((error) => {
+          expect(error).toMatchObject({ kind: expect.stringMatching(/damaged|locked|sealed/) })
+          return undefined
+        })
+        if (read === undefined) continue
+        if (visits(read).length === VISITS.length && (pack === HWP_PACKED.bare || !read.includes("망가져"))) {
+          // Without a check another letter in the place of one cannot be told.
+          if (pack === HWP_PACKED.checked) expect(visits(read)).toEqual(VISITS)
+          continue
+        }
+        told++
+        expect(read).toStartWith(`${SPOILED}\n\n`)
+        expect(read).toEndWith(`\n\n${DAMAGED}`)
+        // The preview shows the same.
+        expect(await DocumentText.text("hwp", copy)).toBe(read)
+      }
+      expect(told).toBeGreaterThan(60)
+    }
+  })
+
+  test("tells damage to an HWP document's section by its check, or by how its records hang together", async () => {
+    const told = async (pack: (body: Buffer) => Buffer) => {
+      const read = await ReadDocument.text("hwp", hwpOf([VISITS.slice(0, 20)], { pack }))
+      return [read.startsWith(SPOILED), read.endsWith(DAMAGED)]
+    }
+    const paragraph = hwpRecordsOf(["방문 0: 손님 0명"]).length
+    const change = (body: Buffer, at: number, value: number) => {
+      const copy = Buffer.from(body)
+      copy[at] = value
+      return copy
+    }
+
+    // Another digit in the place of one, with the check of what it was.
+    const digit = (body: Buffer) => change(body, paragraph - 6, 0x37)
+    expect(await told((body) => Buffer.concat([deflateRawSync(digit(body)), u32(crc32(body), body.length)]))).toEqual([
+      true,
+      true,
+    ])
+    for (const damage of [
+      // A record that goes on past the end, and the start of one there is no room for.
+      (body: Buffer) => body.subarray(0, -10),
+      (body: Buffer) => Buffer.concat([body, u16(0)]),
+      // A paragraph three deep in none, a text that is none any more, and one that is no paragraph's.
+      (body: Buffer) => change(body, paragraph + 1, 0x0c),
+      (body: Buffer) => change(body, paragraph + 26, 0x50),
+      (body: Buffer) => change(body, paragraph, 0x52),
+    ])
+      expect(await told((body) => deflateRawSync(damage(body)))).toEqual([true, true])
+  })
+
+  test("tells no damage of a sound HWP document, however its sections are packed", async () => {
+    const [first, second] = [VISITS.slice(0, 20), VISITS.slice(20, 40)]
+    for (const pack of Object.values(HWP_PACKED)) {
+      const read = await ReadDocument.text("hwp", hwpOf([first, second], { pack }))
+      expect(visits(read)).toEqual([...first, ...second])
+      expect(read).not.toContain("망가져")
+    }
+  })
+
+  test("says that an HWP document lost a section, wherever what leads to it is damaged", async () => {
+    const [first, second] = [VISITS.slice(0, 20), VISITS.slice(20, 40)]
+    const marked = (text: string) => [text.startsWith(SPOILED), text.endsWith(DAMAGED)]
+    // Of two sections one is there; the record of how many there are is all that tells.
+    expect(marked(await ReadDocument.text("hwp", hwpOf([first], { count: 2 })))).toEqual([true, true])
+    expect(marked(await ReadDocument.text("hwp", hwpOf([first], { count: 1 })))).toEqual([false, false])
+
+    const file = hwpOf([first, second])
+    const entry = (name: string) => file.indexOf(utf16(name))
+    const change = (at: number, ...bytes: number[]) => {
+      const copy = Buffer.from(file)
+      Buffer.from(bytes).copy(copy, at)
+      return ReadDocument.text("hwp", copy)
+    }
+    // Its name; what kind of entry it is, without which its text is there all the same.
+    const [renamed, unkind] = [await change(entry("Section1"), 0x58), await change(entry("Section1") + 66, 0)]
+    expect([renamed, unkind].map(marked)).toEqual([
+      [true, true],
+      [false, true],
+    ])
+    expect(visits(renamed)).toEqual(first)
+    expect(visits(unkind)).toEqual([...first, ...second])
+    // The way into the folder of the sections, each of which is found beside it.
+    const lost = await change(entry("BodyText") + 76, 0xff, 0xff, 0xff, 0xff)
+    expect(visits(lost)).toEqual([...first, ...second])
+    expect(marked(lost)).toEqual([false, true])
+  })
+
+  test("says that what an HWP document's sections share is damaged, whose texts are all there", async () => {
+    const file = hwpOf([VISITS.slice(0, 20)], { count: 1 })
+    const at = file.indexOf(HWP_PACKED.checked(hwpInfo(1)))
+    file[at + 3] ^= 0xff
+    const read = await ReadDocument.text("hwp", file)
+    expect(read).toBe(`${VISITS.slice(0, 20).join("\n")}\n\n${DAMAGED}`)
+  })
+
+  it.live("says that an HWP document of which no text is left is cut short or damaged", () =>
+    Effect.gen(function* () {
+      const file = hwpOf([VISITS])
+      const emptied = Buffer.from(file)
+      emptied.fill(0xff, file.indexOf(HWP_PACKED.checked(hwpRecordsOf(VISITS))), file.length - 512)
+      for (const bytes of [file.subarray(0, 400), file.subarray(0, file.length * 0.7), emptied]) {
+        const error = yield* readDocument("방문.hwp", bytes).pipe(Effect.flip)
+        expect(error).toBeInstanceOf(ReadToolFileSystem.DocumentError)
+        expect(error.message).toContain("끊겼거나 망가진 파일")
+      }
     }),
   )
 
@@ -1381,13 +1590,13 @@ describe("ReadTool documents", () => {
       expect(result).toMatchObject({
         document: "PowerPoint presentation",
         content: [
-          "## Slide 1: 첫 장",
+          "## 슬라이드 1: 첫 장",
           "| 합친 칸 |  |",
           "| --- | --- |",
-          "### Notes",
+          "### 발표자 노트",
           "발표 메모",
           "",
-          "## Slide 2: 둘째 장",
+          "## 슬라이드 2: 둘째 장",
           "본문",
         ].join("\n"),
       })
@@ -1457,7 +1666,9 @@ describe("ReadTool documents", () => {
 
       expect(longer).toMatchObject({ content: expect.stringContaining("가\t나") })
       expect(longer).not.toMatchObject({ content: expect.stringContaining("망가져") })
-      expect(cut).toMatchObject({ content: expect.stringMatching(/^보고서[^]*망가져/) })
+      expect(cut).toMatchObject({
+        content: [SPOILED, "보고서\n\n| 항목 | 담당 |\n| --- | --- |", DAMAGED].join("\n\n"),
+      })
     }),
   )
 
@@ -1576,6 +1787,29 @@ describe("ReadTool documents", () => {
     ).toBe("인력\t성명 | 직위 | 김하늘 | 주무관\n단계\t모집 / 접수")
   })
 
+  // Word keeps a mark from its list of symbols as a bracket, and a form full of them read as "( 동의함 ( 동의하지 않음".
+  test("reads the boxes an old Word form ticks, whether put in as symbols or typed in a font of them", async () => {
+    const body = "( 동의함 ( 반대 ( 전화 (주) \u00fe 확인 \uf0a8 보류 \u00fe 그대로\r"
+    const at = (text: string, from = 0) => body.indexOf(text, from)
+    const symbol = (code: number) => Buffer.concat([u16(0x6a09, 1), u16(code)])
+    const read = await DocumentText.text(
+      "doc",
+      oldWord({
+        ...{ body, footnotes: "", headers: "", comments: "", boxes: "", deleted: [0, 0] },
+        fonts: ["맑은 고딕", "Wingdings"],
+        drawn: [
+          { at: at("("), length: 1, values: symbol(0xf0fe) },
+          { at: at("( 반대"), length: 1, values: symbol(0xf0a8) },
+          { at: at("( 전화"), length: 1, values: symbol(0xf028) },
+          { at: at("\u00fe 확인"), length: 7, values: u16(0x4a4f, 1) },
+          { at: at("\u00fe 그대로"), length: 1, values: u16(0x4a4f, 0) },
+        ],
+      }),
+    )
+
+    expect(read).toBe("☑ 동의함 ☐ 반대 (기호) 전화 (주) ☑ 확인 ☐ 보류 \u00fe 그대로")
+  })
+
   test("leaves out what Word deleted with changes tracked, but not the end of a deleted row", async () => {
     const body = "가\x07나\x07\n다\x07라\x07\n마\x07바\x07\n"
     const none = { footnotes: "", headers: "", comments: "", boxes: "" }
@@ -1591,7 +1825,9 @@ describe("ReadTool documents", () => {
 
       expect(result).toMatchObject({
         document: "PowerPoint 97-2003 presentation",
-        content: ["## Slide 1: 자비수 소개", "본문 줄", "둘째 줄", "글상자", "### Notes", "발표자 메모"].join("\n"),
+        content: ["## 슬라이드 1: 자비수 소개", "본문 줄", "둘째 줄", "글상자", "### 발표자 노트", "발표자 메모"].join(
+          "\n",
+        ),
       })
     }),
   )
@@ -1731,7 +1967,7 @@ describe("ReadTool documents", () => {
       const text = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(true) })
 
       expect(media).toMatchObject({ type: "file", encoding: "base64", mime: "application/pdf" })
-      expect(text).toMatchObject({ type: "text-page", document: "PDF", content: "## Page 1\nHello PDF" })
+      expect(text).toMatchObject({ type: "text-page", document: "PDF", content: "## 쪽 1\nHello PDF" })
     }),
   )
 
@@ -1860,6 +2096,7 @@ describe("ReadDocument text to search", () => {
     const converted = await ReadDocument.convert("pdf", pdf)
 
     expect(converted.blank).toEqual([2])
+    expect(converted.text).toContain("\n\n## 쪽 2\n")
     expect(converted.text).toContain("Hello PDF")
     expect(converted.text).toContain("(no text on this page; it may be a scanned image)")
   })
@@ -1952,11 +2189,17 @@ describe("ReadDocument text to search", () => {
   })
 })
 
+const VISITS = Array.from({ length: 600 }, (_, index) => `방문 ${index}: 손님 ${(index * 7919) % 10007}명`)
+const visits = (text: string): readonly string[] => text.match(/방문 \d+: 손님 \d+명/g) ?? []
+
 const DAMAGED = "(이 파일은 일부가 망가져 있어서 빠지거나 틀린 글이 있을 수 있어요.)"
 const CUT =
   "(이 파일은 끝부분이 잘렸거나 망가져 있어서 남아 있는 데까지만 읽었어요. 빠지거나 틀린 글이 있을 수 있으니, 이것이 전부라고 보면 안 돼요.)"
 const SPOILED =
-  "(주의: 이 파일은 글이 든 곳이 망가져 있어서 아래 글자와 숫자가 원래와 다를 수 있어요. 그럴듯해 보여도 숫자를 그대로 믿지 말고, 온전한 파일과 맞춰 보세요.)"
+  "(주의: 이 파일은 글이 든 곳이 망가져 있어서 아래 글자와 숫자가 원래와 다르거나 일부가 빠졌을 수 있어요. 그럴듯해 보여도 숫자나 개수를 그대로 믿지 말고, 온전한 파일과 맞춰 보세요.)"
+const UNNAMED =
+  "(이 시트는 이름이 적힌 곳이 망가져서 번호만 붙였어요. 원래 이름이 무엇인지, 숨긴 시트였는지는 알 수 없어요.)"
+const UNLISTED = "(시트 목록이 적힌 곳이 망가져서, 여기 없는 시트가 더 있었을 수도 있어요.)"
 const COMMENTS_NOTE = "(「」 안이 메모가 달린 칸의 값이고, 괄호 안이 그 줄이에요. 번호는 시트의 행 번호예요.)"
 
 const W = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
@@ -2125,13 +2368,47 @@ const u16 = (...values: number[]) => Buffer.from(Uint16Array.from(values).buffer
 const u32 = (...values: number[]) => Buffer.from(Uint32Array.from(values).buffer)
 const u64 = (...values: number[]) => Buffer.from(BigUint64Array.from(values.map(BigInt)).buffer)
 
+const hwpRecord = (tag: number, level: number, body: Buffer) =>
+  Buffer.concat([u32((tag | (level << 10) | (body.length << 20)) >>> 0), body])
+const hwpParagraph = (level: number, text: Buffer) =>
+  Buffer.concat([hwpRecord(0x42, level, Buffer.alloc(22)), hwpRecord(0x43, level + 1, Buffer.concat([text, u16(13)]))])
+const hwpRecordsOf = (lines: readonly string[]) => Buffer.concat(lines.map((line) => hwpParagraph(0, utf16(line))))
+/** What the sections of an HWP document share, which begins with how many there are. */
+const hwpInfo = (count: number) => hwpRecord(0x10, 0, Buffer.concat([u16(count), Buffer.alloc(24)]))
+
+function hwpHeader(flags: number) {
+  const header = Buffer.alloc(256)
+  header.write("HWP Document File", "latin1")
+  header.writeUInt32LE(0x05000300, 32)
+  header.writeUInt32LE(flags, 36)
+  return header
+}
+
+// The ways a section may be packed: as 한글 does, with its check and its length after it; without them; with the
+// letters of zlib around it; and not at all.
+const HWP_PACKED = {
+  checked: (body: Buffer) => Buffer.concat([deflateRawSync(body), u32(crc32(body), body.length)]),
+  bare: (body: Buffer) => deflateRawSync(body),
+  zlib: (body: Buffer) => deflateSync(body),
+  plain: (body: Buffer) => body,
+}
+
+/** HWP 5.0 with sections of plain paragraphs, and with what they share when it is to say how many there are. */
+function hwpOf(
+  sections: readonly (readonly string[])[],
+  { pack = HWP_PACKED.checked, count }: { readonly pack?: (body: Buffer) => Buffer; readonly count?: number } = {},
+) {
+  return compound({
+    "/FileHeader": hwpHeader(pack === HWP_PACKED.plain ? 0 : 1),
+    ...(count === undefined ? {} : { "/DocInfo": pack(hwpInfo(count)) }),
+    ...Object.fromEntries(sections.map((lines, index) => [`/BodyText/Section${index}`, pack(hwpRecordsOf(lines))])),
+  })
+}
+
 // HWP 5.0 with a paragraph, a paragraph anchoring a one-row table, and a paragraph with an inline tab control.
 function hwp(flags: number, damage = (packed: Buffer): Buffer => packed) {
-  const record = (tag: number, level: number, body: Buffer) =>
-    Buffer.concat([u32(tag | (level << 10) | (body.length << 20)), body])
+  const [record, paragraph] = [hwpRecord, hwpParagraph]
   const control = (code: number) => u16(code, 0, 0, 0, 0, 0, 0, code)
-  const paragraph = (level: number, text: Buffer) =>
-    Buffer.concat([record(0x42, level, Buffer.alloc(22)), record(0x43, level + 1, Buffer.concat([text, u16(13)]))])
   const cell = (column: number, text: string) =>
     Buffer.concat([
       record(0x48, 2, Buffer.concat([u16(1, 0, 32, 0, column, 0, 1, 1), Buffer.alloc(16)])),
@@ -2146,12 +2423,8 @@ function hwp(flags: number, damage = (packed: Buffer): Buffer => packed) {
     cell(1, "담당"),
     paragraph(0, Buffer.concat([utf16("가"), control(9), utf16("나")])),
   ])
-  const header = Buffer.alloc(256)
-  header.write("HWP Document File", "latin1")
-  header.writeUInt32LE(0x05000300, 32)
-  header.writeUInt32LE(flags, 36)
   return compound({
-    "/FileHeader": header,
+    "/FileHeader": hwpHeader(flags),
     "/BodyText/Section0": flags & 1 ? damage(deflateRawSync(section)) : section,
   })
 }
@@ -2195,6 +2468,9 @@ function oldWord(texts: {
   readonly boxes: string
   readonly deleted: readonly [start: number, length: number]
   readonly mark?: number
+  /** Letters of the body that say more of how they are drawn. */
+  readonly drawn?: readonly { readonly at: number; readonly length: number; readonly values: Buffer }[]
+  readonly fonts?: readonly string[]
 }) {
   // In the order of their lengths in the header: body, footnotes, headers, macros, comments, endnotes, boxes, header boxes.
   const parts = [texts.body, texts.footnotes, texts.headers, "", texts.comments, "", texts.boxes, ""]
@@ -2222,13 +2498,20 @@ function oldWord(texts: {
   parts.forEach((part, index) => word.writeUInt32LE(part.length, 64 + 12 + index * 4))
   word.writeUInt16LE(93, 152)
   text.copy(word, textStart)
-  // The page of character properties: three runs, of which the second is deleted.
-  const from = textStart + texts.deleted[0] * 2
-  const runs = u32(textStart, from, from + texts.deleted[1] * 2, textStart + text.length)
+  // The page of character properties: the runs that say something of themselves, each between two that do not.
+  const said = [
+    { at: texts.deleted[0], length: texts.deleted[1], values: Buffer.from([0x00, 0x08, texts.mark ?? 1]) },
+    ...(texts.drawn ?? []),
+  ].sort((a, b) => a.at - b.at)
+  const places = [0, ...said.flatMap((run) => [run.at, run.at + run.length]), text.length / 2]
+  const runs = u32(...places.map((at) => textStart + at * 2))
   runs.copy(word, page * 512)
-  word[page * 512 + runs.length + 1] = 200
-  Buffer.from([3, 0x00, 0x08, texts.mark ?? 1]).copy(word, page * 512 + 400)
-  word[page * 512 + 511] = 3
+  said.forEach((run, index) => {
+    const place = 400 - index * 16
+    word[page * 512 + runs.length + index * 2 + 1] = place / 2
+    Buffer.concat([Buffer.from([run.values.length]), run.values]).copy(word, page * 512 + place)
+  })
+  word[page * 512 + 511] = places.length - 1
   // The pages of paragraph properties: whether each paragraph stands in a table, and whether it ends a row there.
   const kinds = [
     Buffer.from([0]),
@@ -2257,13 +2540,26 @@ function oldWord(texts: {
   const clx = Buffer.concat([Buffer.from([0x02]), u32(plc.length), plc])
   const properties = u32(textStart, textStart + text.length, page)
   const rows = u32(...bounds, ...pages.map((_, number) => page + 1 + number))
+  // How many fonts, then each with its length, 39 bytes of what it is like and its name.
+  const fonts = Buffer.concat([
+    u16(texts.fonts?.length ?? 0, 0),
+    ...(texts.fonts ?? []).map((name) =>
+      Buffer.concat([Buffer.from([39 + name.length * 2 + 2]), Buffer.alloc(39), utf16(`${name}\0`)]),
+    ),
+  ])
   word.writeUInt32LE(clx.length, 154 + 12 * 8)
   word.writeUInt32LE(properties.length, 154 + 12 * 8 + 4)
   word.writeUInt32LE(clx.length + properties.length, 154 + 13 * 8)
   word.writeUInt32LE(rows.length, 154 + 13 * 8 + 4)
+  word.writeUInt32LE(clx.length + properties.length + rows.length, 154 + 15 * 8)
+  word.writeUInt32LE(fonts.length, 154 + 15 * 8 + 4)
   word.writeUInt32LE(0, 154 + 33 * 8)
   word.writeUInt32LE(clx.length, 154 + 33 * 8 + 4)
-  return compound({ "/WordDocument": word, "/0Table": Buffer.concat([clx, properties, rows]), "/Data": elsewhere })
+  return compound({
+    "/WordDocument": word,
+    "/0Table": Buffer.concat([clx, properties, rows, fonts]),
+    "/Data": elsewhere,
+  })
 }
 
 // PowerPoint 97-2003: a document whose slide list holds one titled slide, the slide's drawing with a text

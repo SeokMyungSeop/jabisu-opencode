@@ -19,7 +19,7 @@ export class Unreadable extends Error {
 }
 
 const locked = () => new Unreadable("it is password-protected (encrypted)", "locked")
-const ruined = () => new Unreadable("it is damaged")
+const ruined = () => new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), so its text cannot be read")
 
 /**
  * What a plain text file says when it is in an older encoding than UTF-8, and which one that is. Notepad's and Excel's
@@ -145,6 +145,8 @@ export async function sniff(bytes: Uint8Array): Promise<Format | undefined> {
     if (names.has("word/document.xml")) return "docx"
     if (names.has("ppt/presentation.xml")) return "pptx"
     if (names.has("xl/workbook.xml") || names.has("xl/workbook.bin") || names.has("content.xml")) return "sheet"
+    // One whose download broke off may have its sheets and not the list of them.
+    if ([...names].some((name) => SHEET_PART.test(name))) return "sheet"
     return
   }
   if (!startsWith(bytes, COMPOUND_MAGIC)) return
@@ -163,19 +165,28 @@ export async function text(format: Format, bytes: Uint8Array) {
       throw new Unreadable("HWP 3.0 and older documents are not supported; save it as HWPX first", "old")
     const archive = zip(bytes)
     const read = await (format === "docx" ? docx(archive) : format === "pptx" ? pptx(archive) : hwpx(archive))
-    // What to know of the text before any of it is used comes first: a long one is read a part at a time.
-    return [
-      ...(spoiled(archive) ? [SPOILED] : []),
-      ...(archive.cut ? [CUT] : []),
+    return told(
       read,
-      ...(archive.cut ? [CUT] : archive.damaged() ? [DAMAGED] : []),
-    ].join("\n\n")
+      [...(spoiled(archive) ? [SPOILED] : []), ...(archive.cut ? [CUT] : [])],
+      archive.cut ? CUT : archive.damaged() ? DAMAGED : undefined,
+    )
   }
   if (format === "docx" || format === "pptx" || format === "hwpx") throw locked()
   const { streams, damaged } = compound(bytes)
   if (streams.has("/EncryptedPackage")) throw locked()
-  const read: string = format === "hwp" ? hwp(streams) : format === "doc" ? doc(streams) : ppt(streams)
-  return damaged && !read.endsWith(DAMAGED) ? `${read}\n\n${DAMAGED}` : read
+  if (format !== "hwp") return told(format === "doc" ? doc(streams) : ppt(streams), [], damaged ? DAMAGED : undefined)
+  const body = hwpBody(streams)
+  return told(
+    body.sections.map(hwpSection).join("\n\n"),
+    body.spoiled ? [SPOILED] : [],
+    damaged || body.damaged ? DAMAGED : undefined,
+  )
+}
+
+/** A document's text, between what to know of it first, as a long one is read a part at a time, and at its end. */
+function told(text: string, before: readonly string[], after: string | undefined) {
+  if (after && !text.trim()) throw ruined()
+  return [...before, text, ...(after ? [after] : [])].join("\n\n")
 }
 
 // A compound file is a small disk: a table says which sector follows which, and a directory which streams there are.
@@ -258,7 +269,7 @@ function compound(bytes: Uint8Array) {
   const seen = new Set<number>()
   const take = (index: number, folder: string) => {
     const entry = entries[index]
-    if (!entry || entry.type !== 2 || entry.size === 0 || streams.has(`${folder}/${entry.name}`)) return
+    if (!entry || entry.size === 0 || streams.has(`${folder}/${entry.name}`)) return
     const content =
       entry.size < data.getUint32(56, true)
         ? follow(entry.first, smallNext, smalls, (id) => id * small, small, entry.size)
@@ -273,8 +284,13 @@ function compound(bytes: Uint8Array) {
       if (!entry || seen.has(index)) continue
       seen.add(index)
       waiting.push(...entry.beside)
+      if (entry.type === 1) {
+        walk(entry.child, `${folder}/${entry.name}`)
+        continue
+      }
+      // What a folder leads to is one of these two; anything else has lost what it is.
+      if (entry.type !== 2) damaged = true
       take(index, folder)
-      if (entry.type === 1) walk(entry.child, `${folder}/${entry.name}`)
     }
   }
   if (root) walk(root.child, "")
@@ -321,6 +337,8 @@ type SheetPart = {
   readonly whole?: number
   /** Whether no row could be kept because their texts are lost. */
   readonly nameless?: boolean
+  /** Whether what its dates are told from numbers by is lost. */
+  readonly unstyled?: boolean
 }
 
 async function sheet(bytes: Uint8Array) {
@@ -335,6 +353,8 @@ async function sheet(bytes: Uint8Array) {
   const say = book ? sheetText(book) : (text: string) => text
   let short = false
   const sheetParts = new Map<string, SheetPart>()
+  let links = archive && (await relationships(archive, SHEET_LIST))
+  let unnamed: ReadonlySet<string> = new Set()
   // SheetJS's own reader of containers never ends on some that are not as they say, so what it gets is packed anew with
   // what was read.
   const packed = async (lost: readonly string[]) => {
@@ -346,7 +366,7 @@ async function sheet(bytes: Uint8Array) {
         parts.set(name, content)
         const whole = !/\.xml$/i.test(name) || closed(content)
         if (!whole) short = true
-        if (!/\/worksheets\/[^/]+\.xml$/i.test(name)) continue
+        if (!SHEET_PART.test(name)) continue
         sheetParts.set(name, { unsolved: unsolved(content) })
         if (!whole || archive.damaged()) torn.push(name)
       }
@@ -367,6 +387,16 @@ async function sheet(bytes: Uint8Array) {
         parts.set(name, content)
         sheetParts.set(name, { unsolved: unsolved(content), last: sound.last, whole: sound.whole })
       }
+      if (!archive.damaged()) return store(parts)
+      const sound = (name: string) => parts.has(name) && parts.get(name) !== NOTHING && !archive.torn.has(name)
+      const list = relisted(parts, links ?? new Map(), sound(SHEET_KINDS))
+      if (list) {
+        links = list.links
+        unnamed = list.unnamed
+      }
+      if (!sound(SHEET_STYLES))
+        for (const [name, part] of sheetParts)
+          if (/\ss=["'][1-9]/.test(UTF8.decode(parts.get(name)))) sheetParts.set(name, { ...part, unstyled: true })
       return store(parts)
     }
     const container = CFB.utils.cfb_new({})
@@ -404,15 +434,18 @@ async function sheet(bytes: Uint8Array) {
   // A workbook has a sheet at the least, so one without any is not empty but has lost the list of them.
   if (!workbook.SheetNames.length) throw ruined()
   let far = false
-  const links = archive && (await relationships(archive, "xl/workbook.xml"))
   const said = (cell: SheetCell | undefined) =>
     cell === undefined || cell.v === undefined || cell.v === null ? "" : say(cell.w ?? utils.format_cell(cell))
   const sheets = workbook.SheetNames.map((name, index) => {
-    const title = `## 시트: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (숨김)" : ""}`
     const content: WorkSheet | undefined = workbook.Sheets[name]
     const link = (workbook.Workbook?.Sheets?.[index] as { readonly id?: string } | undefined)?.id
     // Without what says which part a sheet is, SheetJS takes them in their order.
-    const part = sheetParts.get(links?.get(link ?? "")?.target ?? `xl/worksheets/sheet${index + 1}.xml`)
+    const part = sheetParts.get(links?.get(link ?? "")?.target ?? sheetAt(index))
+    const title = [
+      `## 시트: ${say(name)}${workbook.Workbook?.Sheets?.[index]?.Hidden ? " (숨김)" : ""}`,
+      ...(unnamed.has(name) ? [UNNAMED] : []),
+      ...(part?.unstyled && !part.nameless ? [UNSTYLED] : []),
+    ].join("\n")
     if (part?.nameless) return `${title}\n${NAMELESS}`
     if (!content) return `${title}\n(이 시트는 읽지 못했어요.)`
     const start = content["!ref"] ? utils.decode_range(content["!ref"]).s.c : 0
@@ -500,6 +533,7 @@ async function sheet(bytes: Uint8Array) {
     ...(archive && spoiled(archive) ? [SPOILED] : []),
     ...(archive?.cut ? [CUT] : []),
     ...sheets,
+    ...(unnamed.size ? [UNLISTED] : []),
     ...(archive?.cut ? [CUT] : damaged || far ? [DAMAGED] : []),
   ].join("\n\n")
 }
@@ -507,6 +541,12 @@ async function sheet(bytes: Uint8Array) {
 // Numbers alone, without the names beside them, would be taken for something they are not.
 const NAMELESS =
   "(이 시트는 읽지 못했어요. 칸의 글자를 모아 둔 곳이 망가져서, 남은 숫자만으로는 무엇의 값인지 알 수 없어요.)"
+
+const UNNAMED =
+  "(이 시트는 이름이 적힌 곳이 망가져서 번호만 붙였어요. 원래 이름이 무엇인지, 숨긴 시트였는지는 알 수 없어요.)"
+const UNLISTED = "(시트 목록이 적힌 곳이 망가져서, 여기 없는 시트가 더 있었을 수도 있어요.)"
+// 46204 is 2026-07-01, and would be read for an amount.
+const UNSTYLED = "(칸의 모양이 적힌 곳이 망가져서, 날짜나 시각이 46204 같은 숫자로 보일 수 있어요.)"
 
 /** Says where a sheet that lost its end was read to. Told only that, a model took the sheet to have ended there. */
 function endedEarly(last: number, whole: number | undefined) {
@@ -562,7 +602,78 @@ const SHEET_CELL = new RegExp(
   "y",
 )
 
+const SHEET_LIST = "xl/workbook.xml"
 const SHEET_TEXTS = "xl/sharedStrings.xml"
+const SHEET_STYLES = "xl/styles.xml"
+const SHEET_KINDS = "[Content_Types].xml"
+const SHEET_PART = /^xl\/worksheets\/[^/]+\.xml$/i
+const sheetAt = (index: number) => `xl/worksheets/sheet${index + 1}.xml`
+
+/**
+ * Puts what a damaged workbook lost of the list of its sheets back among its parts, from the sheets there are, and gives
+ * where each is and which got a number for a name. Programs other than Excel write the list after the sheets and what
+ * kind of part each is last of all, so a download that broke off has neither.
+ */
+function relisted(parts: Map<string, Uint8Array>, links: ReadonlyMap<string, Relation>, kinds: boolean) {
+  const place = (name: string) => Number(/\d+(?=\.xml$)/i.exec(name)?.[0] ?? 0)
+  const there = [...parts.keys()].filter((name) => SHEET_PART.test(name)).sort((a, b) => place(a) - place(b))
+  if (!there.length) return
+  const list = UTF8.decode(parts.get(SHEET_LIST))
+  const known = [...list.matchAll(/<(?:\w+:)?sheet(\s[^<>]*)>/g)].map(([, attributes], index) => ({
+    name: attribute(attributes, "name") ?? "",
+    state: attribute(attributes, "state") ?? "visible",
+    ...(links.get(attribute(attributes, "\\w+:id") ?? "") ?? {
+      type: `${XML_LINKS}/worksheet`,
+      target: sheetAt(index),
+    }),
+  }))
+  const names = new Set(known.map((sheet) => sheet.name))
+  const lost = there
+    .filter((target) => !known.some((sheet) => sheet.target === target))
+    .map((target, index) => {
+      const number = `시트 ${known.length + index + 1}`
+      const name = names.has(number) ? `${number} (이름 모름)` : number
+      return { name, state: "visible", type: `${XML_LINKS}/worksheet`, target }
+    })
+  const put = (name: string, content: string) => void parts.set(name, new TextEncoder().encode(content))
+  if (lost.length || !kinds) {
+    const kind = (name: string, type: string) =>
+      parts.has(name) || name === SHEET_LIST
+        ? `<Override PartName="/${name}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml"/>`
+        : ""
+    put(
+      SHEET_KINDS,
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[
+        kind(SHEET_LIST, "sheet.main"),
+        kind(SHEET_TEXTS, "sharedStrings"),
+        kind(SHEET_STYLES, "styles"),
+        ...there.map((name) => kind(name, "worksheet")),
+      ].join("")}</Types>`,
+    )
+  }
+  if (!lost.length) return
+  const sheets = [...known, ...lost].map((sheet, index) => ({ ...sheet, id: `rId${index + 1}` }))
+  // Whether days count from 1904 stands before the sheets.
+  const properties = /<(?:\w+:)?workbookPr(\s[^<>]*?)\/?>/.exec(list)?.[1] ?? ""
+  put(
+    SHEET_LIST,
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${XML_LINKS}"><workbookPr${properties}/><sheets>${sheets
+      .map(
+        (sheet, index) =>
+          `<sheet name="${sheet.name}" sheetId="${index + 1}" state="${sheet.state}" r:id="${sheet.id}"/>`,
+      )
+      .join("")}</sheets></workbook>`,
+  )
+  put(
+    "xl/_rels/workbook.xml.rels",
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets
+      .map((sheet) => `<Relationship Id="${sheet.id}" Type="${sheet.type}" Target="/${sheet.target}"/>`)
+      .join("")}</Relationships>`,
+  )
+  return { links: new Map(sheets.map((sheet) => [sheet.id, sheet])), unnamed: new Set(lost.map((sheet) => sheet.name)) }
+}
+
+const XML_LINKS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 /** The list of a workbook's texts that lost its end, ended after the last one that is whole. */
 function soundTexts(list: string) {
@@ -1035,7 +1146,7 @@ async function pptx(archive: Zip) {
   const rendered = await Promise.all(
     parts.map(async (part, index) => {
       const slide = await archive.xml(part)
-      if (!slide) return `## Slide ${index + 1}\n(이 슬라이드는 읽지 못했어요.)`
+      if (!slide) return `## 슬라이드 ${index + 1}\n(이 슬라이드는 읽지 못했어요.)`
       const title = descendants(slide, "p:sp").find((shape) => ["title", "ctrTitle"].includes(placeholder(shape) ?? ""))
       const relations = [...(await relationships(archive, part)).values()]
       const notes = relations.find((item) => item.type.endsWith("/notesSlide"))
@@ -1059,12 +1170,12 @@ async function pptx(archive: Zip) {
         .filter(Boolean)
         .map((text) => `- ${text}`)
       return [
-        `## Slide ${index + 1}${title ? `: ${drawing(title).join(" ")}` : ""}`,
+        `## 슬라이드 ${index + 1}${title ? `: ${drawing(title).join(" ")}` : ""}`,
         ...drawing(slide, title),
         ...(archive.torn.get(part) === "cut" ? ["(이 슬라이드는 여기까지만 읽었어요.)"] : []),
         ...(await diagrams(archive, relations)),
         ...(await charts(archive, relations)),
-        ...(notesText.length === 0 ? [] : ["### Notes", ...notesText]),
+        ...(notesText.length === 0 ? [] : ["### 발표자 노트", ...notesText]),
         ...section("메모", comments),
       ].join("\n")
     }),
@@ -1293,7 +1404,11 @@ const HWPX_INLINE: Inline = {
 
 // HWP 5.0: a compound file whose BodyText sections are record streams.
 
+const HWPTAG_DOCUMENT_PROPERTIES = 0x10
+const HWPTAG_PARA_HEADER = 0x42
 const HWPTAG_PARA_TEXT = 0x43
+// A paragraph's text, the shapes of its letters and lines, and the ranges it marks.
+const HWP_PARAGRAPH = new Set([HWPTAG_PARA_TEXT, 0x44, 0x45, 0x46])
 const HWPTAG_LIST_HEADER = 0x48
 const HWPTAG_TABLE = 0x4d
 // Controls stored inline as 8 code units: the code, its 12-byte payload and the code again.
@@ -1306,27 +1421,77 @@ const HWP_CHARACTERS = new Map([
   [31, " "],
 ])
 
-function hwp(streams: Map<string, Uint8Array>) {
+/** What the header of a Hangul document says of it: whether its streams are packed, locked or sealed. */
+function hwpFlags(streams: Map<string, Uint8Array>) {
   const header = streams.get("/FileHeader")
   if (!header || header.length < 40 || !startsWith(header, HWP_MAGIC))
-    throw new Unreadable("it is not a valid HWP document")
-  const flags = view(header).getUint32(36, true)
+    throw new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), or not an HWP document")
+  return view(header).getUint32(36, true)
+}
+
+/** The records of a Hangul document's sections, whether some of them are lost or changed, and whether anything is. */
+function hwpBody(streams: Map<string, Uint8Array>) {
+  const flags = hwpFlags(streams)
   if (flags & 0b10) throw locked()
   if (flags & 0b100)
     throw new Unreadable("it is a distribution document (배포용 문서), whose text HWP encrypts", "sealed")
-  const sections = [...streams.keys()]
+  const found = [...streams.keys()]
     .flatMap((name) => {
-      const index = /^\/BodyText\/Section(\d+)$/.exec(name)?.[1]
+      // One its folder no longer leads to stands beside it.
+      const index = /^\/(?:BodyText\/)?Section(\d+)$/.exec(name)?.[1]
       return index === undefined ? [] : [{ name, index: Number(index) }]
     })
     .sort((a, b) => a.index - b.index)
-  if (sections.length === 0) throw new Unreadable("it has no body text; it may be damaged")
-  let broken = false
-  const texts = sections.map((section) => {
-    const data = streams.get(section.name) ?? new Uint8Array()
-    return hwpSection(flags & 0b1 ? inflate(data, undefined, () => void (broken = true)) : data)
-  })
-  return [...texts, ...(broken ? [DAMAGED] : [])].join("\n\n")
+  if (found.length === 0) throw ruined()
+  const read = (name: string) => hwpStream(streams.get(name) ?? new Uint8Array(), (flags & 0b1) !== 0)
+  const sections = found.map((section) => read(section.name))
+  // The first record of what they share says how many there are, which tells of a lost one after the last.
+  const shared = streams.has("/DocInfo") ? read("/DocInfo") : undefined
+  const [first] = shared?.whole ? hwpRecords(shared.content) : []
+  const count =
+    first?.tag === HWPTAG_DOCUMENT_PROPERTIES && first.body.length >= 2 ? view(first.body).getUint16(0, true) : 0
+  const spoiled =
+    sections.some((section) => !section.whole) ||
+    found.length < count ||
+    found.some((section, index) => section.index !== index) ||
+    [...streams.keys()].some((name) => name.startsWith("/BodyText/") && !/^\/BodyText\/Section\d+$/.test(name))
+  return {
+    sections: sections.map((section) => section.content),
+    spoiled,
+    damaged: spoiled || shared?.whole === false,
+  }
+}
+
+/** What a stream of a Hangul document holds as far as it goes, and whether that is all, as it was put in. */
+function hwpStream(data: Uint8Array, packed: boolean) {
+  if (!packed) return { content: data, whole: hwpFits(data) }
+  // Some programs put the two letters of zlib before it, which nothing packed without them begins with.
+  const plain = data[0] === 0x78 && ((data[0] << 8) | data[1]) % 31 === 0 ? data.subarray(2) : data
+  let whole = true
+  const { output, end } = inflate(plain, undefined, () => void (whole = false))
+  const after = plain.subarray(end)
+  // 한글 puts the check and the length of what it packed after it. Of one without them, its records tell.
+  const sound =
+    after.length < 8
+      ? hwpFits(output)
+      : view(after).getUint32(0, true) === crc32(output) && view(after).getUint32(4, true) === output.length
+  return { content: output, whole: whole && sound }
+}
+
+/** Whether the records of a stream hang together and end where it does. */
+function hwpFits(data: Uint8Array) {
+  let last = { tag: 0, level: -1, end: 0 }
+  for (const record of hwpRecords(data)) {
+    const inside = record.level - last.level
+    // Each stands in the one before it, or beside one that has it. A paragraph's text comes right after what says that
+    // it is a paragraph, and how that looks at the latest.
+    if (inside > 1) return false
+    if (last.tag === HWPTAG_PARA_HEADER && inside > 0 && !HWP_PARAGRAPH.has(record.tag)) return false
+    if (record.tag === HWPTAG_PARA_TEXT && last.tag !== HWPTAG_PARA_HEADER && last.tag !== HWPTAG_PARA_TEXT)
+      return false
+    last = record
+  }
+  return last.end === data.length
 }
 
 // Records nest by level: a table's TABLE record and its cells' LIST_HEADER and paragraph records share one
@@ -1367,8 +1532,9 @@ function* hwpRecords(data: Uint8Array) {
     const extended = header >>> 20 === 0xfff
     const start = position + (extended ? 8 : 4)
     const size = extended && start <= data.length ? reader.getUint32(position + 4, true) : header >>> 20
-    yield { tag: header & 0x3ff, level: (header >>> 10) & 0x3ff, body: data.subarray(start, start + size) }
-    position = start + size
+    const end = start + size
+    yield { tag: header & 0x3ff, level: (header >>> 10) & 0x3ff, body: data.subarray(start, end), end }
+    position = end
   }
 }
 
@@ -1418,15 +1584,18 @@ function doc(streams: Map<string, Uint8Array>) {
   const plc = clx.subarray(position + 5, position + 5 + clxData.getUint32(position + 1, true))
   const plcData = view(plc)
   const count = Math.floor((plc.length - 4) / 12)
+  const place = (index: number) =>
+    [data.getUint32(pairs + index * 8, true), data.getUint32(pairs + index * 8 + 4, true)] as const
   const properties = (index: number, paragraphs: boolean) =>
     wordProperties(
       word,
       tableStream,
-      data.getUint32(pairs + index * 8, true),
-      data.getUint32(pairs + index * 8 + 4, true),
+      ...place(index),
       paragraphs ? (streams.get("/Data") ?? new Uint8Array()) : undefined,
     )
-  const gone = properties(12, false).filter((run) => wordFlag(run.values, WORD_DELETED))
+  const runs = properties(12, false)
+  const gone = runs.filter((run) => wordFlag(run.values, WORD_DELETED))
+  const marks = wordMarks(runs, wordFonts(tableStream, ...place(15)))
   // A cell and a row end with the same character, so what tells them apart is what the paragraph says it is. By the
   // place each such paragraph ends at.
   const ends = new Map<number, string>(
@@ -1458,6 +1627,12 @@ function doc(streams: Map<string, Uint8Array>) {
             ? mark
             : letter
       })
+    const marked = marks
+      .filter(({ from, to }) => from < end && to > offset)
+      .reduce((text, { from, to, mark }) => {
+        const [start, stop] = [Math.max(0, (from - offset) / size), Math.min(length, (to - offset) / size)]
+        return text.slice(0, start) + text.slice(start, stop).replace(/[^]/g, mark) + text.slice(stop)
+      }, content)
     pieces.push(
       gone
         .filter(({ from, to }) => from < end && to > offset)
@@ -1466,7 +1641,7 @@ function doc(streams: Map<string, Uint8Array>) {
           // A row deleted with its text still ends, or it would run into the next one.
           const deleted = text.slice(start, stop).replace(new RegExp(`[^${ROW_END}]`, "gs"), "\x00")
           return text.slice(0, start) + deleted + text.slice(stop)
-        }, content),
+        }, marked),
     )
     remaining -= length
   }
@@ -1512,6 +1687,11 @@ const WORD_INNER_CELL = 0x244b
 const WORD_INNER_ROW_END = 0x244c
 const WORD_ELSEWHERE = 0x6646
 const WORD_TABLE_SHAPE = 0xd608
+// sprmCSymbol, and sprmCRgFtc0 and sprmCRgFtc2 for the fonts of plain letters and of those past them.
+const WORD_SYMBOL = 0x6a09
+const WORD_FONTS = [0x4a4f, 0x4a51]
+// Stands for a symbol that is not known, in the one place it has until the text is put together.
+const UNKNOWN_SYMBOL = "\ufdd5"
 
 /**
  * What each run of characters says of itself, with the file offsets it lies between, or each paragraph when given the
@@ -1550,6 +1730,36 @@ function wordProperties(word: Uint8Array, table: Uint8Array, start: number, size
         return { from, to, values: long.subarray(place + 2, place + 2 + view(long).getUint16(place, true)) }
       })
     })
+}
+
+/** The names of a document's fonts, by the number its text knows each by. */
+function wordFonts(table: Uint8Array, start: number, size: number) {
+  const list = table.subarray(start, start + size)
+  const names: string[] = []
+  // How many there are and a number that is 0; then each with its length, and its name after 39 bytes of what it is like.
+  for (let at = 4; at < list.length && names.length < view(list).getUint16(0, true); at += 1 + list[at])
+    names.push(UTF16.decode(list.slice(at + 40, at + 1 + list[at])).split("\0", 1)[0])
+  return names
+}
+
+/**
+ * What the letters of the runs that are drawn as marks stand for, such as a ticked box. Word keeps one put in by its
+ * list of symbols as a bracket whose properties say which it is, and one typed in a symbol font as the letter typed.
+ */
+function wordMarks(runs: ReturnType<typeof wordProperties>, fonts: readonly string[]) {
+  return runs.flatMap(({ from, to, values }) => {
+    const found = wordValues(values)
+    const number = (at: number | undefined) =>
+      at === undefined || at + 2 > values.length ? undefined : view(values).getUint16(at, true)
+    const symbol = found.get(WORD_SYMBOL)
+    if (symbol !== undefined) {
+      const mark = markOf(fonts[number(symbol) ?? -1], number(symbol + 2) ?? 0) ?? UNKNOWN_SYMBOL
+      return [{ from, to, mark: () => mark }]
+    }
+    const font = fonts[number(WORD_FONTS.map((code) => found.get(code)).find((at) => at !== undefined)) ?? -1]
+    if (font === undefined || !(font in SYMBOLS)) return []
+    return [{ from, to, mark: (letter: string) => markOf(font, letter.charCodeAt(0)) ?? letter }]
+  })
 }
 
 /** Where the value of each property stands; the last one given decides. */
@@ -1595,7 +1805,7 @@ function wordText(content: string) {
   const rows = text.includes(ROW_END)
     ? text.replaceAll(`\x07${ROW_END}`, "\n").replaceAll(ROW_END, "\n")
     : text.replaceAll("\x07\x07", "\n")
-  return rows.split("\n").map(wordRow).join("\n")
+  return rows.split("\n").map(wordRow).join("\n").replaceAll(UNKNOWN_SYMBOL, "(기호)")
 }
 
 // A reader of one line at a time gives up on one longer than this.
@@ -1691,9 +1901,9 @@ function pptSlides(stream: Uint8Array, edit: number) {
       if (title !== undefined) body.delete(title)
       const notesTexts = notesOffset === undefined ? [] : pptTexts(stream, notesOffset, pptEnd(stream, notesOffset))
       return [
-        `## Slide ${index + 1}${title ? `: ${title.replace(/\n/g, " ")}` : ""}`,
+        `## 슬라이드 ${index + 1}${title ? `: ${title.replace(/\n/g, " ")}` : ""}`,
         ...body,
-        ...(notesTexts.length === 0 ? [] : ["### Notes", ...notesTexts.map((text) => text.text)]),
+        ...(notesTexts.length === 0 ? [] : ["### 발표자 노트", ...notesTexts.map((text) => text.text)]),
       ].join("\n")
     })
     .join("\n\n")
@@ -1759,6 +1969,8 @@ type Zip = {
   readonly damaged: () => boolean
   /** Whether the list of parts at the file's end is gone, as from a download that broke off, and maybe parts with it. */
   readonly cut: boolean
+  /** Whether what stands before a part is not as the list says, which hinders other readers and not this one. */
+  readonly askew: boolean
   /** The damaged ones of the parts read so far: those the file ends in, and those that are not what was put in. */
   readonly torn: ReadonlyMap<string, "cut" | "spoiled">
 }
@@ -1819,12 +2031,14 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
   const there = (name: string, entry: Entry) =>
     entry.local + 30 <= bytes.length && (data.getUint32(entry.local, true) === ZIP_PART || nameAt(entry.local) === name)
   const known = new Map<number, Entry>()
+  let askew = false
   for (const [name, entry] of [...entries]) {
     if (!there(name, entry)) {
       broken = true
       continue
     }
     known.set(entry.local, entry)
+    if (data.getUint32(entry.local, true) !== ZIP_PART || nameAt(entry.local) !== name) askew = true
     // A name damaged in the list alone is right here.
     if (!entries.has(nameAt(entry.local))) entries.set(nameAt(entry.local), entry)
   }
@@ -1891,7 +2105,7 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     const output =
       method === 0
         ? content
-        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (whole = false), limit))
+        : ((await unpack(content, limit)) ?? inflate(content, entry.expanded, () => void (whole = false), limit).output)
     // Some programs leave the check empty.
     if (!whole || (entry.check && crc32(output) !== entry.check)) {
       broken = true
@@ -1916,6 +2130,7 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     parts,
     damaged: () => broken,
     cut,
+    askew,
     torn,
   }
 }
@@ -2114,7 +2329,7 @@ function inflate(bytes: Uint8Array, size?: number, damage?: () => void, most = M
     if (!damage || !(error instanceof Damaged)) throw error
     damage()
   }
-  return output.subarray(0, length)
+  return { output: output.subarray(0, length), end: position }
 }
 
 class Damaged extends Unreadable {}
@@ -2124,16 +2339,23 @@ const CUT =
   "(이 파일은 끝부분이 잘렸거나 망가져 있어서 남아 있는 데까지만 읽었어요. 빠지거나 틀린 글이 있을 수 있으니, 이것이 전부라고 보면 안 돼요.)"
 // Past the damage a text goes on with other letters and digits in their places, which look right.
 const SPOILED =
-  "(주의: 이 파일은 글이 든 곳이 망가져 있어서 아래 글자와 숫자가 원래와 다를 수 있어요. 그럴듯해 보여도 숫자를 그대로 믿지 말고, 온전한 파일과 맞춰 보세요.)"
+  "(주의: 이 파일은 글이 든 곳이 망가져 있어서 아래 글자와 숫자가 원래와 다르거나 일부가 빠졌을 수 있어요. 그럴듯해 보여도 숫자나 개수를 그대로 믿지 말고, 온전한 파일과 맞춰 보세요.)"
 /** The parts of a document that hold how it looks or hangs together, and none of what it says. */
 const UNSAID = /\.rels$|\/(?:styles|settings|presentation|workbook|theme\d*|calcChain|app|core)\.xml$/
 const spoiled = (archive: Zip) => [...archive.torn].some(([name, how]) => how === "spoiled" && !UNSAID.test(name))
 
 /** Whether what a Hangul document says is damaged or cut short, for a reader of it that does not tell. */
 export async function torn(bytes: Uint8Array) {
+  if (startsWith(bytes, COMPOUND_MAGIC)) {
+    const { streams, damaged } = compound(bytes)
+    // Of a locked or a sealed one nothing here can tell.
+    if (hwpFlags(streams) & 0b110) return false
+    return damaged || hwpBody(streams).damaged
+  }
+  if (!startsWith(bytes, ZIP_MAGIC)) return false
   const archive = zip(bytes)
   for await (const _ of archive.parts(/^Contents\/section\d+\.xml$/i));
-  return archive.damaged()
+  return archive.damaged() || archive.askew
 }
 
 /** A canonical Huffman code: how many codes have each length, and the symbols in the order of their codes. */

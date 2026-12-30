@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, Exit } from "effect"
-import { utils, write } from "xlsx"
+import { CFB, utils, write } from "xlsx"
 import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { SourceSearch } from "@opencode/core/plugin/jabisu/source-search"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -137,7 +137,7 @@ describe("Jiphyeonjeon", () => {
       )
       yield* writeText(
         path.join(sources, "법.txt"),
-        ["## Page 3", "제33조(견적) 수의계약 견적서", "수의계약 대상"].join("\n"),
+        ["## 쪽 3", "제33조(견적) 수의계약 견적서", "수의계약 대상"].join("\n"),
       )
 
       const result = yield* Jiphyeonjeon.search(deps, directory, { query: "수의계약", limit: 5 })
@@ -156,6 +156,55 @@ describe("Jiphyeonjeon", () => {
         "제5장 › 제25조",
       ])
       expect(SourceSearch.citation("자료/[개정] 기준.txt")).toBe("[개정 기준.txt · 위치](<자료/[개정] 기준.txt>)")
+    }),
+  )
+
+  it.live("cites the page of a PDF and the slide of a presentation as they are converted", () =>
+    Effect.gen(function* () {
+      const { deps } = yield* setup
+      const { directory } = yield* Jiphyeonjeon.create(deps, { name: "행사" })
+      const page = (id: number, text: string) => {
+        const content = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`
+        return [
+          `${id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${id + 1} 0 R /Resources << /Font << /F1 9 0 R >> >> >> endobj`,
+          `${id + 1} 0 obj << /Length ${content.length} >> stream`,
+          content,
+          "endstream endobj",
+        ]
+      }
+      const pdf = [
+        "%PDF-1.4",
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+        "2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj",
+        ...page(3, "Program"),
+        ...page(5, "Budget 1500"),
+        "9 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+        "trailer << /Root 1 0 R >>",
+        "%%EOF",
+      ].join("\n")
+      const deck = CFB.utils.cfb_new()
+      const names = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+      const shape = (text: string, kind = "") =>
+        `<p:sp><p:nvSpPr><p:nvPr>${kind && `<p:ph type="${kind}"/>`}</p:nvPr></p:nvSpPr><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:sp>`
+      const slide = (title: string, text: string) => `<p:sld ${names}>${shape(title, "title")}${shape(text)}</p:sld>`
+      const parts = {
+        "ppt/presentation.xml": `<p:presentation ${names}><p:sldIdLst><p:sldId r:id="r1"/><p:sldId r:id="r2"/></p:sldIdLst></p:presentation>`,
+        "ppt/_rels/presentation.xml.rels": `<Relationships><Relationship Id="r1" Type="slide" Target="slides/slide1.xml"/><Relationship Id="r2" Type="slide" Target="slides/slide2.xml"/></Relationships>`,
+        "ppt/slides/slide1.xml": slide("차례", "순서"),
+        "ppt/slides/slide2.xml": slide("예산안", "Budget 1500"),
+      }
+      for (const [name, content] of Object.entries(parts)) CFB.utils.cfb_add(deck, name, Buffer.from(content))
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "자료", "안내.pdf"), pdf))
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(directory, "자료", "발표.pptx"), CFB.write(deck, { type: "buffer", fileType: "zip" })),
+      )
+
+      const result = yield* Jiphyeonjeon.search(deps, directory, { query: "budget", limit: 5 })
+
+      expect(result.matches.map((match) => [match.file, match.location])).toEqual([
+        ["자료/발표.pptx", "슬라이드 2"],
+        ["자료/안내.pdf", "2쪽"],
+      ])
     }),
   )
 
