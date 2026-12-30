@@ -164,10 +164,13 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   const more = line("SKILL.md", "답이 나오는 중에 또 보내기")
   expect(sentences(more).some((said) => /기다리지 않고 보내도 된다/.test(said))).toBe(true)
   expect(lines("workroom.md").some((text) => /^- AI가 일하는 중에도 .*보낼 수 있어요/.test(text))).toBe(true)
-  for (const text of [more, ...lines("workroom.md").filter((said) => said.includes("일하는 중에도"))]) {
-    expect(text).not.toMatch(/기다려야|끝난 뒤에만|보낼 수 없|보내지 못|보내면 안/)
-    expect(sentences(text).some((said) => /한 번만.*반대로.*Ctrl\+Enter/.test(said))).toBe(true)
-  }
+  // How to do so this once stands before how to do so always, or the AI told people to change the setting for it.
+  expect(more).toMatch(
+    /이번 말만 하던 일이 끝난 뒤에 전하려면 Enter 대신 Ctrl\+Enter로 보낸다\..*늘 그렇게 하려면 설정/,
+  )
+  const beside = lines("workroom.md").filter((said) => said.includes("일하는 중에도"))
+  expect(beside.some((text) => sentences(text).some((said) => /한 번만.*반대로.*Ctrl\+Enter/.test(said)))).toBe(true)
+  for (const text of [more, ...beside]) expect(text).not.toMatch(/기다려야|끝난 뒤에만|보낼 수 없|보내지 못|보내면 안/)
   expect(shown["settings.general.row.followUpBehavior.description"]).toContain("반대로 보내요")
   expect(read("packages/app/src/settings/general/general.tsx")).toContain('formatKeybind("mod+enter"')
 
