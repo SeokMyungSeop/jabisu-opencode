@@ -14,12 +14,21 @@ export const LABELS = { ...DocumentText.LABELS, pdf: "PDF" } satisfies Record<Fo
 export interface Converted {
   readonly text: string
   readonly blank: readonly number[]
+  /** How many pages a PDF has. */
+  readonly pages?: number
   /** What damage took of a PDF: some of its pages, or all from one on, of which nothing tells how many those were. */
   readonly broken?: "pages" | "rest"
 }
 
 /** A sound document that says nothing here. A model that takes in its pages may see what it shows. */
-export class Wordless extends DocumentText.Unreadable {}
+export class Wordless extends DocumentText.Unreadable {
+  constructor(
+    message: string,
+    readonly pages?: number,
+  ) {
+    super(message)
+  }
+}
 
 // Text a reader can search has a letter, or numbers such as a table's; a page number alone is not enough.
 const readable = (text: string) => /\p{L}/u.test(text) || (text.match(/\p{N}/gu)?.length ?? 0) >= 4
@@ -134,6 +143,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       lost
         ? "its letters are in a font that cannot be read here, often a Chinese or Japanese one; a model that accepts PDF input can read it"
         : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
+      pages.length,
     )
   }
   const none = `(no text on this page; it may be a scanned image${lost ? " or in a font that cannot be read here" : ""})`
@@ -163,6 +173,7 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       ...(damaged && !unread.length ? [DocumentText.DAMAGED] : []),
     ].join("\n\n"),
     blank,
+    pages: pages.length,
     ...(unread.length ? { broken: rest ? ("rest" as const) : ("pages" as const) } : {}),
   }
 }

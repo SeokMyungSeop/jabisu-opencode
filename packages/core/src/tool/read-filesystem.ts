@@ -180,10 +180,10 @@ export const read = Effect.fn("ReadTool.read")(function* (
     const whole = yield* readFile(files, input, resource)
     const seen = media === "application/pdf" && options.copy ? yield* pdfText(whole.bytes, resource) : undefined
     // A provider may refuse one whose pages break off, or show a blank page in place of what it cannot open.
-    if (seen?.broken === "rest")
+    if (seen?.text !== undefined && seen.broken === "rest")
       return yield* converted(input, resource, seen.text, ReadDocument.LABELS.pdf, page, options)
     // A program would leave out the pages that are not in its text, and count too few.
-    const copy = seen && !seen.broken ? yield* copied(seen.text, options) : undefined
+    const copy = seen?.text !== undefined && !seen.broken ? yield* copied(seen.text, options) : undefined
     return {
       type: "file" as const,
       uri: pathToFileURL(input).href,
@@ -382,11 +382,14 @@ const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
   })
 
 /**
- * What can be read of a PDF that the model takes in as it is, or nothing of one it sees more of, such as scans. One that
+ * What can be read of a PDF that the model takes in as it is, or no text of one it sees more of, such as scans. One that
  * is locked, or of which nothing can be read, is not for it to take in: its provider refuses the whole request, and the
  * person gets no answer.
  */
-export const pdfText = (bytes: Uint8Array, resource: string) =>
+export const pdfText = (
+  bytes: Uint8Array,
+  resource: string,
+): Effect.Effect<Partial<ReadDocument.Converted>, DocumentError> =>
   Effect.tryPromise({
     try: () => ReadDocument.convert("pdf", bytes),
     catch: (cause) => cause,
@@ -394,7 +397,7 @@ export const pdfText = (bytes: Uint8Array, resource: string) =>
     Effect.catch((cause) =>
       cause instanceof DocumentText.Unreadable && !(cause instanceof ReadDocument.Wordless)
         ? Effect.fail(unreadable(resource, cause))
-        : Effect.succeed(undefined),
+        : Effect.succeed({ pages: cause instanceof ReadDocument.Wordless ? cause.pages : undefined }),
     ),
   )
 

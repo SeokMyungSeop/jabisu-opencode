@@ -85,7 +85,14 @@ const attachmentContent = (file: FileAttachment): ContentPart[] => {
     const location = attachmentLocation(file)
     return [...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]), media(file)]
   }
-  return []
+  // One with a place of its own is named there. The bytes of any other are all there is of it, and left out in silence
+  // the model said that no file came.
+  if (file.source.type !== "inline") return []
+  return [
+    Message.text(
+      `ERROR: Cannot read "${file.name ?? "the attached file"}": what is in it is not a PDF, PNG, JPEG, GIF or WebP file, whatever its name says. It may be a picture of another kind (BMP, HEIC), which can be saved as PNG or JPEG, or locked by the document security (문서 보안, DRM) of an office, or damaged. Inform the user.`,
+    ),
+  ]
 }
 
 const userAttachmentContent = (files: readonly FileAttachment[]) => {

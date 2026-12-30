@@ -27,6 +27,25 @@ it.live("keeps a document's text for programs in a folder of its conversation un
   }),
 )
 
+it.live("counts the day of a text from when it was last told of, and leaves it as it is", () =>
+  Effect.gen(function* () {
+    const folder = path.join((yield* tmpdirScoped()).path, "documents")
+    const keep = ReadCopy.keep(yield* FSUtil.Service, folder)
+    const file = (yield* keep("a document", "가나다"))!
+    const [before, yesterday] = [Date.now(), new Date(Date.now() - 25 * 60 * 60 * 1000)]
+    yield* Effect.promise(() => fs.utimes(file, yesterday, yesterday))
+    yield* keep("a document", "가나다")
+    expect((yield* Effect.promise(() => fs.stat(file))).mtimeMs).toBeGreaterThan(before - 60_000)
+
+    // One that broke off as it was written, or was changed since, is made whole.
+    for (const changed of ["가", "\ufeff가나라"]) {
+      yield* Effect.promise(() => fs.writeFile(file, changed))
+      yield* keep("a document", "가나다")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("\ufeff가나다")
+    }
+  }),
+)
+
 it.effect("lets go of a text after a day though no other document is read, and of nothing else", () =>
   Effect.gen(function* () {
     const folder = path.join((yield* tmpdirScoped()).path, "documents")

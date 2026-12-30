@@ -18,8 +18,10 @@ export const FileSource = Schema.Union([
   .annotate({ identifier: "Prompt.FileSource" })
 export type FileSource = typeof FileSource.Type
 
+// A pattern that counts letters by fours gives up on a file of more than 5 MB, as if it were not Base64.
 export const Base64 = Schema.String.check(
-  Schema.isPattern(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u),
+  Schema.isPattern(/^[A-Za-z0-9+/]*={0,2}$/u),
+  Schema.makeFilter((data) => data.length % 4 === 0 || "Expected Base64 of whole groups of four"),
 ).annotate({ identifier: "Prompt.Base64" })
 export type Base64 = typeof Base64.Type
 

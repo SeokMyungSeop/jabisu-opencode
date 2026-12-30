@@ -2298,7 +2298,7 @@ describe("ReadTool documents", () => {
       expect(whole.text).toContain("Visit 250\n\n## 쪽 2\nHello PDF\n\n## 쪽 3\nThe end")
 
       const wrong = listedPdf([first, later], 7)
-      expect(yield* convert(wrong)).toEqual({ text: `${whole.text}\n\n${DAMAGED}`, blank: [] })
+      expect(yield* convert(wrong)).toEqual({ text: `${whole.text}\n\n${DAMAGED}`, blank: [], pages: 3 })
       expect(yield* read(wrong)).toMatchObject({ type: "file", mime: "application/pdf", copy: "copy.txt" })
 
       // A program would count too few in the text of one with a page left out, and the model may see that page.
