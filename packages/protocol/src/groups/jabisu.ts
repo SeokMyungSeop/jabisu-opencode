@@ -179,6 +179,7 @@ export const JabisuSchedule = Schema.Struct({
   name: Schema.String,
   text: Schema.String,
   directory: Schema.String,
+  // What the AI it works with is called.
   model: Schema.optional(Schema.String),
   // The connected services it uses without asking.
   unasked: Schema.optional(Schema.Array(Schema.String)),
@@ -196,11 +197,22 @@ export const JabisuSchedule = Schema.Struct({
 }).annotate({ identifier: "JabisuSchedule" })
 export type JabisuSchedule = typeof JabisuSchedule.Type
 
+// An AI to choose for a schedule.
+export const JabisuScheduleModel = Schema.Struct({
+  providerID: Schema.String,
+  id: Schema.String,
+  // As the app names it, with its provider where another that can be used goes by the same.
+  name: Schema.String,
+  // Only the one a schedule has may be listed though it cannot be used now.
+  usable: Schema.Boolean,
+}).annotate({ identifier: "JabisuScheduleModel" })
+export type JabisuScheduleModel = typeof JabisuScheduleModel.Type
+
 export const JabisuScheduleList = Schema.Struct({
   schedules: Schema.Array(JabisuSchedule),
   // US dollars all of them cost this month.
   spent: Schema.Number,
-  // The model a new one works with; none when no conversation has used one that may.
+  // What the AI is called that a new one works with unless another is chosen; none when there is none that may.
   model: Schema.optional(Schema.String),
 }).annotate({ identifier: "JabisuScheduleList" })
 export type JabisuScheduleList = typeof JabisuScheduleList.Type
@@ -612,6 +624,8 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
         text: Schema.String,
         when: JabisuScheduleWhen,
         directory: Schema.String,
+        // The AI it works with.
+        model: Schema.optional(Schema.Struct({ providerID: Schema.String, id: Schema.String })),
       }),
       success: JabisuScheduleList,
       error: InvalidRequestError,
@@ -622,7 +636,24 @@ export const JabisuGroup = HttpApiGroup.make("server.jabisu")
           identifier: "jabisu.schedule.save",
           summary: "Keep a schedule",
           description:
-            "Make a schedule or change one. A new one works with the model last used in a conversation; a changed one keeps its own.",
+            "Make a schedule or change one. Without a model, a new one works with the one last used in a conversation and a changed one keeps its own. One that cannot be used now is refused.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.get("jabisu.schedule.models", "/api/jabisu/schedule/models", {
+      // The schedule to choose for; a new one without it.
+      query: Schema.Struct({ ...LocationQuery.fields, id: Schema.optional(Schema.String) }),
+      success: Schema.Array(JabisuScheduleModel),
+      error: InvalidRequestError,
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "jabisu.schedule.models",
+          summary: "List the models a schedule may work with",
+          description:
+            "Return the models of the latest conversations and the one a first conversation starts with. The first is the one the schedule works with unless another is chosen.",
         }),
       ),
   )

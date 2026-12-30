@@ -82,9 +82,11 @@ export default {
   "form.room": "작업실",
   "form.room.pick": "일할 폴더를 골라 주세요",
   "form.room.change": "바꾸기",
-  "form.model": "쓸 AI: {{model}} (마지막으로 대화한 AI로 하고, 아직 대화가 없으면 처음에 골라져 있는 AI로 해요)",
+  "form.model": "쓸 AI",
+  "form.model.gone": "지금 쓸 수 없어요",
+  "form.model.hint": "최근에 대화한 AI가 나와요. 목록에 없는 AI는 그 AI로 새 대화를 한 번 하면 여기에 나와요.",
   "form.model.none":
-    "쓸 AI가 아직 없어요. 설정 → 공급자에서 AI를 연결하거나, 연결한 AI로 대화를 한 번 해 주세요. 무료 콘솔로는 일을 시킬 수 없어요.",
+    "쓸 AI가 아직 없어요. 설정 → 공급자에서 AI를 연결하거나, 연결한 AI로 새 대화를 한 번 해 주세요. 무료 콘솔로는 일을 시킬 수 없어요.",
   "when.once": "한 번",
   "when.daily": "날마다",
   "when.weekdays": "평일마다",

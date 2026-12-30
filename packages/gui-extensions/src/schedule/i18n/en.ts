@@ -83,9 +83,12 @@ export default {
   "form.room": "Workroom",
   "form.room.pick": "Choose the folder to work in",
   "form.room.change": "Change",
-  "form.model": "AI: {{model}} (the one last used, or the one chosen at first if you have had no conversation)",
+  "form.model": "AI",
+  "form.model.gone": "Cannot be used now",
+  "form.model.hint":
+    "These are the ones you last talked with. Another shows here once you have had a new conversation with it.",
   "form.model.none":
-    "No AI yet. Connect one in Settings → Providers, or have one conversation with a connected AI. The free console cannot work on schedules.",
+    "No AI yet. Connect one in Settings → Providers, or have one new conversation with a connected AI. The free console cannot work on schedules.",
   "when.once": "Once",
   "when.daily": "Every day",
   "when.weekdays": "Weekdays",

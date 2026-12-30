@@ -221,7 +221,13 @@ export function Select<T>(props: SelectProps<T>) {
         </span>
       </Trigger>
       <Portal>
-        <Content class={local.contentClass} data-component="menu-v2-content" data-slot="select-v2-content">
+        {/* Escape closes the list alone, and not the dialog under it with what was written there. */}
+        <Content
+          class={local.contentClass}
+          data-component="menu-v2-content"
+          data-slot="select-v2-content"
+          data-owns-escape
+        >
           <Listbox data-slot="select-v2-listbox" />
         </Content>
       </Portal>

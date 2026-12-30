@@ -168,7 +168,7 @@ function Schedule(props: {
     directory: "C:\\Users\\me\\Documents\\받은 문서",
     perDay: 1,
     spent: 0.012,
-    model: "deepseek/deepseek-v4.1",
+    model: "DeepSeek V4.1 Flash (OpenRouter)",
   }
   const run = {
     due: props.now - HOUR,
@@ -211,6 +211,7 @@ function Schedule(props: {
         kind: "work",
         name: "아주 긴 이름을 가진 예약은 이렇게 한 줄에서 잘려 보여야 해요",
         status: "paused",
+        model: "Gemini 3.1 Pro Preview Custom Tools (OpenRouter)",
       },
       reason: "3번 잇달아 실패해서 멈췄어요. 오류: 잔액이 모자라요",
       text: "아침마다 정리해 줘.",
@@ -219,6 +220,17 @@ function Schedule(props: {
       runs: [{ ...run, id: 4, outcome: "failed", session: "ses_4", note: "오류: 잔액이 모자라요" }],
     },
   ]
+  const models = [
+    { providerID: "openrouter", id: "deepseek/deepseek-v4.1-flash", name: base.model, usable: true },
+    { providerID: "deepseek", id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (DeepSeek)", usable: true },
+    { providerID: "openrouter", id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", usable: true },
+  ]
+  const gone = {
+    providerID: "openrouter",
+    id: "google/gemini-3.1-pro-preview-customtools",
+    name: "Gemini 3.1 Pro Preview Custom Tools (OpenRouter)",
+    usable: false,
+  }
   const [pressed, setPressed] = createSignal("")
   const say = (what: string) => (value: unknown, more?: unknown) => {
     setPressed([what, JSON.stringify(value), more].filter(Boolean).join(" "))
@@ -228,7 +240,7 @@ function Schedule(props: {
   return (
     <>
       <props.window
-        data={{ schedules: props.empty ? [] : schedules, spent: props.empty ? 0 : 0.024 }}
+        data={{ schedules: props.empty ? [] : schedules, spent: props.empty ? 0 : 0.024, model: base.model }}
         t={(key: string, params: Record<string, string | number> = {}) =>
           (props.words[key] ?? `★${key}`).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name]))
         }
@@ -242,6 +254,7 @@ function Schedule(props: {
         resume={(item: { id: number }) => void say("resume")(item.id)}
         open={(session: string) => void say("open")(session)}
         pick={() => Promise.resolve("C:\\Users\\me\\Documents\\다른 폴더")}
+        models={(id?: string) => Promise.resolve(id === "sch_3" ? [gone, ...models] : models)}
       />
       <output data-testid="pressed" class="sr-only">
         {pressed()}

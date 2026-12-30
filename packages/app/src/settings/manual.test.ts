@@ -188,6 +188,17 @@ test("the manual does not say the opposite of what 자비수 does", () => {
     expect(sentences(unasked[0]).some((said) => told.test(said))).toBe(true)
   expect(unasked[0]).not.toMatch(/나오지 않|보이지 않|알려 주지 않/)
 
+  // The AI of a schedule is changed in its window, by what stands on the screen there; it once took a new schedule.
+  const steps = ["action.edit", "form.model", "action.save"].map((key) => `「${words("schedule", key)}」`).join(".*")
+  const changing = lines("schedule.md").filter((text) => new RegExp(steps).test(text))
+  expect(changing).toHaveLength(1)
+  expect(changing[0]).toContain("새로 만들 필요는 없어요")
+  expect(line("trouble.md", "예약이 돌지 않았다")).toMatch(new RegExp(`설정 → 공급자.*${steps}`))
+  // One tried for a moment in a conversation that then goes on with another is not in the list.
+  const listed = "목록에 없는 AI는 그 AI로 새 대화를 한 번 하면"
+  expect(words("schedule", "form.model.hint")).toContain(listed)
+  expect(lines("schedule.md").some((text) => new RegExp(`「쓸 AI」에서 골라요.*${listed}`).test(text))).toBe(true)
+
   // 자비수 starting with Windows can be turned off, and it was told more than once that it cannot.
   const start = `「${words("quick-call", "login.title")}」`
   for (const text of [
