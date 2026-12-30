@@ -1555,6 +1555,8 @@ describe("the window", () => {
   const view = async (providers: readonly string[]) => {
     const root = folder()
     const prompts: string[] = []
+    /** The AI a run's conversation works with, and whether the person chose it there. */
+    const talk = { model: "openrouter/gone", chosen: false }
     const deps = {
       fs: await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node)))),
       global: { data: path.join(root, "data"), config: path.join(root, "config") },
@@ -1565,11 +1567,15 @@ describe("the window", () => {
             data: providers.map((providerID) => ({ model: { providerID, id: `${providerID}/m-${providerID}` } })),
             cursor: {},
           }),
-        prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(text)),
+        messages: ({ type }: { type?: string }) =>
+          Effect.sync(() => (type === "model-switched" && talk.chosen ? [{ type }] : [])),
+        switchModel: ({ model }: { model: { providerID: string; id: string } }) =>
+          Effect.sync(() => void (talk.model = `${model.providerID}/${model.id}`)),
+        prompt: ({ text }: { text: string }) => Effect.sync(() => void prompts.push(`${talk.model}: ${text}`)),
       } as unknown as ScheduleView.Dependencies["sessions"],
     }
     const input = { kind: "work", name: "정리", text: "정리해 줘", when: weekly, directory: root } as const
-    return { deps, input, prompts, store: () => ScheduleStore.open(deps.global)! }
+    return { deps, input, prompts, talk, store: () => ScheduleStore.open(deps.global)! }
   }
 
   test("works with the model last used, never with the free console", async () => {
@@ -1599,6 +1605,23 @@ describe("the window", () => {
     await Effect.runPromise(ScheduleView.act(it.deps, id, "now"))
     expect(store.wanted()).toEqual([id])
     store.close()
+  })
+
+  // Told that its AI cannot be used, the person changes it and then lets the run that failed go on.
+  test("goes on with the AI the schedule has by now, unless the person chose one in the conversation", async () => {
+    for (const chosen of [false, true]) {
+      const it = await view(["openrouter"])
+      const { id } = (await Effect.runPromise(ScheduleView.save(it.deps, it.input))).schedules[0]!
+      const store = it.store()
+      const run = store.begin(store.get(id)!, 1, 2, "failed")
+      store.record(run, { session: "ses_1" })
+      const other = { providerID: "other", id: "m-other" }
+      await Effect.runPromise(ScheduleView.save(it.deps, { ...it.input, id, model: other }))
+      it.talk.chosen = chosen
+      await Effect.runPromise(ScheduleView.resume(it.deps, run))
+      expect(it.prompts).toEqual([expect.stringMatching(chosen ? /^openrouter\/gone: / : /^other\/m-other: /)])
+      store.close()
+    }
   })
 })
 

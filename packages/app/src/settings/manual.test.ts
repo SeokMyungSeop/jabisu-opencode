@@ -194,7 +194,10 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   expect(changing).toHaveLength(1)
   expect(changing[0]).toContain("새로 만들 필요는 없어요")
   expect(line("trouble.md", "예약이 돌지 않았다")).toMatch(new RegExp(`설정 → 공급자.*${steps}`))
-  expect(lines("schedule.md").some((text) => /「쓸 AI」에서 골라요.*목록에 없는 AI는/.test(text))).toBe(true)
+  // One tried for a moment in a conversation that then goes on with another is not in the list.
+  const listed = "목록에 없는 AI는 그 AI로 새 대화를 한 번 하면"
+  expect(words("schedule", "form.model.hint")).toContain(listed)
+  expect(lines("schedule.md").some((text) => new RegExp(`「쓸 AI」에서 골라요.*${listed}`).test(text))).toBe(true)
 
   // 자비수 starting with Windows can be turned off, and it was told more than once that it cannot.
   const start = `「${words("quick-call", "login.title")}」`

@@ -171,6 +171,14 @@ const running = (pid: number) => {
   }
 }
 
+/** The AI of a schedule, as a conversation takes it. */
+export const ref = ({ providerID, id, variant }: NonNullable<ScheduleStore.Schedule["model"]>) =>
+  Model.Ref.make({
+    providerID: Provider.ID.make(providerID),
+    id: Model.ID.make(id),
+    ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+  })
+
 const work = (
   deps: Dependencies,
   store: ScheduleStore.Store,
@@ -234,15 +242,7 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   const session = yield* deps.sessions.create({
     location: Location.Ref.make({ directory: AbsolutePath.make(schedule.directory) }),
     title: `${schedule.name} · ${ScheduleWhen.sayDate(new Date(started), new Date(started))}`,
-    ...(schedule.model
-      ? {
-          model: Model.Ref.make({
-            providerID: Provider.ID.make(schedule.model.providerID),
-            id: Model.ID.make(schedule.model.id),
-            ...(schedule.model.variant ? { variant: Model.VariantID.make(schedule.model.variant) } : {}),
-          }),
-        }
-      : {}),
+    ...(schedule.model ? { model: ref(schedule.model) } : {}),
     metadata: { schedule: schedule.id },
     // No one is there to answer, and a run that could make schedules could outlive what it was asked.
     permissions: ["question", "schedule_add", "schedule_change"].map((action) => ({

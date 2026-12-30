@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 import type { Shown } from "./jabisu.fixture"
 
@@ -391,17 +391,60 @@ story("lets the person choose the AI of a schedule, and tells which cannot be us
   await expect(detail.getByText("DeepSeek V4.1 Flash (OpenRouter)")).toBeVisible()
   await page.getByRole("button", { name: /아주 긴 이름/ }).click()
   await detail.getByRole("button", { name: "고치기" }).click()
-  await expect(ai).toHaveText("GPT-6.3 Astra · 지금 쓸 수 없어요")
+  await expect(ai).toHaveText("Gemini 3.1 Pro Preview Custom Tools (OpenRouter)")
   await expect(ai).toHaveAttribute("data-invalid", "")
-  // All of it is read in a narrow window too.
-  expect(
-    await ai.locator('[data-slot="select-v2-value-text"]').evaluate((text) => text.scrollWidth - text.clientWidth),
-  ).toBe(0)
+  // That it cannot be used is read whole in a narrow window too, however long its name is, and clear of the tick.
+  await page.setViewportSize({ width: 480, height: 700 })
+  const gone = page.getByText("지금 쓸 수 없어요", { exact: true })
+  const cut = (text: Locator) => text.evaluate((shown) => shown.scrollWidth > shown.clientWidth)
+  const right = (box: Awaited<ReturnType<Locator["boundingBox"]>>) => box!.x + box!.width
+  await gone.scrollIntoViewIfNeeded()
+  const form = right(await page.locator('[data-component="schedule-form"]').boundingBox())
+  for (const shown of [ai, gone]) expect(right(await shown.boundingBox())).toBeLessThanOrEqual(form)
   await ai.click()
+  const first = options.first()
+  for (const [width, short] of [
+    [560, false],
+    [400, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(() => cut(first.getByText("Gemini 3.1 Pro", { exact: false }).last())).toBe(short)
+    expect(right(await first.getByText("지금 쓸 수 없어요", { exact: true }).boundingBox())).toBeLessThanOrEqual(
+      (await first.locator('[data-slot="menu-v2-item-indicator"]').boundingBox())!.x,
+    )
+  }
   await options.filter({ hasText: "DeepSeek V4.1 Flash (OpenRouter)" }).click()
   await expect(ai).not.toHaveAttribute("data-invalid", "")
+  await expect(gone).toHaveCount(0)
   await page.getByRole("button", { name: "저장" }).click()
   await expect(pressed).toContainText('"id":"sch_3"')
   await expect(pressed).toContainText(flash)
   await expect(page.getByText("★", { exact: false })).toHaveCount(0)
+})
+
+story("closes a list of choices alone on Escape, and keeps what was written in the window", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 })
+  await show(page, { type: "schedule", now: new Date("2026-12-29T18:00").getTime() })
+  await page.locator('[data-slot="schedule-detail"]').getByRole("button", { name: "고치기" }).click()
+  const name = page.locator("#schedule-name")
+  const options = page.locator('[role="option"]')
+  await name.fill("새 이름")
+
+  for (const list of [
+    page.locator('[data-slot="schedule-when"]').getByRole("button").first(),
+    page.getByLabel(/^쓸 AI/),
+  ]) {
+    const chosen = await list.textContent()
+    for (const open of [() => list.click(), () => list.press("Enter")]) {
+      await open()
+      await expect(options).not.toHaveCount(0)
+      await page.keyboard.press("Escape")
+      await expect(options).toHaveCount(0)
+      await expect(name).toHaveValue("새 이름")
+      await expect(list).toHaveText(chosen!)
+    }
+  }
+  // With no list open it closes the window, as before.
+  await page.keyboard.press("Escape")
+  await expect(name).toHaveCount(0)
 })

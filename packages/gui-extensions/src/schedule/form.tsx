@@ -295,18 +295,36 @@ export function ScheduleForm(props: {
               when={model() || called()}
               fallback={<p class="text-12-regular text-text-weak">{props.t("form.model.none")}</p>}
             >
-              <Select<JabisuScheduleModel>
-                aria-label={props.t("form.model")}
-                placement="bottom-start"
-                options={[...(offered() ?? [])]}
-                current={model()}
-                placeholder={called()}
-                disabled={!offered()}
-                invalid={model()?.usable === false}
-                value={(item) => `${item.providerID}/${item.id}`}
-                label={(item) => (item.usable ? item.name : props.t("form.model.gone", { model: item.name }))}
-                onSelect={(item) => item && setPicked(item)}
-              />
+              {/* That one cannot be used stands apart from its name, so that a long name is cut short before it is. */}
+              <div class="flex flex-wrap items-center gap-x-2">
+                <div class="max-w-full">
+                  <Select<JabisuScheduleModel>
+                    aria-label={props.t("form.model")}
+                    placement="bottom-start"
+                    contentClass="!max-w-[min(30rem,calc(100vw-1rem))]"
+                    options={[...(offered() ?? [])]}
+                    current={model()}
+                    placeholder={called()}
+                    disabled={!offered()}
+                    invalid={model()?.usable === false}
+                    value={(item) => `${item.providerID}/${item.id}`}
+                    label={(item) => item.name}
+                    onSelect={(item) => item && setPicked(item)}
+                  >
+                    {(item) => (
+                      <>
+                        <span class="min-w-0 truncate">{item.name}</span>
+                        <Show when={!item.usable}>
+                          <span class="shrink-0 text-text-weak">{props.t("form.model.gone")}</span>
+                        </Show>
+                      </>
+                    )}
+                  </Select>
+                </div>
+                <Show when={model()?.usable === false}>
+                  <span class="text-12-regular text-v2-state-fg-danger">{props.t("form.model.gone")}</span>
+                </Show>
+              </div>
               <p class="text-12-regular text-text-weak">{props.t("form.model.hint")}</p>
             </Show>
           </Labelled>

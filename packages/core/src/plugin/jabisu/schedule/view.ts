@@ -204,7 +204,7 @@ export const save = (
         const chosen = input.kind === "work" ? yield* own : undefined
         if (input.kind === "work" && !chosen)
           return yield* fail(
-            "어떤 AI로 할지 정할 수 없어요. 설정 → 공급자에서 AI를 연결하거나, 연결한 AI로 대화를 한 번 한 뒤에 다시 해 주세요. (무료 콘솔로는 일을 예약할 수 없어요.)",
+            "어떤 AI로 할지 정할 수 없어요. 설정 → 공급자에서 AI를 연결하거나, 연결한 AI로 새 대화를 한 번 한 뒤에 다시 해 주세요. (무료 콘솔로는 일을 예약할 수 없어요.)",
           )
         store.add(
           { ...content, kind: input.kind, when: input.when, services: [], ...(chosen ? { model: chosen } : {}) },
@@ -247,16 +247,26 @@ export const restore = (deps: Dependencies, id: number) =>
     }),
   )
 
-/** Asks a run's conversation to go on with what it left undone, now that the person is there to approve it. */
+/**
+ * Asks a run's conversation to go on with what it left undone, now that the person is there to approve it. It does so
+ * with the AI its schedule has by now, since the one it began with may be why it failed, unless the person chose one
+ * in the conversation itself.
+ */
 export const resume = (deps: Dependencies, id: number) =>
   within(deps, (store) =>
     Effect.gen(function* () {
       const run = store.run(id)
       if (!run?.session || ScheduleStore.active(run.outcome)) return yield* fail("이어서 할 대화가 없어요.")
       const sessionID = SessionSchema.ID.make(run.session)
-      yield* deps.sessions
-        .prompt({ sessionID, text: "이제 제가 앞에 있어요. 못 한 일이나 하다가 멈춘 일을 마저 해 주세요." })
-        .pipe(Effect.mapError(() => fail("그 대화가 없어졌어요.")))
+      const model = store.get(run.schedule)?.model
+      yield* Effect.gen(function* () {
+        const chosen = yield* deps.sessions.messages({ sessionID, type: "model-switched", limit: 1 })
+        if (model && !chosen.length) yield* deps.sessions.switchModel({ sessionID, model: ScheduleRunner.ref(model) })
+        yield* deps.sessions.prompt({
+          sessionID,
+          text: "이제 제가 앞에 있어요. 못 한 일이나 하다가 멈춘 일을 마저 해 주세요.",
+        })
+      }).pipe(Effect.mapError(() => fail("그 대화가 없어졌어요.")))
       store.record(id, { outcome: "continued", seen: true })
       return { session: run.session }
     }),

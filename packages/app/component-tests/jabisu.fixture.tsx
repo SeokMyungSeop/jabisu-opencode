@@ -211,7 +211,7 @@ function Schedule(props: {
         kind: "work",
         name: "아주 긴 이름을 가진 예약은 이렇게 한 줄에서 잘려 보여야 해요",
         status: "paused",
-        model: "GPT-6.3 Astra",
+        model: "Gemini 3.1 Pro Preview Custom Tools (OpenRouter)",
       },
       reason: "3번 잇달아 실패해서 멈췄어요. 오류: 잔액이 모자라요",
       text: "아침마다 정리해 줘.",
@@ -225,7 +225,12 @@ function Schedule(props: {
     { providerID: "deepseek", id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (DeepSeek)", usable: true },
     { providerID: "openrouter", id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5", usable: true },
   ]
-  const gone = { providerID: "openai", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", usable: false }
+  const gone = {
+    providerID: "openrouter",
+    id: "google/gemini-3.1-pro-preview-customtools",
+    name: "Gemini 3.1 Pro Preview Custom Tools (OpenRouter)",
+    usable: false,
+  }
   const [pressed, setPressed] = createSignal("")
   const say = (what: string) => (value: unknown, more?: unknown) => {
     setPressed([what, JSON.stringify(value), more].filter(Boolean).join(" "))
