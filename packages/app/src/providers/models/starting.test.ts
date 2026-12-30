@@ -39,7 +39,8 @@ test("whatever picks a first model goes by this, and the list always has the rec
     (file) => /(?<!test)\.tsx?$/.test(file) && /Object\.values\([\w.]*models\)\[0\]/.test(read(file)),
   )
   expect(own).toEqual([])
-})
+  // It reads the whole source, which took more than the 5 seconds a test has while other packages ran theirs.
+}, 30_000)
 
 test("the engine recommends the same one", () => {
   expect(readFileSync(join(import.meta.dir, "../../../../core/src/model.ts"), "utf8")).toContain(
