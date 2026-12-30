@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/solid-query"
 import type { JabisuWork, JabisuWorkFolder } from "@opencode/client/promise"
 import { builtin, locationOf } from "../builtin-server"
 import { useExtension } from "../sdk"
+import { called } from "./folder-name"
 import type definition from "./index"
 
 // Files dropped into a folder from Explorer change its counts, so they are read again this often while shown.
@@ -183,12 +184,6 @@ export default function WorkSection() {
     </div>
   )
 }
-
-// A messenger's folder has the same name in the Documents that OneDrive moved as in the one it was moved from.
-const called = (path: string) => (/[\\/]OneDrive[^\\/]*[\\/]/i.test(path) ? `${tail(path)} · OneDrive` : tail(path))
-
-// A folder's own name, the last part of its path.
-const tail = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
 // The host's settings row markup; its stylesheet is loaded with the settings screen. A nested row belongs to the
 // group row above it. The host keeps its controls on one line beside the text, so a stacked row puts a list of them
