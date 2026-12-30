@@ -231,9 +231,35 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   // What a schedule did to a file can be taken back, of which a model without the manual knew nothing.
   const back = line("SKILL.md", "예약이 고친 파일 되돌리기")
   const [restore] = words("schedule", "action.restore").split(" (")
-  for (const said of [": 된다.", `지난 결과에서 「${restore}」를 누른다`, "읽기 전용 파일도 된다", "닫고 누른다"])
+  for (const said of [
+    ": 작업실 안의 파일만 된다.",
+    `지난 결과에서 「${restore}」를 누른다`,
+    "읽기 전용 파일도 된다",
+    "닫고 누른다",
+  ])
     expect(back.replaceAll("*", "")).toContain(said)
   expect(back).toContain("30일이 지나거나 예약을 지우면 되돌릴 수 없다")
+  const refused = line("trouble.md", "예약이 바꾼 파일을 되돌리지 못한다")
+  expect(refused).toContain("읽기 전용 파일이 안 되던 것은 1.7.1에서 고쳤다")
+  expect(read("packages/core/src/plugin/jabisu/schedule/runner.ts")).toMatch(/KEEP = \{.* days: 30 \}/)
+  expect(refused).toContain("원래 내용은 30일 동안 남아 있다")
+  // Only what is in the 작업실 is kept; both models said that a file on the desktop comes back as well.
+  expect(read("packages/core/src/plugin/jabisu/schedule/powershell.ts")).toContain(
+    'FINAL = "작업실 밖에 있던 파일은 고치거나 지우면 되돌릴 수 없어요."',
+  )
+  const elsewhere = "작업실 밖의 파일(바탕화면, 업무 저장 폴더 등)은"
+  expect(back).toContain(`${elsewhere} 고친 뒤에 되돌릴 수 없으니, 허락하기 전에 사본을 둔다`)
+  expect(refused).toContain(`${elsewhere} 원래 내용을 남기지 않아서 되돌릴 수 없다`)
+  expect(lines("schedule.md").find((text) => text.startsWith("- 바꾼 파일 되돌리기"))).toContain(
+    "예약이 작업실 안에서 고치거나 지운 파일은 그 전 모습을 30일 동안",
+  )
+  expect(lines("schedule.md").find((text) => text.includes(elsewhere))).toMatch(
+    /고치기 전 모습을 남기지 않아요\..*허락해서 고친 뒤에는 되돌릴 수 없어요\..*허락하기 전에 사본을 만들어 두세요/,
+  )
+  expect(read("packages/gui-extensions/src/support/i18n/ko.ts")).toContain(
+    "작업실 밖의 파일은 남기지 않아서 되돌릴 수 없고",
+  )
+  expect(read("README.md")).toContain("작업실 밖의 파일은 고치면 되돌릴 수 없고")
   // What a schedule cost stays in the sum of the month when it is removed.
   expect(read("packages/core/src/plugin/jabisu/schedule/store.ts")).toContain("also by those that were removed since")
   expect(lines("schedule.md").find((text) => text.startsWith("- 요금은"))).toContain(
@@ -314,6 +340,16 @@ test("the manual knows what the last update brought", () => {
   expect(lines("workroom.md").some((text) => /복사한 파일은 그 대화를 지워도 작업실 폴더에 남으니/.test(text))).toBe(
     true,
   )
+  // The AI makes no copy itself, so it answered that there is none with the copy beside it, unless every conversation
+  // is told. In a folder the person added there is none, for which it looks before it answers.
+  const copied = told.split("\n").find((text) => text.includes("대화에 넣은 파일(「Attached file」로 온 것)"))
+  for (const said of [
+    "네가 하지 않아도 자비수가 작업실에 복사해 둔다",
+    "없다고 하지 말고",
+    "작업실을 찾아본 뒤 답한다",
+  ])
+    expect(copied).toContain(said)
+  expect(read("packages/app/src/composer/comment-note.ts")).toMatch(/`Attached \$\{.*"folder" : "file"\}: /)
   const workroom = read("packages/core/src/plugin/jabisu/workroom.ts")
   const copies = workroom.indexOf('Effect.fn("Workroom.keep")')
   expect(workroom.slice(copies, copies + 400)).toContain("if (!owned(deps.global, folder)")
@@ -330,17 +366,23 @@ test("the manual knows what the last update brought", () => {
     /: 1\.7\.1에서 고쳤다\. .*다시 읽어 달라고 한다/,
   )
   expect(line("trouble.md", "미리 보기에서 엑셀 칸이 ####로 보인다")).toContain("파일에 든 값은 그대로다")
+  // A menu that went, of which only this page tells.
+  for (const said of ["1.7.0에서 메뉴를 뺐다", "자료와 대화는 그대로다"])
+    expect(line("trouble.md", "집현전이 없어졌다")).toContain(said)
   // A file cut short is read all the same, which a model without the manual said it is not.
   const short = line("SKILL.md", "끊긴 엑셀·워드·파워포인트·한글을 넣어도 되나")
   for (const said of [
     ": 된다. 읽을 수 있는 데까지 읽고",
+    "빠진 곳이 있다고 말해 준다",
     "전체가 아니니 파일을 다시 받아 넣게 한다",
-    "온전하면 읽지만, 끊기면",
+    "온전하면 읽지만, 끊기면 아예 못 읽을 때가 많다",
   ])
     expect(short.replaceAll("*", "")).toContain(said)
   expect(documents).toContain("긴 문서나 PDF를 읽을 때 그 글을")
   expect(
-    lines("documents.md").some((said) => /바로 못 보는 AI\(딥시크 등\)로 바꿔도, 그 PDF의 글을 읽어서/.test(said)),
+    lines("documents.md").some((said) =>
+      /바로 못 보는 AI\(딥시크 등\)로 바꿔도, 그 PDF의 글을 읽어서.*그림과 사진은 보지 못해요/.test(said),
+    ),
   ).toBe(true)
 
   // Told that a file was not read to its end, a model without the manual went through every folder it could reach, and
@@ -360,13 +402,22 @@ test("the manual knows what the last update brought", () => {
     "긴 명단을 프로그램으로 세고",
     "끊긴 엑셀·워드도 읽을 수 있는 데까지 읽고",
     "PDF의 체크 표시를 바르게 읽고",
-    "예약이 고친 파일을 되돌려 준다",
+    "예약이 작업실에서 고친 파일을 되돌려 준다",
     "'묻는' 말이면 아는 대로 답하지 말고 먼저 연다",
     "일을 '시키는' 말이면 그 속에 파일·오류·업데이트 이야기가 있어도 열지 않는다",
+    // Asked in words as short as some of these, a model did not open it.
+    "명단 넣으면 몇 명인지 정확히 세?",
+    "너 몇 버전이야?",
+    "파일을 못 읽는대",
+    "너무 느려",
+    "왜 자꾸 물어봐?",
     "이번 업데이트로 뭐가 달라졌어?",
     "파일이 끝까지 안 읽힌 것 같아",
   ])
     expect(opens).toContain(said)
+  // Work with a file or a fault in it was taken for a question on 자비수.
+  const work = opens.slice(opens.indexOf("열지 않는다. 예)"))
+  for (const said of ["이 명단에서 몇 명인지 세 줘", "답장 써 줘", "인수인계서 써 줘"]) expect(work).toContain(said)
   // It goes with every conversation.
   expect(opens.length).toBeLessThan(650)
 })
