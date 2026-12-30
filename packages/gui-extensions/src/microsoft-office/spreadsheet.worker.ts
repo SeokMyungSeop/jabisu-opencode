@@ -11,7 +11,8 @@ import type { CellRange } from "@betteroffice/xlsx/headless"
 import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells"
 import { drawFrame, paintFrame } from "./sheet-frame"
 import { frozenSize } from "./sheet-paint"
-import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol"
+import type { SheetLayout, SheetMethods } from "./sheet-protocol"
+import { sheetTabs } from "./sheet-tabs"
 import { serveWorker, Transfer } from "./worker-rpc"
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
@@ -43,13 +44,13 @@ serveWorker<SheetMethods>({
 
     state.opened = { workbook, info, ends: new Map(), surface: new OffscreenCanvas(1, 1) }
 
-    const tabs = visibleTabs(workbook, info)
+    const { tabs, hidden } = sheetTabs(workbook, info)
     // A workbook saved on a hidden sheet opens on the first visible one, as Excel does.
     const first = tabs.find((tab) => tab.index === info.activeSheet) ?? tabs[0]
 
     if (!first) return undefined
 
-    return { tabs, layout: show(state.opened, first.index) }
+    return { tabs, hidden, layout: show(state.opened, first.index) }
   },
   show: (input) => {
     const opened = required()
@@ -67,7 +68,7 @@ serveWorker<SheetMethods>({
     const opened = active(input.sheet)
     const frozen = { rows: opened.info.frozenRows, cols: opened.info.frozenCols }
     const viewport = { x: input.x, y: input.y, width: input.width, height: input.height }
-    const drawn = drawFrame(opened.workbook, viewport, frozen, input.wider)
+    const drawn = drawFrame({ workbook: opened.workbook, sheet: input.sheet }, viewport, frozen, input.wider)
 
     if (!drawn) return undefined
 
@@ -238,27 +239,6 @@ function read(opened: Opened, sheet: number, range: CellRange) {
   const result = attempt(() => opened.workbook.readCells({ ranges: [target] }))
 
   return result?.ok ? result.ranges[0]?.cells : undefined
-}
-
-/** The workbook's sheets but its hidden and very hidden ones, which Excel lists only to unhide. */
-function visibleTabs(workbook: WorkbookHandle, info: SheetInfo): SheetTab[] {
-  const names = info.sheetNames
-
-  const result = attempt(() =>
-    workbook.exportStructured({
-      includeHiddenSheets: true,
-      includeDefinedNames: false,
-      scope: names.map((_, sheet) => ({ sheet, range: "A1" })),
-    }),
-  )
-
-  const hidden = new Set(
-    (result?.ok ? result.content.sheets : [])
-      .filter((sheet) => sheet.visibility === "hidden" || sheet.visibility === "veryHidden")
-      .flatMap((sheet) => (sheet.anchor.kind === "sheet" ? [sheet.anchor.sheet.index] : [])),
-  )
-
-  return names.flatMap((name, index) => (hidden.has(index) ? [] : [{ index, name }]))
 }
 
 /**

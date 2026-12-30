@@ -5,6 +5,8 @@ export default {
   "slides.other": "슬라이드 {{count}}장",
   "sheets.one": "시트 {{count}}개",
   "sheets.other": "시트 {{count}}개",
+  "hiddenSheets.one": "숨긴 시트 {{count}}개",
+  "hiddenSheets.other": "숨긴 시트 {{count}}개",
   page: "{{number}}쪽",
   slide: "슬라이드 {{number}}",
   hiddenSlide: "숨긴 슬라이드",

@@ -56,14 +56,19 @@ export interface FileViewerProps {
   readonly bytes: Uint8Array
   /** Shows facts about the file, such as "3 sheets", in the toolbar before its size. */
   onDetails(details: readonly string[]): void
-  /** The file could not be opened; the file view shows its binary placeholder instead, with `reason` when given. */
+  /**
+   * The file could not be opened; the next viewer of its kind gets it, and after the last the file view shows its binary
+   * placeholder, with `reason` when given.
+   */
   onError(reason?: string): void
 }
 
 /** A viewer for a kind of file the file view does not render itself, such as an Office document. */
 export interface FileViewer {
-  /** The kinds it renders. A file the first matching viewer cannot open, or no viewer lists, shows as binary. */
+  /** The kinds it renders. A file no viewer that lists its kind can open shows as binary. */
   readonly kinds: readonly ArtifactKind[]
+  /** Opens a file only after the viewers of its kind without this could not, such as for what is left of a damaged one. */
+  readonly fallback?: boolean
   /**
    * Why these bytes cannot be shown, checked before `View` or its engine loads, such as a file that is not in the
    * format its name says. Returns undefined for bytes `View` should open.

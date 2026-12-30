@@ -13,10 +13,9 @@ const signatures = [
 const View = lazy(() => import("./view"))
 
 const setup: Setup<typeof DocumentText> = (ctx) => {
-  ctx.add(FileViewer, {
-    kinds: ["hangul", "legacy-office"],
+  const viewer: Omit<FileViewer, "kinds"> = {
     // Bytes in neither container fail here, before the converter loads.
-    problem: (bytes) =>
+    problem: (bytes: Uint8Array) =>
       signatures.some((signature) => signature.every((byte, index) => bytes[index] === byte))
         ? undefined
         : ctx.t("problem.format"),
@@ -31,7 +30,11 @@ const setup: Setup<typeof DocumentText> = (ctx) => {
         <View {...props} />
       </Suspense>
     )),
-  })
+  }
+
+  ctx.add(FileViewer, { ...viewer, kinds: ["hangul", "legacy-office"] })
+  // An engine that draws pages opens a damaged file not at all; what is left of its text still shows.
+  ctx.add(FileViewer, { ...viewer, kinds: ["document", "spreadsheet", "presentation"], fallback: true })
 }
 
 export default setup

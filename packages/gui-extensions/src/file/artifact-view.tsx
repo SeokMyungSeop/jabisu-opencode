@@ -26,6 +26,7 @@ import { createKeyed, useExtension, type FileContent, type MountedSession } from
 import { blobUrlFromContent, bytesFromContent, contentBytes, parseDelimited, resolveArtifactPath } from "./artifact"
 import { current, useShared } from "./context"
 import { FileViewer } from "./contract"
+import { openingViewer, type Opening } from "./opening"
 import { workspaceFileUrl } from "./path"
 
 type ArtifactMode = "preview" | "source"
@@ -45,9 +46,14 @@ type ViewerState = {
   readonly mode: ArtifactMode
   readonly info: ArtifactInfo
   readonly undecodable: boolean
+  /** The extensions' viewers that could not open the file. */
+  readonly failed: readonly FileViewer[]
   /** Why the file shows as binary, when a viewer said. */
   readonly reason?: string
 }
+
+/** What opens a loaded content. */
+type ContentOpening = Opening & { readonly content: FileContent }
 
 type MediaProps = {
   path: string
@@ -74,7 +80,7 @@ export default function ArtifactView(props: {
   const ctx = useExtension()
   const locale = ctx.locale
   // Media the browser could not decode falls back to the binary placeholder.
-  const initial: ViewerState = { mode: "preview", info: {}, undecodable: false }
+  const initial: ViewerState = { mode: "preview", info: {}, undecodable: false, failed: [] }
   // The viewer state belongs to one loaded content: a reloaded file starts from the preview again.
   const [saved, setSaved] = createSignal({ ...initial, content: props.content })
 
@@ -121,18 +127,39 @@ export default function ArtifactView(props: {
   })
 
   // A file that fails also drops the facts its viewer reported, such as a page count.
-  const fail = (reason?: string) => change({ undecodable: true, info: {}, reason })
-
-  const media = { onInfo: (info: ArtifactInfo) => change({ info }), onError: () => fail() }
+  const media = {
+    onInfo: (info: ArtifactInfo) => change({ info }),
+    onError: () => change({ undecodable: true, info: {} }),
+  }
 
   const size = () => formatBytes(locale.locale(), contentBytes(props.content))
 
-  // A kind the file view does not render itself goes to the first extension viewer that lists it.
-  const viewer = createMemo(() => {
-    const value = kind()
+  // On its own, as the facts a viewer reports change the state and not which one opens the file.
+  const failed = createMemo(() => state().failed)
 
-    return value === "binary" ? undefined : ctx.list(FileViewer).find((item) => item.kinds.includes(value))
-  })
+  // A kind the file view does not render itself goes to the extension viewers that list it, one after another until one
+  // opens the file.
+  const opening = createMemo(
+    (): ContentOpening => {
+      const content = props.content
+      const value = kind()
+
+      if (value === "binary") return { content }
+
+      const viewers = ctx.list(FileViewer)
+
+      return {
+        content,
+        ...openingViewer({ viewers, kind: value, failed: failed(), bytes: () => bytesFromContent(content) }),
+      }
+    },
+    undefined,
+    // A viewer added meanwhile does not open the file anew in the one that has it.
+    {
+      equals: (last, next) =>
+        last.content === next.content && last.viewer === next.viewer && last.reason === next.reason,
+    },
+  )
 
   const rendered = () => (
     <ScrollView class="min-h-0 flex-1">
@@ -163,7 +190,9 @@ export default function ArtifactView(props: {
         }
       />
       <Show when={!previewable() || state().mode === "preview"} fallback={props.source}>
-        <Switch fallback={<ArtifactBinary path={props.path} size={size()} reason={state().reason} />}>
+        <Switch
+          fallback={<ArtifactBinary path={props.path} size={size()} reason={opening().reason ?? state().reason} />}
+        >
           <Match when={kind() === "image" || kind() === "svg"}>
             <ArtifactImage path={props.path} content={props.content} {...media} />
           </Match>
@@ -182,15 +211,15 @@ export default function ArtifactView(props: {
           <Match when={table()}>{(parsed) => <ArtifactTable parsed={parsed()} />}</Match>
           <Match when={kind() === "markdown" || kind() === "mermaid"}>{rendered()}</Match>
           {/* Keyed, so another viewer for the file mounts with bytes of its own. */}
-          <Match when={viewer()} keyed>
+          <Match when={opening().viewer} keyed>
             {(viewer) => (
               <ArtifactViewer
                 viewer={viewer}
+                opening={opening()}
                 path={props.path}
                 size={size()}
-                content={props.content}
                 onDetails={(details) => change({ info: { details } })}
-                onError={fail}
+                onError={(reason) => change({ failed: [...state().failed, viewer], info: {}, reason })}
               />
             )}
           </Match>
@@ -639,8 +668,7 @@ function ArtifactVideo(props: MediaProps) {
           onClick={toggle}
           style={box.ready ? { left: `${box.left}px`, top: `${box.top}px` } : { right: "72px", bottom: "48px" }}
           classList={{
-            "absolute z-10 flex size-12 items-center justify-center transition-opacity focus-visible:opacity-100 focus-visible:outline-none":
-              true,
+            "absolute z-10 flex size-12 items-center justify-center transition-opacity focus-visible:opacity-100 focus-visible:outline-none": true,
             "opacity-100": controlsVisible(),
             "pointer-events-none opacity-0": !controlsVisible(),
           }}
@@ -837,47 +865,35 @@ function ArtifactFont(props: { path: string; content: FileContent }) {
 }
 
 /**
- * Hands a file to an extension's viewer, decoding its bytes once per loaded content; the viewer owns them, and may move
- * their buffer to a worker. Bytes the viewer rejects, and a viewer that throws, show the binary placeholder in this
- * area alone rather than the whole file panel failing.
+ * Hands a file to an extension's viewer, with bytes decoded once per loaded content; the viewer owns them, and may move
+ * their buffer to a worker. A viewer that throws fails in this area alone rather than the whole file panel failing.
  */
 function ArtifactViewer(props: {
   viewer: FileViewer
+  opening: Opening
   path: string
   size: string
-  content: FileContent
   onDetails: (details: readonly string[]) => void
   onError: (reason?: string) => void
 }) {
-  // Checked together, so the check only ever reads bytes freshly decoded, never ones the viewer has moved away.
-  const decoded = createMemo(() => {
-    const bytes = bytesFromContent(props.content)
-
-    return { bytes, problem: props.viewer.problem?.(bytes) }
-  })
+  // The bytes for the viewer that comes after this one are not for it.
+  const bytes = createMemo<Uint8Array>(
+    (last) => (props.opening.viewer === props.viewer ? props.opening.bytes : undefined) ?? last,
+    new Uint8Array(),
+  )
 
   return (
-    <Show
-      when={!decoded().problem}
-      fallback={<ArtifactBinary path={props.path} size={props.size} reason={decoded().problem} />}
-    >
-      <ErrorBoundary
-        // Taking the error makes Solid call this once per error, untracked, rather than render it as a reactive child.
-        fallback={(_) => {
-          // Fails the file as a rejection does: its details leave the toolbar, and a reloaded file mounts a new viewer.
-          props.onError()
+    <ErrorBoundary
+      // Taking the error makes Solid call this once per error, untracked, rather than render it as a reactive child.
+      fallback={(_) => {
+        // Fails the file as a rejection does: its details leave the toolbar, and a reloaded file mounts a new viewer.
+        props.onError()
 
-          return <ArtifactBinary path={props.path} size={props.size} />
-        }}
-      >
-        <Dynamic
-          component={props.viewer.View}
-          bytes={decoded().bytes}
-          onDetails={props.onDetails}
-          onError={props.onError}
-        />
-      </ErrorBoundary>
-    </Show>
+        return <ArtifactBinary path={props.path} size={props.size} />
+      }}
+    >
+      <Dynamic component={props.viewer.View} bytes={bytes()} onDetails={props.onDetails} onError={props.onError} />
+    </ErrorBoundary>
   )
 }
 
@@ -889,8 +905,8 @@ function ArtifactBinary(props: { path: string; size: string; reason?: string }) 
       <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
         <FileIcon node={{ path: props.path, type: "file" }} class="size-8 text-text-weak" />
         <div class="text-14-medium text-text-strong">{getFilename(props.path)}</div>
-        <div class="text-13-regular text-text-weak">{ctx.t("view.binary", { size: props.size })}</div>
-        <Show when={props.reason}>{(reason) => <div class="text-13-regular text-text-weak">{reason()}</div>}</Show>
+        {/* A reason tells more than that the file is binary. */}
+        <div class="text-13-regular text-text-weak">{props.reason ?? ctx.t("view.binary", { size: props.size })}</div>
       </div>
     </div>
   )

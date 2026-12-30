@@ -1,6 +1,7 @@
 import { paintDisplayList, type DisplayList, type GridMeta, type WorkbookHandle } from "@betteroffice/xlsx"
 import { attempt } from "./sheet-cells"
-import { frozenSize } from "./sheet-paint"
+import { fitFigures, type Tucked } from "./sheet-figures"
+import { frozenSize, trackIndex } from "./sheet-paint"
 import type { SheetViewport } from "./sheet-protocol"
 
 // The workbook worker's frames: the display lists of one viewport, split into tiles where the engine refuses it whole,
@@ -22,7 +23,11 @@ type Tile = {
   readonly y: number
   readonly clipX: number
   readonly clipY: number
+  readonly tucked: Tucked | undefined
 }
+
+/** The sheet a frame shows. */
+type Source = { readonly workbook: WorkbookHandle; readonly sheet: number }
 
 /**
  * A frame of cells: the tiles that draw it, one display list for its grid and links, without draw commands, and the
@@ -35,19 +40,28 @@ export type Frame = { readonly list: DisplayList; readonly tiles: readonly Tile[
  * viewport around it is drawn instead when the engine takes it whole.
  */
 export function drawFrame(
-  workbook: WorkbookHandle,
+  source: Source,
   viewport: SheetViewport,
   frozen: { readonly rows: number; readonly cols: number },
   wider?: SheetViewport,
 ): Frame | undefined {
-  const around = wider && attempt(() => workbook.displayList(wider))
+  const workbook = source.workbook
 
-  if (wider && around)
-    return { list: around, tiles: [{ list: around, x: 0, y: 0, clipX: 0, clipY: 0 }], viewport: wider }
+  const whole = (shown: SheetViewport) => {
+    const list = attempt(() => workbook.displayList(shown))
 
-  const whole = attempt(() => workbook.displayList(viewport))
+    return (
+      list && {
+        list,
+        tiles: [{ list, x: 0, y: 0, clipX: 0, clipY: 0, tucked: tucked(source, shown, list, frozen.cols) }],
+        viewport: shown,
+      }
+    )
+  }
 
-  if (whole) return { list: whole, tiles: [{ list: whole, x: 0, y: 0, clipX: 0, clipY: 0 }], viewport }
+  const drawn = (wider && whole(wider)) ?? whole(viewport)
+
+  if (drawn) return drawn
 
   // The engine refuses a viewport with too many cells, as a wide pane of narrow columns has. One row and one column of
   // the frame give its tracks, and so where its frozen panes end.
@@ -65,7 +79,23 @@ export function drawFrame(
     colOffsets: columns.colOffsets,
   }
 
-  return tiled(workbook, viewport, frozenSize(grid, frozen), grid, 2)
+  return tiled(source, viewport, { ...frozenSize(grid, frozen), cols: frozen.cols }, grid, 2)
+}
+
+/** The column that starts under the frozen ones in a frame scrolled sideways. */
+function tucked(source: Source, shown: { readonly x: number }, list: DisplayList, frozen: number): Tucked | undefined {
+  const grid = list.grid
+
+  if (!grid || frozen === 0 || shown.x <= 0) return undefined
+
+  const track = (position: number) => trackIndex(grid.startCol, grid.colIndices, position)
+  const first = grid.colOffsets.slice(0, -1).findIndex((_, position) => track(position) >= frozen)
+  const start = first < 0 ? undefined : attempt(() => source.workbook.cellPosition(source.sheet, 0, track(first)))
+
+  if (!start) return undefined
+
+  // The engine counts a column's place from the end of the frozen ones.
+  return { edge: grid.colOffsets[first], under: shown.x - start.x }
 }
 
 /**
@@ -84,10 +114,17 @@ export function paintFrame(
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- see SAFETY above
   const painter = context as unknown as CanvasRenderingContext2D
 
+  const measure = (text: string, font: string) => {
+    context.font = font
+
+    return context.measureText(text).width
+  }
+
   frame.tiles.forEach((tile) => {
     const at = { x: origin.x + tile.x * ratio, y: origin.y + tile.y * ratio }
+    const list = fitFigures(tile.list, measure, tile.tucked)
 
-    if (tile.clipX === 0 && tile.clipY === 0) return paintDisplayList(painter, tile.list, ratio, at)
+    if (tile.clipX === 0 && tile.clipY === 0) return paintDisplayList(painter, list, ratio, at)
 
     context.save()
     context.setTransform(1, 0, 0, 1, 0, 0)
@@ -99,7 +136,7 @@ export function paintFrame(
       context.canvas.height,
     )
     context.clip()
-    paintDisplayList(painter, tile.list, ratio, at)
+    paintDisplayList(painter, list, ratio, at)
     context.restore()
   })
 }
@@ -109,9 +146,9 @@ export function paintFrame(
  * the frozen panes too, as every viewport has them, so the cells past them start just before its seam.
  */
 function tiled(
-  workbook: WorkbookHandle,
+  source: Source,
   viewport: SheetViewport,
-  panes: { readonly width: number; readonly height: number },
+  panes: { readonly width: number; readonly height: number; readonly cols: number },
   grid: GridMeta,
   split: number,
 ): Frame | undefined {
@@ -127,11 +164,18 @@ function tiled(
       const right = column.end === viewport.width ? column.end : column.end + seamOverlap
       const bottom = row.end === viewport.height ? row.end : row.end + seamOverlap
 
-      const list = attempt(() =>
-        workbook.displayList({ x: viewport.x + x, y: viewport.y + y, width: right - x, height: bottom - y }),
-      )
+      const shown = { x: viewport.x + x, y: viewport.y + y, width: right - x, height: bottom - y }
+      const list = attempt(() => source.workbook.displayList(shown))
 
-      if (list) tiles.push({ list, x, y, clipX: column.start, clipY: row.start })
+      if (list)
+        tiles.push({
+          list,
+          x,
+          y,
+          clipX: column.start,
+          clipY: row.start,
+          tucked: tucked(source, shown, list, panes.cols),
+        })
 
       return !!list
     }),
@@ -145,7 +189,7 @@ function tiled(
 
   if (split >= maxSplit) return undefined
 
-  return tiled(workbook, viewport, panes, grid, split + 1)
+  return tiled(source, viewport, panes, grid, split + 1)
 }
 
 /** Even spans of a side, the first holding the frozen panes whole; a seam inside them is dropped. */

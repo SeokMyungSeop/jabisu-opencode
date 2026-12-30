@@ -66,11 +66,11 @@ export type SheetFrame = {
 export type SheetMethods = {
   /**
    * Opens the file's bytes and the sheet to show first: the active one, or the first visible one when the workbook was
-   * saved on a hidden sheet. Undefined when no sheet is visible.
+   * saved on a hidden sheet, with how many sheets are hidden. Undefined when no sheet is visible.
    */
   readonly open: Method<
     { readonly bytes: ArrayBuffer },
-    { readonly tabs: readonly SheetTab[]; readonly layout: SheetLayout } | undefined
+    { readonly tabs: readonly SheetTab[]; readonly hidden: number; readonly layout: SheetLayout } | undefined
   >
   /** Makes a sheet the active one; rejects, leaving the sheet before it active, when it cannot open. */
   readonly show: Method<{ readonly sheet: number }, SheetLayout>

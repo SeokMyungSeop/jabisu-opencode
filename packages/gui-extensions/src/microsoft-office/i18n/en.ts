@@ -5,6 +5,8 @@ export default {
   "slides.other": "{{count}} slides",
   "sheets.one": "{{count}} sheet",
   "sheets.other": "{{count}} sheets",
+  "hiddenSheets.one": "{{count}} hidden sheet",
+  "hiddenSheets.other": "{{count}} hidden sheets",
   page: "Page {{number}}",
   slide: "Slide {{number}}",
   hiddenSlide: "Hidden slide",

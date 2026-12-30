@@ -114,7 +114,10 @@ export default function OfficeSpreadsheet(props: FileViewerProps) {
         if (!opened) return props.onError()
 
         setState({ opened: { client, tabs: opened.tabs }, shown: { layout: opened.layout, target: undefined } })
-        props.onDetails([ctx.plural("sheets", opened.tabs.length)])
+        props.onDetails([
+          ctx.plural("sheets", opened.tabs.length),
+          ...(opened.hidden ? [ctx.plural("hiddenSheets", opened.hidden)] : []),
+        ])
       }, crash)
     },
   )
