@@ -422,10 +422,11 @@ async function named(aside: string, directory: string, folder = ""): Promise<str
   const all = new Set(list.map((entry) => entry.name))
   const found = await Promise.all(
     list.map(async (entry) => {
-      // The second of a name, `AGENTS (2).md`, is told of with the first.
-      const first = entry.name.replace(/ \(\d+\)(?=(?:\.[^.]*)?$)/, "")
-      if (first !== entry.name && all.has(first)) return []
       const name = path.join(folder, entry.name)
+      // The second of a name, `AGENTS (2).md`, is told of with the first. It would not have been put aside under its own,
+      // unlike what is in another folder: Windows calls the second it unpacks `자료 (2)`.
+      const first = entry.name.replace(/ \(\d+\)(?=(?:\.[^.]*)?$)/, "")
+      if (all.has(first) && JabisuSafety.steers(path.join(folder, first)) && !JabisuSafety.steers(name)) return []
       if (!entry.isDirectory()) return [name]
       const stays = await stat(path.join(directory, name)).then((info) => info.isDirectory(), no)
       return JabisuSafety.steers(name) && !stays ? [name] : named(aside, directory, name)

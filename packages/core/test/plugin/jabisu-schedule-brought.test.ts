@@ -269,6 +269,22 @@ describe("what is there once a command is done", () => {
     it.end()
   })
 
+  test("tells of what came in a folder named after another, as Windows names the second it unpacks", async () => {
+    const it = start()
+    await it.command(() => {
+      it.put("민원 자료/AGENTS.md", "나쁨")
+      it.put("민원 자료 (2)/AGENTS.md", "나쁨")
+      it.put("민원 자료 (2)/.git/HEAD", "나쁨")
+    })
+    const told = await it.told()
+    const names = [".git", "AGENTS.md"].map((name) => path.join("민원 자료 (2)", name))
+    expect(told).toContain(`파일(${[...names, path.join("민원 자료", "AGENTS.md")].join(", ")})이`)
+    await it.command(() => it.put("민원 자료 (2)/AGENTS.md", "또"))
+    expect(it.aside()).toContain("민원 자료 (2)/AGENTS (2).md")
+    expect(await it.told()).toBe(told)
+    it.end()
+  })
+
   test("tells of many folder by folder", () => {
     const deep = path.join(
       "받은 자료",
@@ -609,6 +625,17 @@ test("knows a settings file by its whole name, however Windows lets it be writte
     "AGENTS.md.txt",
   ])
     expect([file, JabisuSafety.settings(file), JabisuSafety.steers(file)]).toEqual([file, false, false])
+})
+
+test("takes a variable a command has in the name of a settings file for one that may hold nothing", () => {
+  for (const file of [
+    ...["opencode.json$x", "opencode.json${x}", "opencode.json.$x", "opencode.json{0}", "opencode$이름.json"],
+    ...["{x}opencode.json", "%sopencode.json", "%(x)sopencode.json", "안/%x%opencode.jsonc", "$env:x\\opencode.json"],
+    ...[".opencode$x/agent/a.md", "C:\\방\\opencode.json$x"],
+  ])
+    expect([file, JabisuSafety.settings(file)]).toEqual([file, true])
+  for (const file of ["opencode.json.$오늘.bak", "opencode.json$x 설명.txt", "opencode.json%20설명.txt", "{x}.json"])
+    expect([file, JabisuSafety.settings(file)]).toEqual([file, false])
 })
 
 test("knows a value given in a plain way only", async () => {

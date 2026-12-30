@@ -928,6 +928,29 @@ describe("files kept as they were", () => {
     chmodSync(file, 0o666)
   })
 
+  test.skipIf(process.platform !== "win32")("leaves the mark on one that is held open", async () => {
+    const directory = room()
+    const run = alone(directory)
+    folders.push(run.folder)
+    await ScheduleRunner.keepAll(run)
+    const file = path.join(directory, "가.txt")
+    writeFileSync(file, "바뀜")
+    chmodSync(file, 0o444)
+    await ScheduleRunner.settle(run.folder, directory)
+    // SQLite lets nothing take the place of a file it has open.
+    const other = new Database(file, { readonly: true })
+    const before = readdirSync(directory)
+    expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: [], left: ["가.txt"], again: false })
+    expect([readFileSync(file, "utf8"), statSync(file).mode & 0o200, readdirSync(directory)]).toEqual([
+      ...["바뀜", 0],
+      before,
+    ])
+    other.close()
+    expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: ["가.txt"], left: [], again: false })
+    expect([readFileSync(file, "utf8"), statSync(file).mode & 0o200]).toEqual(["처음", 0])
+    chmodSync(file, 0o666)
+  })
+
   test("keeps nothing when nothing changed, nothing of another folder, and says when there is too much", async () => {
     const directory = room()
     const run = alone(directory)

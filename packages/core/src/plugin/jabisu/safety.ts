@@ -24,8 +24,10 @@ const FILES = String.raw`opencode\.json(?:c?${END}$|[*?[])`
 const OWN = new RegExp(String.raw`${START}(?:${FILES}|\.opencode${END}/(?:agent|mode|plugin))`, "i")
 const plain = (file: string) => file.replaceAll("\\", "/")
 
-/** Whether a file in the 작업실 is one of 자비수's own settings there. */
-export const settings = (file: string) => OWN.test(plain(file))
+/** What stands in a command's text for what a variable holds, which may be nothing: `$x`, `${x}`, `%x%`, `{x}`, `%s`. */
+const VARIABLE = /\$?\{[^{}/]*\}|\$[\p{L}\p{N}_:]+|%[\p{L}\p{N}_]+%|%(?:\([^()/]*\))?[a-z]/giu
+/** Whether a file a command names in the 작업실 may be one of 자비수's own settings there. */
+export const settings = (file: string) => OWN.test(plain(file).replace(VARIABLE, ""))
 
 /** The same, and whatever else in a 작업실 tells the AI how to work or Git what to run, as Python reads it too. */
 export const STEERS = String.raw`${START}(?:${FILES}|\.(?:opencode|claude|agents)${END}(?:/|$)|agents\.md${END}$|\.git${END}(?:$|/config|/hooks))`

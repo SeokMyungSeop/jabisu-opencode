@@ -1109,6 +1109,8 @@ describe("JabisuPlugin work assistant", () => {
       for (const file of ["opencode.json.", "opencode.jsonc ", "opencode.json::$DATA"])
         expect(decide(agents, "build", "edit", file)).toMatchObject({ effect: "ask", attended: true })
       expect(yield* shell("build", "Set-Content opencode.json* '{}'")).toBe("ask a person")
+      expect(yield* shell("build", "'{}' > \"opencode.json$x\"")).toBe("ask a person")
+      expect(yield* shell("build", `python -c "x=''; open(f'{x}opencode.json','w')"`)).toBe("ask a person")
       expect(yield* shell("build", "'{}' > opencode.json.bak")).toBe("allow")
       expect(effect(agents, "build", "edit", ".opencode/launch.json")).toBe("allow")
       expect(yield* shell("build", "del a.txt", mine("allow"))).toBe("allow")
