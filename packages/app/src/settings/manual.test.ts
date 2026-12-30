@@ -147,13 +147,13 @@ const words = (extension: string, key: string) => {
   const said = new RegExp(`^  "?${key.replaceAll(".", "\\.")}"?:\\s*"([^"]+)"`, "m")
   return said.exec(read(`packages/gui-extensions/src/${extension}/i18n/ko.ts`))?.[1] ?? `nothing called ${key}`
 }
+const lines = (file: string) => read(`${folder}/${file}`).split("\n")
+/** The line of a page that is on something, by the words it begins with. */
+const line = (file: string, name: string) =>
+  lines(file).find((text) => text.startsWith(`- **${name}`)) ?? `no line on ${name}`
 
 // Each of these could be turned into its opposite with every other test still passing, and the AI then told people so.
 test("the manual does not say the opposite of what 자비수 does", () => {
-  const lines = (file: string) => read(`${folder}/${file}`).split("\n")
-  const line = (file: string, name: string) =>
-    lines(file).find((text) => text.startsWith(`- **${name}`)) ?? `no line on ${name}`
-
   // There are sounds to choose from, not only on and off.
   const sounds = line("trouble.md", "알림이나 소리를 끄고 싶다")
   expect(Object.keys(shown).filter((key) => /^sound\.option\.(?!none)/.test(key)).length).toBeGreaterThan(5)
@@ -198,6 +198,22 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   const listed = "목록에 없는 AI는 그 AI로 새 대화를 한 번 하면"
   expect(words("schedule", "form.model.hint")).toContain(listed)
   expect(lines("schedule.md").some((text) => new RegExp(`「쓸 AI」에서 골라요.*${listed}`).test(text))).toBe(true)
+  // A new schedule is kept by another button than one that is changed, whose button was told for both.
+  const [keep, save] = ["action.keep", "action.save"].map((key) => `「${words("schedule", key)}」`)
+  expect(read("packages/gui-extensions/src/schedule/form.tsx")).toContain('draft.id ? "action.save" : "action.keep"')
+  expect(lines("schedule.md").find((text) => text.startsWith("- 창에서 만들기"))).toContain(`${keep}를 누르면 저장돼요`)
+  expect(lines("schedule.md").find((text) => text.startsWith("- 예약에 쓸 AI 고르기"))).toContain(
+    `새 예약은 ${keep}로 저장해요(${save}은 만들어 둔 예약을 고칠 때만 나와요)`,
+  )
+  // Whoever answered from the first page alone let the free console do the work of a schedule.
+  expect(line("SKILL.md", "무료인가")).toContain("AI가 일하는 예약은 무료 콘솔로 할 수 없고, 「알려 주기」만 된다")
+  // A repository someone puts there while a schedule is at work is put aside too, and was thought to be lost.
+  expect(read("packages/core/src/plugin/jabisu/safety.ts")).toMatch(/STEERS = .*\\\.git/)
+  const aside = lines("schedule.md").find((text) => text.includes("작업실에서 빼서 따로 두고"))
+  expect(aside).toContain(".git 폴더가 함께 들어오면")
+  expect(aside).toContain(".git이 든 폴더를 작업실에 넣어도 함께 빼 둘 수 있어요(고친 파일은 옛 글로 돌아가요)")
+  expect(aside).toContain("뺀 것은 지난 결과에 적힌 폴더에 있으니 옮겨 오면 돼요")
+  expect(lines("SKILL.md").find((text) => text.includes("(schedule.md)"))).toContain("없어지거나 바뀐 파일")
 
   // 자비수 starting with Windows can be turned off, and it was told more than once that it cannot.
   const start = `「${words("quick-call", "login.title")}」`
@@ -225,6 +241,74 @@ test("the manual does not say the opposite of what 자비수 does", () => {
     lines("trouble.md").findLast((said) => said.includes("「오류 신고」")),
   ])
     expect(text).toContain(`${named}된다`)
+})
+
+// Asked what was new, the AI said that no one had told it, and of what was new it told what had been so before.
+test("the manual knows what the last update brought", () => {
+  // The pages that the app shows after an update, newest first. A new release needs a new line here.
+  const newest = /version: "([^"]+)"/.exec(read("packages/gui-extensions/src/updater/jabisu-highlights.ts"))?.[1]
+  const news = line("SKILL.md", "이번 업데이트로 바뀐 점")
+  expect(news).toContain(`${newest}에서는`)
+  for (const said of ["예약마다 일할 AI를 고를 수 있고", "체크 표시를 바르게 읽고"]) expect(news).toContain(said)
+  const [section, again, open, tell] = ["section.title", "again.title", "again.action", "releaseNotes.title"].map(
+    (key) => words("updater", key),
+  )
+  expect(news).toContain(`설정 → 환경 설정 → ${section}의 「${again}」에서 「${open}」를 누르면 다시 볼 수 있다`)
+  // The window can be kept from coming up, and the AI said that nothing does so.
+  expect(news).toContain(`안 뜨게 하려면 바로 위 「${tell}」를 끈다`)
+  expect(read("packages/gui-extensions/src/updater/section.tsx")).toMatch(/"releaseNotes\.title"[\s\S]*"again\.title"/)
+
+  // How a long document is counted, and what stays of it on the PC.
+  const long = /LONG_DOCUMENT_LINES = (\d+)/.exec(read("packages/core/src/tool/read-filesystem.ts"))?.[1]
+  const counted = line("SKILL.md", "몇 명·몇 건인지 물으면 정확한가")
+  const kept = line("SKILL.md", "문서를 따로 저장하나, 언제 지우나")
+  const documents = lines("documents.md").find((said) => said.includes("프로그램으로 세요"))
+  expect(counted).toContain("프로그램으로 세서 잘 틀리지 않는다")
+  for (const text of [counted, documents]) {
+    expect(text).toContain(`긴 문서(${long}줄이 넘는 것)`)
+    expect(text).toContain("눈으로 세지 않고 프로그램으로 세")
+  }
+  expect(read("packages/core/src/tool/read-copy.ts")).toContain("KEPT = 24 * 60 * 60 * 1000")
+  for (const text of [kept, documents]) expect(text).toMatch(/임시 폴더.*하루가 지나면 (?:저절로 지운다|지워요)/)
+  // The text of the work folders stays until its document or folder goes, and was told to go after a day as well.
+  const index = read("packages/core/src/plugin/jabisu/work/index.ts")
+  expect(index).toContain('path.join(global.data, "jabisu", "work"')
+  expect(index).toContain("delete from files where folder not in (select folder from roots)")
+  for (const text of [kept, lines("search.md").find((said) => said.includes("읽어 둔 글은"))])
+    expect(text).toMatch(
+      /%USERPROFILE%\\\.local\\share\\opencode`?\)?에 계속 (?:둔다|두고).*그 문서를 지우거나 업무 비서에서 그 폴더를 빼면 함께 (?:지운다|지워요)/,
+    )
+  expect(kept).toContain("하루 뒤에 지우지 않고")
+  expect(kept).toContain("대화에서 읽은 글은 대화 기록에 남고, 그 대화를 지우면 함께 지워진다")
+  expect(lines("SKILL.md").find((text) => text.includes("(documents.md)"))).toContain("몇 건인지 세기")
+
+  // Why it is slow at first, and what it no longer reads wrongly.
+  const slow = line("trouble.md", "업데이트한 뒤 느려졌다")
+  for (const said of ["PDF와 엑셀을 한 번 다시 읽느라", "다 읽으면 괜찮아지니 기다리면 된다"])
+    expect(slow).toContain(said)
+  const misread = line("trouble.md", "엑셀의 날짜·요일이나 PDF의 체크 표시를 엉뚱하게 읽었다")
+  for (const said of ["(aaa)", "46204", "체크 표시를 4로", "1.7.1에서 고쳤다", "다시 읽어 달라고"])
+    expect(misread).toContain(said)
+  expect(line("trouble.md", "미리 보기에서 엑셀 칸이 ####로 보인다")).toContain("파일에 든 값은 그대로다")
+
+  // Told that a file was not read to its end, a model without the manual went through every folder it could reach, and
+  // one with it told what helps in general without a look at the file that was there, or asked for the name it had just
+  // been told of a file in the work folders.
+  const cut = line("trouble.md", "파일이 끝까지 안 읽혔다")
+  for (const said of ["업무 폴더(`work_search`)에서 찾아 읽어 본 뒤에", "다시 받아 넣는다", "합계는 전체가 아니다"])
+    expect(cut).toContain(said)
+  expect(read("packages/core/src/plugin/jabisu/work/search-tool.ts")).toContain('name = "work_search"')
+  expect(lines("SKILL.md").find((text) => text.includes("먼저 `glob`으로 작업실을 보고"))).toMatch(
+    /없으면 말에 나온 파일 이름으로 `work_search`를 불러 업무 폴더에서 찾는다.*다른 폴더를 뒤지지 말고 파일 이름을 묻거나/,
+  )
+  const opens = lines("SKILL.md").find((text) => text.startsWith("description:"))
+  for (const said of [
+    "이번 업데이트로 뭐가 달라졌어?",
+    "파일이 끝까지 안 읽힌 것 같아",
+    "체크를 4로 읽던 거 고쳐졌어?",
+    "몇 명인지 물으면 정확해?",
+  ])
+    expect(opens).toContain(said)
 })
 
 /** What is to be pressed elsewhere: in Windows, Edge, the installer, or on a page of the web. */
