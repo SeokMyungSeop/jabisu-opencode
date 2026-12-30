@@ -15,7 +15,7 @@ import { ScheduleAlone } from "./alone.js"
 import { ScheduleBrought } from "./brought.js"
 import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
-import { BRINGS, CHANGES, ELSEWHERE, unknown } from "./powershell.js"
+import { BRINGS, CHANGES, ELSEWHERE, FINAL, unknown } from "./powershell.js"
 import { ScheduleRunner } from "./runner.js"
 
 // What holds for a conversation a schedule began, and for the helpers it hands work to: it is told that no one may be
@@ -49,13 +49,13 @@ const BEGINS = new Set(["shell", "edit"])
 const LASTS = new Set(["shell", "subagent"])
 
 // Why a file is not written to unasked.
-const OUTSIDE = "작업실 밖의 파일을 고치려고 해요."
-const JOINED = "작업실에서 다른 곳으로 이어진 폴더나 파일을 고치려고 해요."
+const OUTSIDE = `작업실 밖의 파일을 고치려고 해요. ${FINAL}`
+const JOINED = `작업실에서 다른 곳으로 이어진 폴더나 파일을 고치려고 해요. ${FINAL}`
 const UNTOLD = "어디에 있는지 확인할 수 없는 파일을 고치려고 해요."
 const SETTINGS = "AI가 어떻게 일할지 정하는 설정 파일을 고치려고 해요."
 const PROGRAMS = `프로그램이 쓰는 폴더(${[...ScheduleAlone.UNKEPT].join(", ")})의 파일을 고치려고 해요.`
 const LOST = "고치기 전 모습을 남기지 못한 파일을 고치려고 해요. 고치면 되돌릴 수 없어요."
-const LEADS = "작업실에 다른 곳으로 이어진 폴더가 있어서, 작업실 밖의 파일까지 고칠 수 있는 명령이에요."
+const LEADS = `작업실에 다른 곳으로 이어진 폴더가 있어서, 작업실 밖의 파일까지 고칠 수 있는 명령이에요. ${FINAL}`
 const STEERED =
   "작업실에 AI가 어떻게 일할지 정하는 파일(AGENTS.md 등)이 있어서, 그 파일까지 함께 고칠 수 있는 명령이에요."
 const REMOVES = "파일을 지우거나 옮기려고 해요."

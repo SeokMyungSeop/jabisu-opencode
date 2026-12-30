@@ -347,6 +347,18 @@ story("keeps a schedule's name and when it runs to be read in a narrow window", 
     ).toBe(true)
   expect((await box(name)).width).toBeGreaterThan(140)
   expect((await box(first)).y).toBeGreaterThanOrEqual((await box(name)).y + (await box(name)).height)
+  // Each button of what was done holds its own words, of which those that take back files are the longest.
+  const buttons = detail.locator('[data-slot="schedule-run"]').getByRole("button")
+  await expect(buttons.filter({ hasText: "바꾼 파일 되돌리기 (2)" })).toHaveCount(1)
+  for (const button of await buttons.all())
+    expect(
+      await button.evaluate((item) => {
+        const range = document.createRange()
+        range.selectNodeContents(item)
+        const [words, edge] = [range.getBoundingClientRect(), item.getBoundingClientRect()]
+        return [words.top >= edge.top, words.bottom <= edge.bottom, words.left >= edge.left, words.right <= edge.right]
+      }),
+    ).toEqual([true, true, true, true])
 })
 
 story("makes a schedule from a template, and changes one", async ({ page }) => {

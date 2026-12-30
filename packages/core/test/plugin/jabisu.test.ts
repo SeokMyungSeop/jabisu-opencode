@@ -1391,9 +1391,10 @@ describe("JabisuPlugin work assistant", () => {
       const guide = skills.find((item) => String(item.id) === "jabisu-guide")?.description
       expect(guide).toContain("먼저 읽는 설명서")
       // Asked in these words, a cheap model did not open the manual and answered of housekeeping or of handing work over.
-      for (const words of ["이번 달에 얼마 썼어?", "이 PC 후임한테 넘겨야 해", "방화벽이 막아", "잘못 보냈어, 취소돼?"])
-        expect(guide).toContain(words)
-      expect(answer?.content).toContain("이 컴퓨터 후임한테 넘겨야 돼")
+      // Both texts go with every conversation, so each stands in one of them.
+      for (const words of ["방화벽이 막아", "잘못 보냈어, 취소돼?"]) expect(guide).toContain(words)
+      for (const words of ["이번 달에 얼마 썼어?", "이 컴퓨터 후임한테 넘겨야 돼"])
+        expect(answer?.content).toContain(words)
       // Of these it does not say 「자비수」, and a model answered from what it knew of other programs.
       const unnamed = answer?.content.split("\n").find((line: string) => line.includes("「자비수」라는 말이 없어도"))
       expect(unnamed).toContain("이 프로그램 이야기면 그렇게 한다")

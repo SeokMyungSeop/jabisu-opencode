@@ -91,7 +91,8 @@ it.live("tells with the manual what this person's 자비수 is like", () =>
     })
     const store = ScheduleStore.open(global)!
     const when = { type: "days", days: ["월"], times: ["09:00"] } as const
-    const [kept, , over] = ["일지", "브리핑", "한 번 하고 끝난 것"].map((name) =>
+    // More at work than stopped, or it could be told of the others and no one would notice.
+    const [kept, , , over] = ["일지", "브리핑", "주간 보고", "한 번 하고 끝난 것"].map((name) =>
       store.add({ name, kind: "work", when, text: "써 줘", directory: global.home, services: [] }, Date.now()),
     )
     store.change(kept!.id, { status: "paused" }, Date.now())
@@ -107,7 +108,7 @@ it.live("tells with the manual what this person's 자비수 is like", () =>
     expect(state).toContain("받은 파일 폴더: D:\\받은 파일\n")
     expect(state).toContain("업무 저장 폴더: 정하지 않음\n")
     expect(state).toContain("두 폴더를 정하고 바꾸는 곳: 설정 → 환경 설정 → 업무 비서\n")
-    expect(state).toContain("만들어 둔 예약: 2개 (그 가운데 멈춰 둔 것 1개)")
+    expect(state).toContain("만들어 둔 예약: 3개 (그 가운데 멈춰 둔 것 1개)")
     expect(state).toContain("데이터베이스를 뒤지지 않는다")
 
     // It comes with nothing else, so other conversations cost no more.

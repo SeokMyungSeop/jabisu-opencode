@@ -57,7 +57,9 @@ export const INTERNET = "인터넷으로 내보내거나 받아 올 수 있는 �
 /** Some of it only looks; which does goes by more than its first word. */
 export const GIT = "Git 명령이에요. 저장 기록을 바꾸거나 인터넷으로 내보낼 수 있어요."
 export const ELSEWHERE = "다른 컴퓨터의 폴더를 여는 명령이에요."
-export const CHANGES = "파일을 지우거나 옮기거나, 작업실 밖의 파일을 고치는 명령이에요."
+/** Nothing is kept of what is elsewhere, so the person is told so before letting it be changed. */
+export const FINAL = "작업실 밖에 있던 파일은 고치거나 지우면 되돌릴 수 없어요."
+export const CHANGES = `파일을 지우거나 옮기거나, 작업실 밖의 파일을 고치는 명령이에요. ${FINAL}`
 export const BRINGS =
   "AI나 프로그램이 할 일을 정하는 파일(AGENTS.md, opencode.json, .git 등)까지 함께 들여올 수 있는 명령이에요."
 /** Names the piece that is not known, or the command it stands in when the piece is only a sign or two. */

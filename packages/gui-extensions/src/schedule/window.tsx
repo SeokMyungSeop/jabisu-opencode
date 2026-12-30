@@ -409,6 +409,8 @@ function RunRow(props: {
               type="button"
               size="small"
               variant="ghost"
+              // The longest of these, which a narrow window has no room for in one line.
+              class="h-auto min-h-[24px] break-keep py-0.5 text-start"
               title={props.run.changed.join("\n")}
               disabled={props.window.busy}
               onClick={() => props.window.restore(props.run)}
