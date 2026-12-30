@@ -153,7 +153,7 @@ export default function WorkSection() {
                         disabled={save.isPending}
                         onClick={() => add("received", candidate.path)}
                       >
-                        {ctx.t("found.add", { name: ctx.t(`kind.${candidate.kind}`, { name: tail(candidate.path) }) })}
+                        {ctx.t("found.add", { name: ctx.t(`kind.${candidate.kind}`, { name: called(candidate.path) }) })}
                       </Button>
                     )}
                   </For>
@@ -181,6 +181,9 @@ export default function WorkSection() {
     </div>
   )
 }
+
+// A messenger's folder has the same name in the Documents that OneDrive moved as in the one it was moved from.
+const called = (path: string) => (/[\\/]OneDrive[^\\/]*[\\/]/i.test(path) ? `${tail(path)} · OneDrive` : tail(path))
 
 // A folder's own name, the last part of its path.
 const tail = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder

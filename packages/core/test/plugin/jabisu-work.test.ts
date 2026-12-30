@@ -271,10 +271,26 @@ describe("WorkSettings", () => {
         { folder: downloads, role: "received" },
         { folder: work, role: "saved" },
       ])
-      expect((yield* WorkSettings.candidates(deps)).map((item) => [path.basename(item.path), item.kind])).toEqual([
+      const offered = (env: NodeJS.ProcessEnv) =>
+        WorkSettings.candidates(deps, env).pipe(
+          Effect.map((items) =>
+            items.map((item) => [path.relative(home, item.path).replaceAll("\\", "/"), item.kind] as const),
+          ),
+        )
+      expect(yield* offered({})).toEqual([
         ["Downloads", "downloads"],
-        ["세종 메신저 받은 파일", "messenger"],
-        ["카카오톡 받은 파일", "messenger"],
+        ["Documents/세종 메신저 받은 파일", "messenger"],
+        ["Documents/카카오톡 받은 파일", "messenger"],
+      ])
+
+      // OneDrive has moved Documents into its own folder, where a messenger saves from then on.
+      const cloud = path.join(home, "OneDrive")
+      yield* Effect.promise(() => fs.mkdir(path.join(cloud, "문서", "카카오톡 받은 파일"), { recursive: true }))
+      expect(yield* offered({ OneDrive: cloud, OneDriveConsumer: cloud })).toEqual([
+        ["Downloads", "downloads"],
+        ["Documents/세종 메신저 받은 파일", "messenger"],
+        ["Documents/카카오톡 받은 파일", "messenger"],
+        ["OneDrive/문서/카카오톡 받은 파일", "messenger"],
       ])
     }),
   )

@@ -74,13 +74,32 @@ export const roots = Effect.fn("WorkSettings.roots")(function* (deps: Dependenci
 // 카카오톡 받은 파일; the user can move it, so any folder there with that name is offered.
 const RECEIVED = /받은\s*파일/
 
+/**
+ * Where a person's Documents may be. OneDrive, once it backs that folder up, moves it into its own, where Windows has it
+ * in the person's language; what programs saved before the move may still be in the old one.
+ */
+const documents = (home: string, env: NodeJS.ProcessEnv) => [
+  path.join(home, "Documents"),
+  ...[...new Set([env.OneDriveCommercial, env.OneDriveConsumer, env.OneDrive])].flatMap((folder) =>
+    folder ? [path.join(folder, "문서"), path.join(folder, "Documents")] : [],
+  ),
+]
+
 /** Received-file folders on this PC the app offers to add: the downloads folder and messenger folders. */
-export const candidates = Effect.fn("WorkSettings.candidates")(function* (deps: Dependencies) {
-  const documents = path.join(deps.global.home, "Documents")
-  const entries = yield* deps.fs.readDirectoryEntries(documents).pipe(Effect.orElseSucceed(() => []))
-  const received = entries
-    .filter((entry) => entry.type === "directory" && RECEIVED.test(entry.name))
-    .map((entry) => ({ path: path.join(documents, entry.name), kind: "messenger" as const }))
+export const candidates = Effect.fn("WorkSettings.candidates")(function* (
+  deps: Dependencies,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const received = (yield* Effect.forEach(documents(deps.global.home, env), (folder) =>
+    deps.fs.readDirectoryEntries(folder).pipe(
+      Effect.orElseSucceed(() => []),
+      Effect.map((entries) =>
+        entries
+          .filter((entry) => entry.type === "directory" && RECEIVED.test(entry.name))
+          .map((entry) => ({ path: path.join(folder, entry.name), kind: "messenger" as const })),
+      ),
+    ),
+  )).flat()
   const downloads = path.join(deps.global.home, "Downloads")
   const hasDownloads = yield* deps.fs.isDir(downloads)
 
