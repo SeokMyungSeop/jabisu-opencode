@@ -248,36 +248,44 @@ function Detail(props: {
 
   return (
     <div class="flex min-h-0 min-w-0 flex-col gap-3" data-slot="schedule-detail">
+      {/* The buttons go to a line of their own where they would leave the name no room. */}
       <div class="flex flex-wrap items-center gap-2">
-        <span class="min-w-0 flex-1 truncate text-16-medium text-text-strong">{props.item.name}</span>
-        <Show
-          when={run()}
-          fallback={
-            <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("now")}>
-              {t("action.now")}
-            </Button>
-          }
+        <span
+          class="line-clamp-2 min-w-0 flex-[1_1_180px] break-words text-16-medium text-text-strong"
+          title={props.item.name}
         >
-          <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("stop")}>
-            {t("action.stop")}
-          </Button>
-        </Show>
-        <Show when={props.item.status !== "done"}>
-          <Button
-            type="button"
-            variant="neutral"
-            disabled={props.window.busy}
-            onClick={() => act(props.item.status === "active" ? "pause" : "resume")}
+          {props.item.name}
+        </span>
+        <div class="flex flex-wrap gap-2">
+          <Show
+            when={run()}
+            fallback={
+              <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("now")}>
+                {t("action.now")}
+              </Button>
+            }
           >
-            {t(props.item.status === "active" ? "action.pause" : "action.resume")}
+            <Button type="button" variant="neutral" disabled={props.window.busy} onClick={() => act("stop")}>
+              {t("action.stop")}
+            </Button>
+          </Show>
+          <Show when={props.item.status !== "done"}>
+            <Button
+              type="button"
+              variant="neutral"
+              disabled={props.window.busy}
+              onClick={() => act(props.item.status === "active" ? "pause" : "resume")}
+            >
+              {t(props.item.status === "active" ? "action.pause" : "action.resume")}
+            </Button>
+          </Show>
+          <Button type="button" variant="neutral" onClick={() => props.onEdit()}>
+            {t("action.edit")}
           </Button>
-        </Show>
-        <Button type="button" variant="neutral" onClick={() => props.onEdit()}>
-          {t("action.edit")}
-        </Button>
-        <Button type="button" variant="ghost" onClick={() => props.setRemoving(true)}>
-          {t("action.remove")}
-        </Button>
+          <Button type="button" variant="ghost" onClick={() => props.setRemoving(true)}>
+            {t("action.remove")}
+          </Button>
+        </div>
       </div>
       <Show when={props.removing}>
         <Note
@@ -302,7 +310,7 @@ function Detail(props: {
       </Show>
       <Show when={props.item.reason}>{(reason) => <Note title={t("status.paused")} text={reason()} />}</Show>
       <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pe-1">
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-13-regular">
+        <dl class="grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-4 gap-y-1 break-keep text-13-regular">
           <Line name={t("detail.when")}>{props.item.says}</Line>
           <Show when={props.item.status === "active" && props.item.due}>
             {(due) => <Line name={t("detail.next")}>{say(due())}</Line>}
@@ -417,7 +425,7 @@ function Line(props: { name: string; title?: string; children: JSX.Element }) {
   return (
     <>
       <dt class="text-text-weak">{props.name}</dt>
-      <dd class="min-w-0 truncate text-text-base" title={props.title}>
+      <dd class="min-w-0 break-words text-text-base" title={props.title}>
         {props.children}
       </dd>
     </>
