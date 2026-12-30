@@ -343,6 +343,7 @@ type SheetPart = {
 
 async function sheet(bytes: Uint8Array) {
   const { CFB, read, utils } = await import("xlsx")
+  const { NumberFormat } = await import("./number-format.js")
   const archive = startsWith(bytes, ZIP_MAGIC) ? zip(bytes, MAX_SHEET_BYTES) : undefined
   const old = startsWith(bytes, COMPOUND_MAGIC) ? compound(bytes) : undefined
   // An old workbook is a stream in its container, which SheetJS takes as it is. One saved for Excel 95 and 97 both has
@@ -373,6 +374,9 @@ async function sheet(bytes: Uint8Array) {
       // Of a list of texts that lost its end SheetJS takes none, and a cell that names one it has not fails the sheet.
       if (archive.torn.get(SHEET_TEXTS) === "cut")
         parts.set(SHEET_TEXTS, new TextEncoder().encode(soundTexts(UTF8.decode(parts.get(SHEET_TEXTS)))))
+      const styles = UTF8.decode(parts.get(SHEET_STYLES))
+      const numbered = NumberFormat.numbered(styles).styles
+      if (numbered !== styles) parts.set(SHEET_STYLES, new TextEncoder().encode(numbered))
       const strings = torn.length ? parts.get(SHEET_TEXTS) : undefined
       const texts = strings && closed(strings) ? (UTF8.decode(strings).match(/<(?:\w+:)?si[\s/>]/g)?.length ?? 0) : 0
       for (const name of torn) {
@@ -400,6 +404,7 @@ async function sheet(bytes: Uint8Array) {
     return new Uint8Array(CFB.write(container, { type: "buffer" }))
   }
   const open = async (lost: readonly string[]): Promise<{ workbook: WorkBook; damaged: boolean }> => {
+    if (book) NumberFormat.load()
     const content = book ?? (await packed(lost))
     // Of a Buffer, where there is one, SheetJS makes text with half the memory.
     const source =
@@ -409,9 +414,8 @@ async function sheet(bytes: Uint8Array) {
         read(source, {
           type: book ? "buffer" : "array",
           dense: true,
-          // Number format 14 is the reader's locale short date, which SheetJS would print as US m/d/yy.
-          dateNF: "yyyy-mm-dd",
           cellFormula: false,
+          cellNF: true,
           cellHTML: false,
           bookVBA: false,
         }),
@@ -430,8 +434,17 @@ async function sheet(bytes: Uint8Array) {
   // A workbook has a sheet at the least, so one without any is not empty but has lost the list of them.
   if (!workbook.SheetNames.length) throw ruined()
   let far = false
-  const said = (cell: SheetCell | undefined) =>
-    cell === undefined || cell.v === undefined || cell.v === null ? "" : say(cell.w ?? utils.format_cell(cell))
+  const date1904 = !!workbook.Workbook?.WBProps?.date1904
+  const said = (cell: SheetCell | undefined) => {
+    if (cell === undefined || cell.v === undefined || cell.v === null) return ""
+    const { t: type, v: value } = cell
+    const code = say(String(cell.z ?? "General"))
+    if (type === "n" && typeof value === "number" && (!cell.w || NumberFormat.misread(code)))
+      return NumberFormat.write(code, value, date1904) ?? NumberFormat.write("General", value) ?? String(value)
+    if (type === "s" && typeof value === "string" && NumberFormat.misread(code))
+      return NumberFormat.write(code, say(value)) ?? say(value)
+    return say(cell.w ?? utils.format_cell(cell))
+  }
   const sheets = workbook.SheetNames.map((name, index) => {
     const content: WorkSheet | undefined = workbook.Sheets[name]
     const link = (workbook.Workbook?.Sheets?.[index] as { readonly id?: string } | undefined)?.id
@@ -2202,6 +2215,60 @@ function store(parts: ReadonlyMap<string, Uint8Array>) {
   data.setUint16(entry + 10, files.length, true)
   data.setUint32(entry + 12, listed, true)
   data.setUint32(entry + 16, at, true)
+  return output
+}
+
+/**
+ * A workbook that gives every number format in use its code, for a reader that knows few of those Excel has ready, and
+ * these codes. One that is no sound archive stays as it is.
+ */
+export async function withFormats(bytes: Uint8Array) {
+  const { NumberFormat } = await import("./number-format.js")
+  const archive = zip(bytes)
+  for await (const [name, content] of archive.parts(/^xl\/styles\.xml$/)) {
+    const text = UTF8.decode(content)
+    const { styles, codes } = NumberFormat.numbered(text)
+    const output = styles === text || archive.damaged() ? undefined : replaced(bytes, name, styles)
+    return { bytes: output ?? bytes, codes }
+  }
+  return { bytes, codes: [] }
+}
+
+/** An archive with one part written anew and the others packed as they are; nothing for one past 4 GiB. */
+function replaced(bytes: Uint8Array, name: string, text: string) {
+  const data = view(bytes)
+  let end = bytes.length - 22
+  while (end >= 0 && data.getUint32(end, true) !== ZIP_END) end--
+  if (end < 0) return
+  const [size, start] = [data.getUint32(end + 12, true), data.getUint32(end + 16, true)]
+  if (start + size > end || data.getUint32(start, true) !== ZIP_LISTED) return
+  const [letters, content] = [new TextEncoder().encode(name), new TextEncoder().encode(text)]
+  const list = start + 30 + letters.length + content.length
+  const output = new Uint8Array(list + size + 22)
+  // The part goes where the list of parts was, and the list after it. What was there before is in no list any more.
+  output.set(bytes.subarray(0, start))
+  output.set(letters, start + 30)
+  output.set(content, start + 30 + letters.length)
+  output.set(bytes.subarray(start, start + size), list)
+  output.set(bytes.subarray(end, end + 20), list + size)
+  const written = view(output)
+  written.setUint32(list + size + 16, list, true)
+  let entry = list
+  while (UTF8.decode(output.subarray(entry + 46, entry + 46 + written.getUint16(entry + 28, true))) !== name) {
+    entry += [28, 30, 32].reduce((total, place) => total + written.getUint16(entry + place, true), 46)
+    if (entry + 46 > list + size) return
+  }
+  written.setUint32(entry + 42, start, true)
+  written.setUint32(start, ZIP_PART, true)
+  written.setUint16(start + 4, 20, true)
+  written.setUint16(start + 26, letters.length, true)
+  // The flags and how it is packed, both none, then the check and the sizes, stand in this order in both.
+  for (const place of [entry + 8, start + 6]) {
+    written.setUint32(place, 0, true)
+    written.setUint32(place + 8, crc32(content), true)
+    written.setUint32(place + 12, content.length, true)
+    written.setUint32(place + 16, content.length, true)
+  }
   return output
 }
 

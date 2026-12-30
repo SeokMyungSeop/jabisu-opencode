@@ -1,6 +1,5 @@
 import {
   initWasm,
-  openWorkbook,
   toTsv,
   type SheetInfo,
   type WorkbookHandle,
@@ -9,6 +8,7 @@ import {
 } from "@betteroffice/xlsx"
 import type { CellRange } from "@betteroffice/xlsx/headless"
 import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells"
+import { address, openBook, rewrittenTexts, type Book } from "./sheet-formats"
 import { drawFrame, paintFrame } from "./sheet-frame"
 import { frozenSize } from "./sheet-paint"
 import type { SheetLayout, SheetMethods } from "./sheet-protocol"
@@ -18,8 +18,7 @@ import { serveWorker, Transfer } from "./worker-rpc"
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
 // window terminates the worker when the workbook closes, which is the only way the engine's memory is given back.
 
-type Opened = {
-  readonly workbook: WorkbookHandle
+type Opened = Book & {
   /** The active sheet's metadata; the engine draws only the active sheet. */
   info: SheetInfo
   /** Where each sheet's last cell ends, by sheet and frozen panes' size; measured once, as it costs a frame. */
@@ -39,10 +38,11 @@ serveWorker<SheetMethods>({
 
     await initWasm()
 
-    const workbook = openWorkbook(new Uint8Array(input.bytes))
+    const book = await openBook(new Uint8Array(input.bytes))
+    const workbook = book.workbook
     const info = workbook.sheetInfo()
 
-    state.opened = { workbook, info, ends: new Map(), surface: new OffscreenCanvas(1, 1) }
+    state.opened = { ...book, info, ends: new Map(), surface: new OffscreenCanvas(1, 1) }
 
     const { tabs, hidden } = sheetTabs(workbook, info)
     // A workbook saved on a hidden sheet opens on the first visible one, as Excel does.
@@ -68,7 +68,7 @@ serveWorker<SheetMethods>({
     const opened = active(input.sheet)
     const frozen = { rows: opened.info.frozenRows, cols: opened.info.frozenCols }
     const viewport = { x: input.x, y: input.y, width: input.width, height: input.height }
-    const drawn = drawFrame({ workbook: opened.workbook, sheet: input.sheet }, viewport, frozen, input.wider)
+    const drawn = drawFrame({ ...opened, sheet: input.sheet }, viewport, frozen, input.wider)
 
     if (!drawn) return undefined
 
@@ -229,7 +229,7 @@ function measureEnd(
   }
 }
 
-/** The cells of a range on a sheet as the engine reads them, row by row; undefined when it cannot. */
+/** The cells of a range on a sheet as they show, row by row; undefined when the engine cannot read them. */
 function read(opened: Opened, sheet: number, range: CellRange) {
   const target: XlsxRangeTarget = {
     sheetId: opened.info.sheetIds[sheet],
@@ -238,7 +238,16 @@ function read(opened: Opened, sheet: number, range: CellRange) {
 
   const result = attempt(() => opened.workbook.readCells({ ranges: [target] }))
 
-  return result?.ok ? result.ranges[0]?.cells : undefined
+  if (!result?.ok) return undefined
+
+  const texts = rewrittenTexts(opened, sheet, range)
+
+  return result.ranges[0]?.cells.map((row, y) =>
+    row.map((cell, x) => ({
+      ...cell,
+      displayText: texts.get(address(range.top + y, range.left + x)) ?? cell.displayText,
+    })),
+  )
 }
 
 /**

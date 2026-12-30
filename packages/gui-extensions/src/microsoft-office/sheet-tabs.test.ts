@@ -4,7 +4,7 @@ import { openFixture } from "./workbook.fixture"
 
 test("lists the sheets shown and counts the hidden ones", async () => {
   const open = async (sheets: Parameters<typeof openFixture>[0]) => {
-    const workbook = await openFixture(sheets)
+    const { workbook } = await openFixture(sheets)
 
     return sheetTabs(workbook, workbook.sheetInfo())
   }

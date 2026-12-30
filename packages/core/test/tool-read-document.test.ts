@@ -698,6 +698,99 @@ describe("ReadTool documents", () => {
     )
   })
 
+  test("writes the numbers of every sheet as Excel in Korean shows them, in new workbooks and old, from 1900 or 1904", async () => {
+    const formats: readonly (readonly [code: string, value: number | string, text: string])[] = [
+      ["yyyy-mm-dd(aaa)", 46204, "2026-07-01(수)"],
+      ["yyyy. m. d.", 46204, "2026. 7. 1."],
+      ["[$-412]AM/PM h:mm", 46204.6, "오후 2:24"],
+      ["m/d/yy", 46204, "2026-07-01"],
+      ["m/d/yy h:mm", 46204.6, "2026-07-01 14:24"],
+      ["0건", 12, "12건"],
+      ["@님", "홍길동", "홍길동님"],
+      // As they were read before: right by SheetJS, hidden on purpose, and a number that is no date, which was left out.
+      ["0.0%", 0.352, "35.2%"],
+      ["yyyy\\-mm\\-dd", 46204, "2026-07-01"],
+      [";;;", 12, ""],
+      ["yyyy.mm.dd", 20260701, "20260701"],
+      ["yyyy-mm-dd", 20260701, "20260701"],
+    ]
+    const workbook = (date1904: boolean) => {
+      const sheet = utils.aoa_to_sheet([["서식", "값"]])
+      formats.forEach(([code, value], index) => {
+        const early = date1904 && typeof value === "number" && value > 1462 && value < 1e6
+        sheet[`A${index + 2}`] = { t: "s", v: `${index}번` }
+        sheet[`B${index + 2}`] = {
+          t: typeof value === "string" ? "s" : "n",
+          v: early ? value - 1462 : value,
+          z: code,
+        }
+      })
+      // What a formula that failed shows is no date.
+      sheet[`B${formats.length + 2}`] = { t: "e", v: 42, w: "#N/A", z: "yyyy.mm.dd" }
+      sheet["!ref"] = `A1:B${formats.length + 2}`
+      const made = utils.book_new()
+      utils.book_append_sheet(made, sheet, "상반기")
+      utils.book_append_sheet(made, sheet, "하반기")
+      made.Workbook = { ...made.Workbook, WBProps: { date1904 } }
+      return made
+    }
+    const rows = ["서식,값", ...formats.map(([, , text], index) => `${index}번${text && ","}${text}`), ",#N/A"].join(
+      "\n",
+    )
+
+    for (const bookType of ["xlsx", "xlsb", "biff8"] as const)
+      for (const date1904 of [false, true])
+        expect([
+          bookType,
+          date1904,
+          await DocumentText.text("sheet", write(workbook(date1904), { type: "buffer", bookType })),
+        ]).toEqual([bookType, date1904, `## 시트: 상반기\n${rows}\n\n## 시트: 하반기\n${rows}`])
+  })
+
+  test("knows the formats Excel in Korean has ready, of which a workbook gives only the numbers", async () => {
+    const texts = { 14: "2026-07-01", 31: "2026년 07월 01일", 34: "2026-07-01", 41: " 46,204 ", 3: "46,204" }
+    const entries = book({
+      예산: sheetOf(
+        `<row r="1">${Object.keys(texts)
+          .map((_, index) => `<c r="${"ABCDE"[index]}1" s="${index}"><v>46204</v></c>`)
+          .join("")}</row>`,
+      ),
+    })
+    const styled = {
+      ...entries,
+      "[Content_Types].xml": entries["[Content_Types].xml"].replace(
+        "</Types>",
+        `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+      ),
+      "xl/styles.xml": `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs>${Object.keys(
+        texts,
+      )
+        .map((number) => `<xf numFmtId="${number}"/>`)
+        .join("")}</cellXfs></styleSheet>`,
+    }
+    // The numbers stand in their order in an object.
+    const read = Object.values(texts).map((text) => (text.includes(",") ? `"${text}"` : text))
+    expect(await DocumentText.text("sheet", zip(styled))).toBe(`## 시트: 예산\n${read.join(",")}`)
+
+    // An old one, whose format 0.000 gets the number 31 in its cell's style and a number that is in no style.
+    const sheet = utils.aoa_to_sheet([[46204]])
+    sheet.A1.z = "0.000"
+    const old = utils.book_new()
+    utils.book_append_sheet(old, sheet, "예산")
+    const container = CFB.read(write(old, { type: "buffer", bookType: "biff8" }), { type: "buffer" })
+    const stream = Buffer.from(CFB.find(container, "/Workbook")!.content as Uint8Array)
+    let custom = 0
+    for (let at = 0; at + 4 <= stream.length; at += 4 + stream.readUInt16LE(at + 2)) {
+      const kind = stream.readUInt16LE(at)
+      if (kind === 0x41e && stream.subarray(at + 9, at + 19).equals(utf16("0.000"))) {
+        custom = stream.readUInt16LE(at + 4)
+        stream.writeUInt16LE(500, at + 4)
+      }
+      if (kind === 0xe0 && custom && stream.readUInt16LE(at + 6) === custom) stream.writeUInt16LE(31, at + 6)
+    }
+    expect(await DocumentText.text("sheet", compound({ Workbook: stream }))).toBe("## 시트: 예산\n2026년 07월 01일")
+  })
+
   // By its address alone, models took the comment for one on the line of that number, two rows further down.
   test("says which row of the sheet a comment is on and what that says, and which rows are left out", async () => {
     const workbook = utils.book_new()

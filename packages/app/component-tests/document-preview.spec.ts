@@ -97,3 +97,30 @@ story("says that a document with no text left is cut short or damaged", async ({
   await expect(shown.getByText("cut short or damaged", { exact: false })).toBeVisible()
   await expect(shown.getByText("Binary file", { exact: false })).toHaveCount(0)
 })
+
+story("shows the dates and amounts of a Korean workbook as Excel does", async ({ page }) => {
+  // By its address, as the file belongs to the TypeScript project of another package.
+  const fixture = new URL("../../gui-extensions/src/microsoft-office/workbook.fixture.ts", import.meta.url)
+  const { workbookBytes } = await import(fixture.href)
+
+  const formats = [
+    { number: 166, code: "yyyy-mm-dd(aaa)" },
+    { number: 167, code: "[$-412]AM/PM h:mm" },
+    { number: 14 },
+    // The style for amounts with commas, which Excel in Korean keeps under this number.
+    { number: 41, code: '_-* #,##0_-;\\-* #,##0_-;_-* "-"_-;_-@_-' },
+  ]
+
+  const cells = formats.map(
+    (_, index) => `<c r="${"ABCD"[index]}1" s="${index + 6}"><v>${index === 3 ? 1234567 : 46204.6}</v></c>`,
+  )
+
+  const shown = await show(
+    page,
+    "일정.xlsx",
+    workbookBytes([{ name: "일정", rows: `<row r="1">${cells.join("")}</row>` }], formats),
+  )
+
+  for (const text of ["2026-07-01(수)", "오후 2:24", "2026-07-01", "1,234,567"])
+    await expect(shown.getByRole("gridcell", { name: text, exact: true })).toBeAttached()
+})
