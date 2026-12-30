@@ -1,7 +1,7 @@
 export * as Jiphyeonjeon from "./jiphyeonjeon.js"
 
 import path from "path"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option } from "effect"
 import { artifactKind } from "@opencode/util/artifact"
 import { DocumentText } from "@opencode/util/document-text"
 import type { FSUtil } from "@opencode/util/fs-util"
@@ -12,17 +12,12 @@ import { DocumentExtract } from "./document-extract.js"
 // 자비수 집현전(集賢殿): a folder of sources the user asks about, like a NotebookLM notebook kept on the PC. Each one is
 // `<Documents>/자비수 집현전/<name>/` with the sources under `자료/` and an AGENTS.md that OpenCode loads as the
 // instructions of every session opened there: fixed rules for answering from the sources, then the user's own.
+// 1.7 took it off the screens and none are made any more; the ones made before still answer from their sources.
 
 export const MARKER = "<!-- jabisu:jiphyeonjeon -->"
-// Writes suggested instructions on OpenRouter in a few seconds for well under a won.
-export const SUGGEST_MODEL = "xiaomi/mimo-v2.6-flash"
 export const SOURCES = "자료"
 const HEADING = "## 지침"
 const NO_INSTRUCTIONS = "(사용자 지침 없음)"
-
-export class JiphyeonjeonError extends Schema.TaggedError<JiphyeonjeonError>()("Jiphyeonjeon.JiphyeonjeonError", {
-  reason: Schema.String,
-}) {}
 
 export interface Dependencies {
   readonly fs: FSUtil.Interface
@@ -68,18 +63,6 @@ export function instructions(text: string) {
 }
 
 export const isJiphyeonjeon = (text: string | undefined) => text?.startsWith(MARKER) === true
-
-// A 집현전 is a folder, so its name must be a valid Windows file name.
-const INVALID = /[<>:"/\\|?*\u0000-\u001f]/
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
-
-/** The trimmed name when it can name a folder, else undefined. */
-export function folderName(name: string) {
-  const trimmed = name.trim()
-  if (!trimmed || trimmed.length > 80 || trimmed.startsWith(".") || /[. ]$/.test(trimmed)) return undefined
-  if (INVALID.test(trimmed) || RESERVED.test(trimmed)) return undefined
-  return trimmed
-}
 
 const agentsFile = (directory: string) => path.join(directory, "AGENTS.md")
 
@@ -133,44 +116,6 @@ export const list = Effect.fn("Jiphyeonjeon.list")(function* (deps: Dependencies
   }
 })
 
-const existing = Effect.fn("Jiphyeonjeon.existing")(function* (deps: Dependencies, name: string) {
-  const folder = folderName(name)
-  const item = folder ? yield* describe(deps, path.join(root(deps.global), folder)) : undefined
-  if (!item) return yield* new JiphyeonjeonError({ reason: `there is no 집현전 named ${name}` })
-  return item
-})
-
-/** Makes an empty 집현전 with its sources folder and rules. */
-export const create = Effect.fn("Jiphyeonjeon.create")(function* (
-  deps: Dependencies,
-  input: { readonly name: string },
-) {
-  const name = folderName(input.name)
-  if (!name)
-    return yield* new JiphyeonjeonError({
-      reason: 'a 집현전 name must be a folder name of up to 80 characters, without \\ / : * ? " < > |',
-    })
-  const directory = path.join(root(deps.global), name)
-  if (yield* deps.fs.existsSafe(directory)) return yield* new JiphyeonjeonError({ reason: `${name} already exists` })
-  yield* Effect.all([
-    deps.fs.ensureDir(path.join(directory, SOURCES)),
-    deps.fs.writeWithDirs(agentsFile(directory), agents(name, "")),
-  ]).pipe(Effect.mapError(() => new JiphyeonjeonError({ reason: `${directory} cannot be written` })))
-  return yield* existing(deps, name)
-})
-
-/** Replaces the user's instructions, rewriting the rules above them to the current ones. */
-export const instruct = Effect.fn("Jiphyeonjeon.instruct")(function* (
-  deps: Dependencies,
-  input: { readonly name: string; readonly instructions: string },
-) {
-  const item = yield* existing(deps, input.name)
-  yield* deps.fs
-    .writeWithDirs(agentsFile(item.directory), agents(item.name, input.instructions))
-    .pipe(Effect.mapError(() => new JiphyeonjeonError({ reason: `${item.directory} cannot be written` })))
-  return yield* existing(deps, input.name)
-})
-
 const MAX_SOURCES = 1_000
 const MAX_LINE = 300
 const CACHED_TEXTS = 256
@@ -183,7 +128,7 @@ const texts = new Map<string, { readonly text: string; readonly blank: readonly 
  * recording not transcribed yet, `unsupported` a file that is neither text nor a document, and `unreadable` a document
  * that could not be converted.
  */
-export type Converted =
+type Converted =
   | { readonly status: "ready"; readonly text: string; readonly blank: readonly number[] }
   | { readonly status: "pending" | "unsupported" | "unreadable"; readonly reason: string }
 
@@ -217,31 +162,6 @@ const sourceText = Effect.fn("Jiphyeonjeon.sourceText")(function* (
   texts.set(key, { text: extracted.text, blank: extracted.blank })
   if (texts.size > CACHED_TEXTS) texts.delete(texts.keys().next().value ?? key)
   return extracted
-})
-
-/** Each source of a 집현전 with whether search can read it, for the app's list. */
-export const sources = Effect.fn("Jiphyeonjeon.sources")(function* (
-  deps: Dependencies,
-  input: { readonly name: string },
-) {
-  const item = yield* existing(deps, input.name)
-  const files = yield* sourceFiles(deps, item.directory)
-  return yield* Effect.forEach(
-    files.slice(0, MAX_SOURCES),
-    (file) =>
-      sourceText(deps, file).pipe(
-        Effect.map((result) =>
-          result.status === "ready"
-            ? {
-                path: sourcePath(item.directory, file),
-                status: result.status,
-                ...(result.blank.length ? { blank: result.blank } : {}),
-              }
-            : { path: sourcePath(item.directory, file), status: result.status, reason: result.reason },
-        ),
-      ),
-    { concurrency: 4 },
-  )
 })
 
 // Where a line sits in converted text, to cite it: the page, slide or sheet it is on, the chapter and the article or
@@ -366,69 +286,4 @@ export const search = Effect.fn("Jiphyeonjeon.search")(function* (
     ),
     unsearched: every.length - files.length,
   }
-})
-
-const DIGEST_PER_SOURCE = 700
-const DIGEST_HEADINGS = 12
-const DIGEST_TOTAL = 6_000
-
-/**
- * What the sources are about, for writing instructions: each source's name, its first headings, and its opening text.
- * Sources search cannot read yet are named with why.
- */
-export function digest(sources: ReadonlyArray<{ readonly path: string; readonly converted: Converted }>) {
-  const parts = sources.map(({ path: file, converted }) => {
-    if (converted.status !== "ready") return `## ${file}\n(${converted.reason})`
-    const lines = converted.text.split("\n").map((line) => line.trim())
-    const headings = lines
-      .filter((line) => !LEADERS.test(line) && (CHAPTER.test(line) || ARTICLE.test(line) || /^#{1,3}\s/.test(line)))
-      .slice(0, DIGEST_HEADINGS)
-    const opening = lines.filter(Boolean).join(" ").slice(0, DIGEST_PER_SOURCE)
-    return [`## ${file}`, ...headings, opening].join("\n")
-  })
-  return parts.join("\n\n").slice(0, DIGEST_TOTAL)
-}
-
-/** The request for instructions that fit the sources, in P-C-T-F form with F as the shape of each answer. */
-export function suggestion(name: string, sources: string) {
-  return [
-    `다음은 "${name}"이라는 자비수 집현전에 넣은 자료의 이름과 앞부분이다. 이 집현전에서 AI가 사용자의 질문에 답할 때 따를 지침을 써라.`,
-    "",
-    "- 한국어로 공백 포함 300~400자, 아래 네 줄 형식 그대로 쓴다.",
-    "  P(역할): 자료의 분야에 맞는 전문가 역할 한 문장",
-    "  C(맥락): 이 자료가 무엇이고 사용자가 어떤 일로 묻는지",
-    "  T(작업): 답할 때 할 일 2~3가지. 예: 해당 조문을 찾아 요건·금액·절차를 확인하고, 예외와 시행일을 함께 알린다",
-    "  F(답변 양식): 답변의 구조. 예: □ 결론 → o 근거 → - 세부 내용 순서, 비교가 필요하면 표",
-    "- 출처를 다는 규칙과 자료에 없는 질문을 다루는 규칙은 따로 있으니 쓰지 않는다.",
-    "- 지침 네 줄만 출력하고 다른 말은 쓰지 않는다.",
-    "",
-    "[자료]",
-    sources,
-  ].join("\n")
-}
-
-/** Instructions that fit a 집현전's sources, written by the given model call; nothing is saved. */
-export const suggest = Effect.fn("Jiphyeonjeon.suggest")(function* (
-  deps: Dependencies,
-  input: { readonly name: string },
-  generate: (prompt: string) => Effect.Effect<string, { readonly message: string }>,
-) {
-  const item = yield* existing(deps, input.name)
-  const files = yield* sourceFiles(deps, item.directory)
-  if (files.length === 0)
-    return yield* new JiphyeonjeonError({ reason: "add sources first; the instructions are written from them" })
-  const converted = yield* Effect.forEach(
-    files.slice(0, 20),
-    (file) =>
-      sourceText(deps, file).pipe(
-        Effect.map((result) => ({ path: sourcePath(item.directory, file), converted: result })),
-      ),
-    { concurrency: 4 },
-  )
-  const text = yield* generate(suggestion(item.name, digest(converted))).pipe(
-    Effect.mapError(
-      (error) => new JiphyeonjeonError({ reason: `the model could not write instructions: ${error.message}` }),
-    ),
-  )
-  return text.replace(/^```[a-z]*\n?|\n?```$/g, "").trim()
 })

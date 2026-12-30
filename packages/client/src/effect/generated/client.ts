@@ -287,14 +287,6 @@ import type {
   JabisuTranscriptionUpdateOutput,
   JabisuJiphyeonjeonListInput,
   JabisuJiphyeonjeonListOutput,
-  JabisuJiphyeonjeonCreateInput,
-  JabisuJiphyeonjeonCreateOutput,
-  JabisuJiphyeonjeonInstructInput,
-  JabisuJiphyeonjeonInstructOutput,
-  JabisuJiphyeonjeonSourcesInput,
-  JabisuJiphyeonjeonSourcesOutput,
-  JabisuJiphyeonjeonSuggestInput,
-  JabisuJiphyeonjeonSuggestOutput,
   JabisuSkillsListInput,
   JabisuSkillsListOutput,
   JabisuSkillsCopyInput,
@@ -1770,40 +1762,6 @@ const EndpointJabisuJiphyeonjeonList = (raw: RawClient["server.jabisu"]) => (inp
     raw["jabisu.jiphyeonjeon.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
-const EndpointJabisuJiphyeonjeonCreate = (raw: RawClient["server.jabisu"]) => (input: JabisuJiphyeonjeonCreateInput) =>
-  preserveEffect<JabisuJiphyeonjeonCreateOutput>()(
-    raw["jabisu.jiphyeonjeon.create"]({
-      query: { location: input["location"] },
-      payload: { name: input["name"] },
-    }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const EndpointJabisuJiphyeonjeonInstruct =
-  (raw: RawClient["server.jabisu"]) => (input: JabisuJiphyeonjeonInstructInput) =>
-    preserveEffect<JabisuJiphyeonjeonInstructOutput>()(
-      raw["jabisu.jiphyeonjeon.instruct"]({
-        query: { location: input["location"] },
-        payload: { name: input["name"], instructions: input["instructions"] },
-      }).pipe(Effect.mapError(mapClientError)),
-    )
-
-const EndpointJabisuJiphyeonjeonSources =
-  (raw: RawClient["server.jabisu"]) => (input: JabisuJiphyeonjeonSourcesInput) =>
-    preserveEffect<JabisuJiphyeonjeonSourcesOutput>()(
-      raw["jabisu.jiphyeonjeon.sources"]({ query: { location: input["location"], name: input["name"] } }).pipe(
-        Effect.mapError(mapClientError),
-      ),
-    )
-
-const EndpointJabisuJiphyeonjeonSuggest =
-  (raw: RawClient["server.jabisu"]) => (input: JabisuJiphyeonjeonSuggestInput) =>
-    preserveEffect<JabisuJiphyeonjeonSuggestOutput>()(
-      raw["jabisu.jiphyeonjeon.suggest"]({
-        query: { location: input["location"] },
-        payload: { name: input["name"], openrouter: input["openrouter"] },
-      }).pipe(Effect.mapError(mapClientError)),
-    )
-
 const EndpointJabisuSkillsList = (raw: RawClient["server.jabisu"]) => (input?: JabisuSkillsListInput) =>
   preserveEffect<JabisuSkillsListOutput>()(
     raw["jabisu.skills.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
@@ -1990,13 +1948,7 @@ const EndpointJabisuScheduleNews = (raw: RawClient["server.jabisu"]) => (input?:
 
 const adaptGroupJabisu = (raw: RawClient["server.jabisu"]) => ({
   transcription: { get: EndpointJabisuTranscriptionGet(raw), update: EndpointJabisuTranscriptionUpdate(raw) },
-  jiphyeonjeon: {
-    list: EndpointJabisuJiphyeonjeonList(raw),
-    create: EndpointJabisuJiphyeonjeonCreate(raw),
-    instruct: EndpointJabisuJiphyeonjeonInstruct(raw),
-    sources: EndpointJabisuJiphyeonjeonSources(raw),
-    suggest: EndpointJabisuJiphyeonjeonSuggest(raw),
-  },
+  jiphyeonjeon: { list: EndpointJabisuJiphyeonjeonList(raw) },
   skills: {
     list: EndpointJabisuSkillsList(raw),
     copy: EndpointJabisuSkillsCopy(raw),

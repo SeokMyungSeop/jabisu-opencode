@@ -4,6 +4,7 @@ import { expect } from "bun:test"
 import { Effect } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
+import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
 import { Global } from "@opencode/util/global"
@@ -108,61 +109,29 @@ const withHome = (home: string) =>
       }),
   )
 
-it.live("makes, lists and instructs a 집현전 in the home's documents", () =>
+it.live("lists the 집현전 made before 1.7 in the home's documents", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-jiphyeonjeon-")))
     yield* withHome(tmp.path)
-    yield* withoutOpenRouterKey
-    const server = yield* startServer(path.join(tmp.path, "config"))
     const root = path.join(tmp.path, "Documents", "자비수 집현전")
-    const call = (method: string, route: string, body?: object) =>
-      Effect.promise(async () => {
-        const response = await fetch(new URL(route, server.base), {
-          method,
-          headers: { ...server.headers, "content-type": "application/json" },
-          body: body ? JSON.stringify(body) : undefined,
-        })
-        return { status: response.status, body: await response.json() }
-      })
+    const directory = path.join(root, "회의")
+    yield* Effect.promise(() => fs.mkdir(path.join(directory, "자료"), { recursive: true }))
+    yield* Effect.promise(() =>
+      Promise.all([
+        fs.writeFile(path.join(directory, "AGENTS.md"), Jiphyeonjeon.agents("회의", "짧게")),
+        fs.writeFile(path.join(directory, "자료", "안건.txt"), "예산\n"),
+      ]),
+    )
+    const server = yield* startServer(path.join(tmp.path, "config"))
 
-    expect(yield* call("POST", "/api/jabisu/jiphyeonjeon", { name: "회의" })).toEqual({
+    const listed = yield* Effect.promise(async () => {
+      const response = await fetch(new URL("/api/jabisu/jiphyeonjeon", server.base), { headers: server.headers })
+      return { status: response.status, body: await response.json() }
+    })
+
+    expect(listed).toEqual({
       status: 200,
-      body: { name: "회의", directory: path.join(root, "회의"), instructions: "", sources: [] },
-    })
-    yield* Effect.promise(() => fs.writeFile(path.join(root, "회의", "자료", "안건.txt"), "예산\n"))
-    expect(
-      (yield* call("PUT", "/api/jabisu/jiphyeonjeon/instructions", { name: "회의", instructions: "짧게" })).body,
-    ).toEqual({
-      name: "회의",
-      directory: path.join(root, "회의"),
-      instructions: "짧게",
-      sources: ["안건.txt"],
-    })
-    expect((yield* call("GET", "/api/jabisu/jiphyeonjeon")).body).toEqual({
-      root,
-      items: [{ name: "회의", directory: path.join(root, "회의"), instructions: "짧게", sources: ["안건.txt"] }],
-      openrouter: false,
-      suggestModel: "xiaomi/mimo-v2.6-flash",
-    })
-    expect(yield* call("GET", `/api/jabisu/jiphyeonjeon/sources?name=${encodeURIComponent("회의")}`)).toEqual({
-      status: 200,
-      body: [{ path: "안건.txt", status: "ready" }],
-    })
-    const refused = yield* call("POST", "/api/jabisu/jiphyeonjeon", { name: "a/b" })
-    expect(refused.status).toBe(400)
-    expect(refused.body).toMatchObject({ kind: "jabisu_jiphyeonjeon" })
-
-    // Instructions are written from the sources, so an empty 집현전 is refused before any model is asked.
-    yield* call("POST", "/api/jabisu/jiphyeonjeon", { name: "빈 곳" })
-    const empty = yield* call("POST", "/api/jabisu/jiphyeonjeon/suggest", { name: "빈 곳" })
-    expect(empty.status).toBe(400)
-    expect(empty.body).toMatchObject({ kind: "jabisu_jiphyeonjeon" })
-
-    // OpenRouter is used only when it is connected; asking for it without a key says so.
-    const unconnected = yield* call("POST", "/api/jabisu/jiphyeonjeon/suggest", { name: "회의", openrouter: true })
-    expect(unconnected.status).toBe(400)
-    expect(unconnected.body).toMatchObject({
-      message: "OpenRouter is not connected; connect it in Settings → Providers",
+      body: { root, items: [{ name: "회의", directory, instructions: "짧게", sources: ["안건.txt"] }] },
     })
   }),
 )
