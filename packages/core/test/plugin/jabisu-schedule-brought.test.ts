@@ -17,6 +17,7 @@ import path from "node:path"
 import { ScheduleAlone } from "@opencode/core/plugin/jabisu/schedule/alone"
 import { ScheduleBrought } from "@opencode/core/plugin/jabisu/schedule/brought"
 import { ScheduleKnown } from "@opencode/core/plugin/jabisu/schedule/known"
+import { JabisuSafety } from "@opencode/core/plugin/jabisu/safety"
 import { zip } from "../lib/zip"
 
 const folders: string[] = []
@@ -206,7 +207,7 @@ describe("what is there once a command is done", () => {
       ...{ alone, directory, folder, put, command },
       there: () => list(directory),
       aside: () => list(path.join(folder, ScheduleBrought.ASIDE)),
-      told: async () => (await ScheduleBrought.told(folder, alone)).join("\n"),
+      told: async () => (await ScheduleBrought.told(folder, directory, alone)).join("\n"),
       read: (file: string) => readFileSync(path.join(directory, file), "utf8"),
       end: () => ScheduleAlone.end(alone),
     }
@@ -223,6 +224,7 @@ describe("what is there once a command is done", () => {
       it.put(".claude/settings.json", "나쁨")
       it.put("받은/node_modules/b/AGENTS.md", "나쁨")
       it.put("AGENTS.md.txt", "좋음")
+      it.put("opencode.json 설명.txt", "좋음")
       it.put("글.txt", "바뀜")
     })
     expect(names).toEqual(
@@ -231,17 +233,78 @@ describe("what is there once a command is done", () => {
         path.join("안", "깊이", "agents.md"),
       ].toSorted(),
     )
-    expect(it.there()).toEqual(["AGENTS.md.txt", "node_modules/a/AGENTS.md", "글.txt", "안/깊이/보고서.txt"].toSorted())
-    expect(it.aside()).toHaveLength(6)
-    expect(await it.told()).toContain(
-      "AI나 프로그램이 할 일을 정하는 파일(.git, .claude, AGENTS.md 등 5개)이 들어와서 빼 두었어요.",
+    expect(it.there()).toEqual(
+      [
+        ...["AGENTS.md.txt", "node_modules/a/AGENTS.md", "opencode.json 설명.txt", "글.txt", "안/깊이/보고서.txt"],
+      ].toSorted(),
     )
-    expect(await it.told()).toEndWith(`: ${path.join(it.folder, "aside")}`)
+    expect(it.aside()).toHaveLength(6)
+    const told = await it.told()
+    const inner = [path.join("안", "깊이", "agents.md"), path.join("받은", "node_modules", "b", "AGENTS.md")]
+    expect(told).toContain(
+      `AI나 프로그램이 할 일을 정하는 파일(.claude, .git, AGENTS.md, ${inner.join(", ")})이 들어오거나 바뀌어서 빼 두었어요.`,
+    )
+    expect(told).toEndWith(`: ${path.join(it.folder, "aside")}`)
     // The second of a name has a place of its own, and is told of once.
     await it.command(() => it.put("AGENTS.md", "또"))
+    await it.command(() => it.put(".git/HEAD", "또"))
     expect(it.aside()).toContain("AGENTS (2).md")
-    expect(await it.told()).toContain("등 5개")
+    expect(it.aside()).toContain(".git (2)/HEAD")
+    expect(await it.told()).toBe(told)
     it.end()
+  })
+
+  test("names what a person changed meanwhile by its own path, and keeps what they wrote", async () => {
+    const it = start({ ".git/HEAD": "처음", ".git/config": "처음", ".claude/a.json": "처음" })
+    await it.command(() => {
+      it.put(".git/config", "사람이 고침")
+      it.put(".claude/b.json", "사람이 더함")
+      it.put("받은 프로젝트/.git/HEAD", "사람이 받음")
+      it.put("받은 프로젝트/.git/config", "사람이 받음")
+    })
+    expect([it.read(".git/config"), it.there()]).toEqual(["처음", [".claude/a.json", ".git/HEAD", ".git/config"]])
+    expect(readFileSync(path.join(it.folder, "aside", ".git", "config"), "utf8")).toBe("사람이 고침")
+    const names = [path.join(".claude", "b.json"), path.join(".git", "config"), path.join("받은 프로젝트", ".git")]
+    expect(await it.told()).toContain(`파일(${names.join(", ")})이`)
+    it.end()
+  })
+
+  test("tells of what came in a folder named after another, as Windows names the second it unpacks", async () => {
+    const it = start()
+    await it.command(() => {
+      it.put("민원 자료/AGENTS.md", "나쁨")
+      it.put("민원 자료 (2)/AGENTS.md", "나쁨")
+      it.put("민원 자료 (2)/.git/HEAD", "나쁨")
+    })
+    const told = await it.told()
+    const names = [".git", "AGENTS.md"].map((name) => path.join("민원 자료 (2)", name))
+    expect(told).toContain(`파일(${[...names, path.join("민원 자료", "AGENTS.md")].join(", ")})이`)
+    await it.command(() => it.put("민원 자료 (2)/AGENTS.md", "또"))
+    expect(it.aside()).toContain("민원 자료 (2)/AGENTS (2).md")
+    expect(await it.told()).toBe(told)
+    it.end()
+  })
+
+  test("tells of many folder by folder", () => {
+    const deep = path.join(
+      "받은 자료",
+      "아주 긴 이름의 폴더 하나 더 들어간 곳",
+      "그리고 또 하나의 아주 긴 이름의 폴더가 하나 더 들어 있는 곳",
+      "끝",
+    )
+    const said = ScheduleBrought.listed([
+      ...["AGENTS.md", path.join(".git", "config")],
+      ...[".claude", ".git", "AGENTS.md", "opencode.json"].map((name) => path.join("푼 것", name)),
+      ...["가", "나", "다"].map((name) => path.join("자료", name.repeat(20), ".git")),
+      path.join(deep, "AGENTS.md"),
+    ])
+    expect(said).toStartWith(
+      `작업실 바로 안의 ${path.join(".git", "config")}, AGENTS.md, 「푼 것」 폴더의 .claude, .git, AGENTS.md 등 4개, 「`,
+    )
+    expect(said).toEndWith(" 등 폴더 6곳의 10개")
+    expect(ScheduleBrought.listed(Array(4).fill(path.join(deep, "AGENTS.md")))).toStartWith(
+      `「${path.join("받은 자료", "…", "끝")}」 폴더의 AGENTS.md`,
+    )
   })
 
   test("has a command wait until another that begins with it has looked what is there", async () => {
@@ -419,8 +482,8 @@ describe("what is there once a command is done", () => {
     expect(it.there()).toEqual([".git/config", "AGENTS.md", "글.txt", "새/AGENTS.md", "하위/AGENTS.md"].toSorted())
     expect(it.read("AGENTS.md")).toBe("사람의 것")
     expect(it.aside()).toEqual([".git/hooks/pre-commit", "AGENTS.md", "opencode.json"])
-    expect((await ScheduleBrought.told(folder)).join()).toContain(
-      "(.git, AGENTS.md, opencode.json)이 들어와서 빼 두었어요.",
+    expect((await ScheduleBrought.told(folder, directory)).join()).toContain(
+      `(AGENTS.md, opencode.json, ${path.join(".git", "hooks")})이 들어오거나 바뀌어서 빼 두었어요.`,
     )
     // Once is all.
     it.put("AGENTS.md", "사람이 고침")
@@ -487,7 +550,7 @@ describe("what is there once a command is done", () => {
     expect(ScheduleBrought.heeded(path.join(other.directory, "AGENTS.md"), "나쁨")).toBeUndefined()
     rmSync(path.join(other.folder, "aside"))
     expect(await other.command(() => {})).toEqual(["AGENTS.md"])
-    expect(await other.told()).toStartWith("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어와서 빼 두었어요.")
+    expect(await other.told()).toStartWith("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어오거나 바뀌어서 빼 두었어요.")
     expect(existsSync(file)).toBe(false)
     it.end()
     other.end()
@@ -536,6 +599,43 @@ describe("what is there once a command is done", () => {
     await begun
     it.end()
   })
+})
+
+test("knows a settings file by its whole name, however Windows lets it be written", () => {
+  const ends = ["", "c", ".", " ", ". .", "::$DATA", " ::$DATA", "c:x", "*", "?", "[c]"]
+  for (const file of ends.flatMap((end) => [
+    `opencode.json${end}`,
+    `안\\OpenCode.JSON${end}`,
+    `C:/방/*opencode.json${end}`,
+  ]))
+    expect([file, JabisuSafety.settings(file), JabisuSafety.steers(file)]).toEqual([file, true, true])
+  for (const file of [
+    "AGENTS.md. .",
+    "안/AGENTS.md::$DATA",
+    ".git ./config",
+    ".claude::$INDEX_ALLOCATION/a",
+    ".opencode./x",
+  ])
+    expect([file, JabisuSafety.steers(file)]).toEqual([file, true])
+  for (const file of [
+    "opencode.json 설명.txt",
+    "opencode.json.bak",
+    "opencode.json5",
+    "내 opencode.json",
+    "AGENTS.md.txt",
+  ])
+    expect([file, JabisuSafety.settings(file), JabisuSafety.steers(file)]).toEqual([file, false, false])
+})
+
+test("takes a variable a command has in the name of a settings file for one that may hold nothing", () => {
+  for (const file of [
+    ...["opencode.json$x", "opencode.json${x}", "opencode.json.$x", "opencode.json{0}", "opencode$이름.json"],
+    ...["{x}opencode.json", "%sopencode.json", "%(x)sopencode.json", "안/%x%opencode.jsonc", "$env:x\\opencode.json"],
+    ...[".opencode$x/agent/a.md", "C:\\방\\opencode.json$x"],
+  ])
+    expect([file, JabisuSafety.settings(file)]).toEqual([file, true])
+  for (const file of ["opencode.json.$오늘.bak", "opencode.json$x 설명.txt", "opencode.json%20설명.txt", "{x}.json"])
+    expect([file, JabisuSafety.settings(file)]).toEqual([file, false])
 })
 
 test("knows a value given in a plain way only", async () => {

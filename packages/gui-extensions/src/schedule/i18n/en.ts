@@ -64,8 +64,9 @@ export default {
   "restored.hint": "{{files}} · Press again to return to what the schedule made.",
   "redone.title": "Returned to what the schedule made",
   "redone.hint": "{{files}} · Press again to put the files back as they were.",
-  "restored.left.title": "Open files were left as they are",
-  "restored.left.hint": "{{files}} · Close them in the other program and press again.",
+  "restored.left.title": "Some files were left as they are",
+  "restored.left.hint":
+    "{{files}} · If one is open in another program, close it and press again. If that does not help, check that you may change the file or its folder.",
   "started.title": "Started once now",
   "started.hint": "You will hear when it ends. Watch it with “Open conversation”.",
   "form.kind": "What",

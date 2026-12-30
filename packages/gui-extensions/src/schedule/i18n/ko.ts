@@ -64,8 +64,9 @@ export default {
   "restored.hint": "{{files}} · 예약이 만든 내용도 남겨 두었어요. 단추를 다시 누르면 그 내용으로 돌아가요.",
   "redone.title": "예약이 만든 내용으로 바꿨어요",
   "redone.hint": "{{files}} · 단추를 다시 누르면 고치기 전으로 돌아가요.",
-  "restored.left.title": "열려 있는 파일은 못 바꿨어요",
-  "restored.left.hint": "{{files}} · 한글이나 엑셀에서 닫고 단추를 다시 눌러 주세요. 파일은 그대로 있어요.",
+  "restored.left.title": "못 바꾼 파일이 있어요",
+  "restored.left.hint":
+    "{{files}} · 한글이나 엑셀에서 열려 있으면 닫고 단추를 다시 눌러 주세요. 그래도 안 되면 그 파일이나 폴더를 고칠 권한이 있는지 봐 주세요. 파일은 그대로 있어요.",
   "started.title": "지금 한 번 시작했어요",
   "started.hint": "끝나면 알려 드려요. 하는 모습은 「대화 열기」로 볼 수 있어요.",
   "form.kind": "무엇을",

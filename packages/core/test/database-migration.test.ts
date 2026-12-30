@@ -7,7 +7,7 @@ import { EffectDrizzleSqlite } from "@opencode/core/database/drizzle"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, Statement } from "effect/sql"
-import { sql } from "drizzle-orm"
+import { sql, type SQL } from "drizzle-orm"
 import { DatabaseMigration } from "@opencode/core/database/migration"
 import { migrations } from "@opencode/core/database/migration.gen"
 import workspaceNameMigration from "@opencode/core/database/migration/20260410174513_workspace-name"
@@ -136,6 +136,26 @@ describe("DatabaseMigration", () => {
         ),
         { concurrency: "unbounded" },
       ).pipe(Effect.provideService(Global.Service, Global.make({ data: tmp.path }))),
+    )
+  })
+
+  test("leaves the tables another process has made since they were looked for", async () => {
+    await using tmp = await tmpdir()
+    const opened = () => SqliteClient.layer({ filename: path.join(tmp.path, "opencode.db") })
+    const other = makeDb.pipe(Effect.flatMap(DatabaseMigration.apply), Effect.provide(opened()), Effect.scoped)
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        const all = (query: SQL) => db.all(query).pipe(Effect.tap(() => other))
+        yield* DatabaseMigration.apply(Object.create(db, { all: { value: all } }))
+
+        expect(yield* db.get(sql`SELECT count(*) AS count FROM migration`)).toEqual({ count: migrations.length })
+      }).pipe(
+        Effect.provideService(Global.Service, Global.make({ data: tmp.path })),
+        Effect.provide(opened()),
+        Effect.scoped,
+      ),
     )
   })
 

@@ -104,6 +104,7 @@ export interface Store {
     changes: Partial<Pick<Schedule, "name" | "when" | "text" | "directory" | "model" | "services" | "status">>,
     now: number,
   ) => Schedule | undefined
+  /** Forgets a schedule and its runs, but for what they cost. */
   readonly remove: (id: string) => void
   /** The active ones whose time has come. */
   readonly due: (now: number) => readonly Schedule[]
@@ -128,7 +129,7 @@ export interface Store {
   readonly grant: (id: string, wish: Wish) => boolean
   /** Ends the runs of processes that are gone, and returns them; `alive` tells whether one still runs. */
   readonly abandoned: (now: number, alive: (pid: number) => boolean) => readonly Run[]
-  /** US dollars spent since a moment. */
+  /** US dollars spent since a moment; without a schedule, also by those that were removed since. */
   readonly spent: (since: number, schedule?: string) => number
   /** The runs the person should hear of and has not, each handed out once. */
   readonly news: () => readonly Run[]
@@ -258,7 +259,13 @@ export function over(db: WorkDatabase): Store {
     },
     remove: (id) =>
       db.transaction(() => {
-        db.run("delete from runs where schedule = ?", id)
+        // One at work is told what it cost only once it has stopped.
+        db.run("delete from runs where schedule = ? and cost = 0 and outcome not in ('running', 'waiting')", id)
+        db.run(
+          `update runs set schedule = '', outcome = 'stopped', session = null, note = null, kept = null, directory = '',
+             seen = 1 where schedule = ?`,
+          id,
+        )
         db.run("delete from schedules where id = ?", id)
       }),
     due: (now) =>
@@ -301,6 +308,11 @@ export function over(db: WorkDatabase): Store {
       const entries = Object.entries(changes).map(
         ([key, value]) => [key, typeof value === "boolean" ? Number(value) : (value ?? null)] as const,
       )
+      // Of a schedule that was removed, only what it cost is kept.
+      if (db.get("select 1 from runs where id = ? and schedule = ''", run)) {
+        if (changes.cost !== undefined) db.run("update runs set cost = ? where id = ?", changes.cost, run)
+        return
+      }
       if (!entries.length) return
       // What came of it is news again whenever it changes, unless it is said not to be.
       const news = changes.outcome === undefined || changes.seen !== undefined ? "" : ", seen = 0"
@@ -332,7 +344,7 @@ export function over(db: WorkDatabase): Store {
       ),
     runs: ({ schedule, limit }) =>
       (schedule === undefined
-        ? db.all<Row>("select * from runs order by id desc limit ?", limit)
+        ? db.all<Row>("select * from runs where schedule <> '' order by id desc limit ?", limit)
         : db.all<Row>("select * from runs where schedule = ? order by id desc limit ?", schedule, limit)
       ).map(toRun),
     run: (id) => {
@@ -352,21 +364,24 @@ export function over(db: WorkDatabase): Store {
       })
       return taken
     },
-    abandoned: (now, alive) => {
-      const rows = db
+    abandoned: (now, alive) =>
+      db
         .all<Row & { pid: number }>("select * from runs where outcome in ('queued', 'running', 'waiting')")
-        .filter((row) => !alive(row.pid))
-      for (const row of rows)
-        db.run(
-          "update runs set outcome = 'stopped', seen = 0, ended = ?, note = ? where id = ?",
-          now,
-          row.outcome === "queued"
-            ? "순서를 기다리다가 자비수가 꺼져서 하지 못했어요."
-            : "자비수가 꺼져서 하던 데서 멈췄어요.",
-          Number(row.id),
-        )
-      return rows.map(toRun)
-    },
+        .filter((row) => {
+          if (alive(row.pid)) return false
+          db.run(
+            "update runs set outcome = 'stopped', seen = 0, ended = ?, note = ? where id = ? and outcome = ?",
+            now,
+            row.outcome === "queued"
+              ? "순서를 기다리다가 자비수가 꺼져서 하지 못했어요."
+              : "자비수가 꺼져서 하던 데서 멈췄어요.",
+            Number(row.id),
+            String(row.outcome),
+          )
+          // Another engine that looks at the same moment may have ended it.
+          return changed()
+        })
+        .map(toRun),
     spent: (since, schedule) =>
       (schedule === undefined
         ? db.get<{ sum: number | null }>("select sum(cost) as sum from runs where started >= ?", since)

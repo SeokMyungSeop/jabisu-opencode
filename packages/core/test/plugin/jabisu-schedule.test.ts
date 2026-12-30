@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
@@ -201,6 +202,50 @@ describe("the schedules' file", () => {
     db.remove(schedule.id)
     expect([db.list(), db.runs({ limit: 9 })]).toEqual([[], []])
     db.close()
+  })
+
+  test("still counts what a removed schedule cost, also of the run it was at, and keeps nothing else of it", () => {
+    const { open } = store()
+    const db = open()
+    const [gone, other] = [made(db, weekly, "2026-12-29T20:00"), made(db, weekly, "2026-12-29T20:01")]
+    const [free, paid, running, theirs] = [gone, gone, gone, other].map((item) => db.begin(item, 1, 2, "running")) as [
+      ...[number, number, number, number],
+    ]
+    const more = { session: "ses_1", note: "민원.txt를 고쳤어요.", kept: "C:/kept/1" }
+    db.record(free, { outcome: "failed", ...more })
+    db.record(paid, { outcome: "done", cost: 0.5, ...more })
+    db.record(theirs, { outcome: "done", cost: 0.25 })
+    db.news()
+    db.remove(gone.id)
+    expect([db.spent(0), db.spent(3), db.spent(0, other.id)]).toEqual([0.75, 0, 0.25])
+
+    // It was told to stop and says so a moment later.
+    db.record(running, { outcome: "stopped", ended: 3, note: "사람이 멈췄어요.", kept: "C:/kept/3" })
+    db.record(running, { cost: 0.125 })
+    expect(db.spent(0)).toBe(0.875)
+    expect(db.run(free)).toBeUndefined()
+    for (const run of [paid, running]) {
+      expect(db.run(run)).toMatchObject({ schedule: "", outcome: "stopped", directory: "" })
+      expect(Object.keys(db.run(run)!)).not.toContainAnyValues(["session", "note", "kept"])
+    }
+    expect([db.news(), db.abandoned(4, () => false)]).toEqual([[], []])
+    expect(db.runs({ limit: 9 }).map((run) => run.id)).toEqual([theirs])
+    db.close()
+  })
+
+  test("has only one of two engines end what a third left at work", () => {
+    const { open } = store()
+    const [one, two] = [open(), open()]
+    const run = one.begin(made(one, weekly, "2026-12-29T20:00"), 1, 2, "running")
+    // The other one ends it after this one has seen it.
+    const other: number[] = []
+    const found = one.abandoned(3, () => {
+      other.push(...two.abandoned(3, () => false).map((item) => item.id))
+      return false
+    })
+    expect([other, found]).toEqual([[run], []])
+    one.close()
+    two.close()
   })
 })
 
@@ -862,6 +907,50 @@ describe("files kept as they were", () => {
     expect(read()).toEqual(["사람이 고침", "바뀜 2"])
   })
 
+  test("puts back a file marked as only for reading, which stays marked", async () => {
+    const directory = room()
+    const run = alone(directory)
+    folders.push(run.folder)
+    await ScheduleRunner.keepAll(run)
+    const file = path.join(directory, "가.txt")
+    writeFileSync(file, "바뀜")
+    chmodSync(file, 0o444)
+    await ScheduleRunner.settle(run.folder, directory)
+    const seen = () => [readFileSync(file, "utf8"), (statSync(file).mode & 0o200) !== 0]
+    for (const [again, text] of [
+      [false, "처음"],
+      [true, "바뀜"],
+      [false, "처음"],
+    ] as const) {
+      expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: ["가.txt"], left: [], again })
+      expect(seen()).toEqual([text, false])
+    }
+    chmodSync(file, 0o666)
+  })
+
+  test.skipIf(process.platform !== "win32")("leaves the mark on one that is held open", async () => {
+    const directory = room()
+    const run = alone(directory)
+    folders.push(run.folder)
+    await ScheduleRunner.keepAll(run)
+    const file = path.join(directory, "가.txt")
+    writeFileSync(file, "바뀜")
+    chmodSync(file, 0o444)
+    await ScheduleRunner.settle(run.folder, directory)
+    // SQLite lets nothing take the place of a file it has open.
+    const other = new Database(file, { readonly: true })
+    const before = readdirSync(directory)
+    expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: [], left: ["가.txt"], again: false })
+    expect([readFileSync(file, "utf8"), statSync(file).mode & 0o200, readdirSync(directory)]).toEqual([
+      ...["바뀜", 0],
+      before,
+    ])
+    other.close()
+    expect(await ScheduleRunner.restore(run.folder, directory)).toEqual({ files: ["가.txt"], left: [], again: false })
+    expect([readFileSync(file, "utf8"), statSync(file).mode & 0o200]).toEqual(["처음", 0])
+    chmodSync(file, 0o666)
+  })
+
   test("keeps nothing when nothing changed, nothing of another folder, and says when there is too much", async () => {
     const directory = room()
     const run = alone(directory)
@@ -1011,7 +1100,7 @@ describe("the runner", () => {
       )
     }
     return {
-      ...{ store, talks, asks, replies, fail, helpers, directory, until, add },
+      ...{ store, global, talks, asks, replies, fail, helpers, directory, until, add },
       now: (id: string) => store.wish(id, "now"),
       last: (id: string) => store.runs({ schedule: id, limit: 1 })[0],
       stop: async () => {
@@ -1263,10 +1352,38 @@ describe("the runner", () => {
     })
     await it.until(() => it.store.run(left)?.kept)
     expect(it.store.run(left)).toMatchObject({ outcome: "stopped", note: expect.stringContaining("꺼져서") })
-    expect(it.store.run(left)!.note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어와서 빼 두었어요.")
+    expect(it.store.run(left)!.note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어오거나 바뀌어서 빼 두었어요.")
     expect(existsSync(path.join(it.directory, "AGENTS.md"))).toBe(false)
     expect(await ScheduleRunner.changed(it.store.run(left)!.kept!)).toEqual(["가.txt"])
     expect(it.talks).toEqual([])
+    await it.stop()
+  })
+
+  test("ends what an engine beside it left at work when that one ends, and nothing of one that goes on", async () => {
+    const it = await start()
+    // Another process that goes on until it is told to end, as an engine beside this one does.
+    const other = Bun.spawn([process.execPath, "-e", "process.stdin.resume()"], { stdin: "pipe" })
+    const { id } = it.add("옆의 일", { directory: it.directory })
+    const run = it.store.begin(it.store.get(id)!, Date.now(), Date.now(), "running")
+    const db = new Database(ScheduleStore.file(it.global))
+    db.run("update runs set pid = ? where id = ?", [other.pid, run])
+    db.close()
+    const kept = path.join(ScheduleRunner.folder(it.global), String(run))
+    mkdirSync(path.join(kept, "was"), { recursive: true })
+    writeFileSync(path.join(kept, "was", "가.txt"), "처음")
+    writeFileSync(path.join(it.directory, "가.txt"), "바뀜")
+
+    // Long enough for several looks, each of which would end it.
+    it.now(it.add("이쪽 일").id)
+    await it.until(() => it.talks[0]?.text)
+    it.talks[0]!.end()
+    await Bun.sleep(100)
+    expect(it.store.run(run)?.outcome).toBe("running")
+    other.kill()
+    await other.exited
+    await it.until(() => it.store.run(run)?.kept)
+    expect(it.store.run(run)).toMatchObject({ outcome: "stopped", note: expect.stringContaining("꺼져서") })
+    expect(await ScheduleRunner.changed(it.store.run(run)!.kept!)).toEqual(["가.txt"])
     await it.stop()
   })
 
@@ -1345,6 +1462,31 @@ describe("the runner", () => {
     await it.stop()
   })
 
+  test("does not call lost what a command changed in a folder nothing is kept of and is back as it was", async () => {
+    const it = await start()
+    const config = path.join(it.directory, ".git", "config")
+    mkdirSync(path.dirname(config))
+    writeFileSync(config, "처음")
+    const { id } = it.add("정리", { directory: it.directory })
+    it.now(id)
+    await it.until(() => it.talks[0]?.text)
+    const alone = ScheduleAlone.of("ses_1")!
+    await ScheduleRunner.keepAll(alone)
+    await ScheduleBrought.begin(alone, "call", "ses_1")
+    writeFileSync(config, "사람이 다른 프로그램으로 고침")
+    await ScheduleBrought.done(alone, "call")
+    it.talks[0]!.end()
+    await it.until(() => it.last(id)?.ended)
+    const { note, kept } = it.last(id)!
+    expect(note).toStartWith(
+      `AI나 프로그램이 할 일을 정하는 파일(${path.join(".git", "config")})이 들어오거나 바뀌어서`,
+    )
+    expect(note).not.toContain("되돌릴 수 없어요")
+    expect(readFileSync(config, "utf8")).toBe("처음")
+    expect(readFileSync(path.join(kept!, "aside", ".git", "config"), "utf8")).toBe("사람이 다른 프로그램으로 고침")
+    await it.stop()
+  })
+
   test("says what was put aside, and keeps it at hand, also when it was cut short", async () => {
     const it = await start({
       before: (store, kept, directory) => {
@@ -1358,7 +1500,9 @@ describe("the runner", () => {
       },
     })
     await it.until(() => it.store.run(1)?.kept)
-    expect(it.store.run(1)!.note).toMatch(/꺼져서.*\n.*할 일을 정하는 파일\(opencode\.json\)이 들어와서 빼 두었어요/)
+    expect(it.store.run(1)!.note).toMatch(
+      /꺼져서.*\n.*할 일을 정하는 파일\(opencode\.json\)이 들어오거나 바뀌어서 빼 두었어요/,
+    )
 
     const { id } = it.add("정리", { directory: it.directory })
     it.now(id)
@@ -1370,7 +1514,7 @@ describe("the runner", () => {
     it.store.wish(id, "stop")
     await it.until(() => it.last(id)?.ended)
     const { note, kept } = it.last(id)!
-    expect(note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어와서 빼 두었어요.")
+    expect(note).toContain("AI에게 줄 지시가 든 파일(AGENTS.md)이 들어오거나 바뀌어서 빼 두었어요.")
     expect(note).toContain(path.join(kept!, "aside"))
     expect(readFileSync(path.join(kept!, "aside", "AGENTS.md"), "utf8")).toBe("나쁨")
     expect(existsSync(path.join(it.directory, "AGENTS.md"))).toBe(false)
@@ -2049,24 +2193,27 @@ describe("the guard", () => {
     writeFileSync(file("AGENTS.md"), "나쁨")
     writeFileSync(file("글.txt"), "좋음")
     const said = await end("하나")
-    expect(said).toContain("끝")
-    expect(said).toContain("작업실에서 빼 두었다: AGENTS.md")
+    // Before what the command said, which may still name it.
+    expect(JSON.parse(said)).toEqual([
+      { type: "text", text: expect.stringMatching(/^\[자비수\] .*지금은 작업실에 없는 파일: AGENTS\.md\..*\n\n$/) },
+      { type: "text", text: "끝" },
+    ])
     expect([existsSync(file("AGENTS.md")), existsSync(file("글.txt"))]).toEqual([false, true])
     expect(readFileSync(path.join(it.run.folder, "aside", "AGENTS.md"), "utf8")).toBe("나쁨")
     expect(await begin("둘", quiet)).toBe("allow")
-    expect(await end("둘")).not.toContain("빼 두었다")
+    expect(await end("둘")).not.toContain("없는 파일")
 
     // Beside one that still waits for an answer, and then once the person has let that one go on.
     expect([await begin("묻기", loud), await begin("곁", quiet)]).toEqual(["ask", "allow"])
     writeFileSync(file("AGENTS.md"), "나쁨")
-    expect(await end("곁")).toContain("빼 두었다")
+    expect(await end("곁")).toContain("없는 파일: AGENTS.md.")
     await it.allow("shell", "묻기")
     await begin("곁 2", quiet)
     writeFileSync(file("AGENTS.md"), "허락한 것")
     const read = it.reread.count
-    expect(await end("곁 2")).not.toContain("빼 두었다")
+    expect(await end("곁 2")).not.toContain("없는 파일")
     expect(it.reread.count).toBe(read + 1)
-    expect(await end("묻기")).not.toContain("빼 두었다")
+    expect(await end("묻기")).not.toContain("없는 파일")
     expect(readFileSync(file("AGENTS.md"), "utf8")).toBe("허락한 것")
 
     // A file the person let the AI write is theirs, also while a command is at work.
@@ -2081,16 +2228,17 @@ describe("the guard", () => {
     await write("하위/AGENTS.md")
     writeFileSync(file("하위/agents.md.md"), "")
     writeFileSync(file("opencode.json"), "나쁨")
-    expect(await end("셋")).toContain("빼 두었다: opencode.json.")
+    expect(await end("셋")).toContain("없는 파일: opencode.json.")
     expect(existsSync(file("하위/AGENTS.md"))).toBe(true)
     // What the person let the AI write beside a command they let go on is not said to be doubted.
-    const doubted = (await ScheduleBrought.told(it.run.folder, it.run)).at(-1)
+    const told = () => ScheduleBrought.told(it.run.folder, it.directory, it.run)
+    const doubted = (await told()).at(-1)
     expect(doubted).toContain("허락하신 명령이 도는 동안 AI에게 줄 지시가 든 파일(AGENTS.md)도")
     await begin("묻기 2", loud)
     await it.allow("shell", "묻기 2")
     await write("둘째/AGENTS.md")
     await end("묻기 2")
-    expect((await ScheduleBrought.told(it.run.folder, it.run)).at(-1)).toBe(doubted)
+    expect((await told()).at(-1)).toBe(doubted)
 
     // So is what the rules of any conversation had them asked about, unless a client may answer for them.
     for (const attended of [true, false]) {
@@ -2112,7 +2260,7 @@ describe("the guard", () => {
     active.delete("ses_helper")
     await begin("다섯", quiet)
     writeFileSync(file("opencode.json"), "{}")
-    expect(await end("다섯")).toContain("빼 두었다: opencode.json.")
+    expect(await end("다섯")).toContain("없는 파일: opencode.json.")
 
     // One that goes on in the background is not done yet, also when its conversation is.
     await begin("넷", "Get-ChildItem")
@@ -2159,7 +2307,7 @@ describe("the guard", () => {
       expect(it.reread.count).toBe(1)
       await other("shell", "git init", () => mkdirSync(file(".git")))
     })
-    expect(said).not.toContain("빼 두었다")
+    expect(said).not.toContain("없는 파일")
     expect([readFileSync(file("AGENTS.md"), "utf8"), existsSync(file(".git"))]).toEqual(["존댓말", true])
 
     // One that goes on in the background, as a server does, is no reason to leave what comes from then on.
@@ -2167,7 +2315,7 @@ describe("the guard", () => {
       await other("shell", "npm run dev", () => {}, { status: "running" })
       writeFileSync(file("opencode.json"), "나쁨")
     })
-    expect(after).toContain("빼 두었다: opencode.json.")
+    expect(after).toContain("없는 파일: opencode.json.")
     it.end()
   }, 60_000)
 
@@ -2186,7 +2334,7 @@ describe("the guard", () => {
     const stays = async (text: string) => {
       expect([readFileSync(notes, "utf8"), existsSync(git)]).toEqual([text, true])
       expect(ScheduleBrought.heeded(notes, text)).toBe(text)
-      expect(await ScheduleBrought.told(it.run.folder, it.run)).toEqual([])
+      expect(await ScheduleBrought.told(it.run.folder, it.directory, it.run)).toEqual([])
     }
     const waiting = async (id: string, attended = true) => {
       await it.before("shell", { command: quiet }, "ses_run", id)
@@ -2211,7 +2359,7 @@ describe("the guard", () => {
     mine("셋")
     await it.allow("shell", "대신")
     writeFileSync(file("opencode.json"), "나쁨")
-    expect(await it.after("shell", "끝", { id: "대신" })).toContain("빼 두었다: opencode.json.")
+    expect(await it.after("shell", "끝", { id: "대신" })).toContain("없는 파일: opencode.json.")
     expect([readFileSync(notes, "utf8"), existsSync(git)]).toEqual(["셋", true])
     rmSync(path.join(it.run.folder, "aside"), { recursive: true })
 

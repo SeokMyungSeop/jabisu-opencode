@@ -13,25 +13,29 @@ import { Wildcard } from "../../util/wildcard.js"
 const OUTSIDE = ["?:/*", "//*"]
 
 // Files in the 작업실 that say what the AI may do or run in the engine itself: written freely, they would undo the rest.
+// Every agent carries these and clients read them, so they are few, and one asks about 「opencode.json 설명.txt」 as well.
 const SETTINGS = ["*opencode.json*", "*.opencode/agent*", "*.opencode/mode*", "*.opencode/plugin*"]
 
-/** Whether a file in the 작업실 is one of 자비수's own settings there. */
-export const settings = (file: string) => SETTINGS.some((pattern) => Wildcard.match(file, pattern))
+/** What a name may end in and still be the same to Windows: `AGENTS.md.` and `AGENTS.md::$DATA` are both AGENTS.md. */
+const END = String.raw`[. ]*(?::[^/]*)?`
+// These go by whole names, before and after which a command may have wildcards that stand for them.
+const START = String.raw`(?:^|[/*?])`
+const FILES = String.raw`opencode\.json(?:c?${END}$|[*?[])`
+const OWN = new RegExp(String.raw`${START}(?:${FILES}|\.opencode${END}/(?:agent|mode|plugin))`, "i")
+const plain = (file: string) => file.replaceAll("\\", "/")
+
+/** What stands in a command's text for what a variable holds, which may be nothing: `$x`, `${x}`, `%x%`, `{x}`, `%s`. */
+const VARIABLE = /\$?\{[^{}/]*\}|\$[\p{L}\p{N}_:]+|%[\p{L}\p{N}_]+%|%(?:\([^()/]*\))?[a-z]/giu
+/** Whether a file a command names in the 작업실 may be one of 자비수's own settings there. */
+export const settings = (file: string) => OWN.test(plain(file).replace(VARIABLE, ""))
 
 /** The same, and whatever else in a 작업실 tells the AI how to work or Git what to run, as Python reads it too. */
-export const STEERS = String.raw`opencode\.json|(?:^|/)\.(?:opencode|claude|agents)(?:/|$)|(?:^|/)agents\.md$|(?:^|/)\.git(?:$|/config|/hooks)`
+export const STEERS = String.raw`${START}(?:${FILES}|\.(?:opencode|claude|agents)${END}(?:/|$)|agents\.md${END}$|\.git${END}(?:$|/config|/hooks))`
 const STEERING = new RegExp(STEERS, "i")
 /** A word that stands in each of them, so that the other files of a whole 작업실 are soon passed over. */
 const WORDS = /opencode|claude|agents|\.git/i
-/** A path's names as Windows makes them: `AGENTS.md.` and `AGENTS.md::$DATA` are both written to AGENTS.md. */
-const made = (file: string) =>
-  file
-    .split(/[\\/]/)
-    .map((name) => name.replace(/(?<=.):.*$/s, "").replace(/(?<=[^. ])[. ]+$/, ""))
-    .join("/")
 /** Whether a file in the 작업실 is one of those, which a schedule, that no one watches, does not change unasked. */
-export const steers = (file: string) =>
-  WORDS.test(file) && (settings(file) || settings(made(file)) || STEERING.test(made(file)))
+export const steers = (file: string) => WORDS.test(file) && STEERING.test(plain(file))
 
 /** What a command that changes files is asked under. Which commands do is read from their text by `JabisuCommand`. */
 export const CHANGE = "shell_change"

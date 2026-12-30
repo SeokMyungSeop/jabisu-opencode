@@ -322,6 +322,33 @@ story("shows what each schedule did, and does what is pressed", async ({ page })
   await expect(page.getByText("★", { exact: false })).toHaveCount(0)
 })
 
+story("keeps a schedule's name and when it runs to be read in a narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 })
+  await show(page, { type: "schedule", now: new Date("2026-12-29T18:00").getTime() })
+  const detail = page.locator('[data-slot="schedule-detail"]')
+  const box = async (shown: Locator) => (await shown.boundingBox())!
+
+  const [name, first, last] = [
+    detail.getByText("받은 문서 정리", { exact: true }),
+    ...["하던 일 멈추기", "지우기"].map((name) => detail.getByRole("button", { name })),
+  ]
+
+  // Beside the buttons where there is room for both, and above them where there is not.
+  expect((await box(last)).x).toBeGreaterThan((await box(name)).x + (await box(name)).width)
+  expect((await box(last)).y).toBe((await box(first)).y)
+  await page.setViewportSize({ width: 480, height: 760 })
+  const long = detail.getByText("매주 월·수요일 오전 9시·오후 2시 30분")
+  // One that waits for an answer has the longest word before when it was, and what it cost after it.
+  const past = detail.locator('[data-slot="schedule-run"]').first().getByText("오후 5:00")
+
+  for (const shown of [name, long, past])
+    expect(
+      await shown.evaluate((item) => item.scrollWidth <= item.clientWidth && item.scrollHeight <= item.clientHeight),
+    ).toBe(true)
+  expect((await box(name)).width).toBeGreaterThan(140)
+  expect((await box(first)).y).toBeGreaterThanOrEqual((await box(name)).y + (await box(name)).height)
+})
+
 story("makes a schedule from a template, and changes one", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 700 })
   await show(page, { type: "schedule", empty: true, now: new Date("2026-12-29T18:00").getTime() })
