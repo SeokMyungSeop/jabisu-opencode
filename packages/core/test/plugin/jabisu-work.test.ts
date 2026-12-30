@@ -333,6 +333,16 @@ describe("WorkSettings", () => {
         ["Documents/카카오톡 받은 파일", "messenger"],
         ["OneDrive/문서/카카오톡 받은 파일", "messenger"],
       ])
+
+      // A server that does not answer would hold the settings back for twenty seconds.
+      const looked: string[] = []
+      const watched = {
+        ...deps.fs,
+        readDirectoryEntries: (folder: string) =>
+          Effect.sync(() => void looked.push(folder)).pipe(Effect.andThen(Effect.succeed([]))),
+      }
+      yield* WorkSettings.candidates({ ...deps, fs: watched }, { OneDrive: "\\\\192.0.2.1\\share\\OneDrive" })
+      expect(looked).toEqual([path.join(home, "Documents")])
     }),
   )
 })

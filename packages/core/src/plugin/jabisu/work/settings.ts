@@ -81,7 +81,8 @@ const RECEIVED = /받은\s*파일/
 const documents = (home: string, env: NodeJS.ProcessEnv) => [
   path.join(home, "Documents"),
   ...[...new Set([env.OneDriveCommercial, env.OneDriveConsumer, env.OneDrive])].flatMap((folder) =>
-    folder ? [path.join(folder, "문서"), path.join(folder, "Documents")] : [],
+    // OneDrive keeps its folder on no server, and looking at one that does not answer takes twenty seconds.
+    folder && !/^[\\/]{2}/.test(folder) ? [path.join(folder, "문서"), path.join(folder, "Documents")] : [],
   ),
 ]
 
