@@ -1,6 +1,7 @@
 export * as ReadCopy from "./read-copy.js"
 
 import type { FSUtil } from "@opencode/util/fs-util"
+import type { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
 import { Clock, Effect, Option } from "effect"
 import path from "path"
@@ -11,9 +12,14 @@ import path from "path"
 /** How long a text stays. */
 const KEPT = 24 * 60 * 60 * 1000
 
-/** Keeps texts in a folder, one file however often the same is read, and lets go of those older than a day. */
-export const open = Effect.fn("ReadCopy.open")(function* (fs: FSUtil.Interface, folder: string) {
-  const sweep = Effect.gen(function* () {
+export const folder = (global: Pick<Global.Interface, "tmp">) => path.join(global.tmp, "documents")
+
+/**
+ * Lets go of the texts older than a day for as long as the engine runs, also of those an earlier one left. A 작업실 is
+ * closed after an hour without a word, so none of them can see to it.
+ */
+export const sweep = Effect.fn("ReadCopy.sweep")(function* (fs: FSUtil.Interface, folder: string) {
+  yield* Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
     const names = yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []))
     yield* Effect.forEach(
@@ -26,13 +32,13 @@ export const open = Effect.fn("ReadCopy.open")(function* (fs: FSUtil.Interface, 
         }).pipe(Effect.ignore),
       { concurrency: 8, discard: true },
     )
-  })
-  yield* sweep
+  }).pipe(Effect.andThen(Effect.sleep("1 hour")), Effect.forever)
+})
 
-  /** Where a document's text is from then on, or nothing when it could not be written. */
-  const keep = Effect.fn("ReadCopy.keep")(
+/** Where a document's text is from then on, one file however often it is read; nothing when it could not be written. */
+export const keep = (fs: FSUtil.Interface, folder: string) =>
+  Effect.fn("ReadCopy.keep")(
     function* (document: string, text: string) {
-      yield* sweep
       // What a command line would take for something else is left out of the name.
       const name = path.basename(document).replace(/[^\p{L}\p{N}._-]+/gu, "_")
       const file = path.join(folder, `${name.slice(-60)}-${Hash.fast(text).slice(0, 8)}.txt`)
@@ -42,6 +48,3 @@ export const open = Effect.fn("ReadCopy.open")(function* (fs: FSUtil.Interface, 
     },
     Effect.orElseSucceed(() => undefined),
   )
-
-  return { keep }
-})

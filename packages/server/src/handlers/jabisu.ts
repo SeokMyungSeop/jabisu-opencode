@@ -20,6 +20,7 @@ import { Workroom } from "@opencode/core/plugin/jabisu/workroom"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionTransfer } from "@opencode/core/session/transfer"
+import { ReadCopy } from "@opencode/core/tool/read-copy"
 import { Transcribe } from "@opencode/core/tool/transcribe"
 import { InvalidRequestError } from "@opencode/protocol/errors"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -39,6 +40,13 @@ export const JabisuWorkIndexer = Layer.effectDiscard(
         Effect.catchCause((cause) => Effect.logWarning("work indexer stopped", { cause })),
       ),
     )
+  }),
+)
+
+/** Lets go of the texts of documents that programs were given a day ago, for as long as the server runs. */
+export const JabisuCopySweeper = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* Effect.forkScoped(ReadCopy.sweep(yield* FSUtil.Service, ReadCopy.folder(yield* Global.Service)))
   }),
 )
 

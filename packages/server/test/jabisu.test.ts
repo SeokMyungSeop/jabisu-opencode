@@ -7,6 +7,7 @@ import { it } from "../../core/test/lib/effect"
 import { Jiphyeonjeon } from "@opencode/core/plugin/jabisu/jiphyeonjeon"
 import { WorkIndex } from "@opencode/core/plugin/jabisu/work/index"
 import { WorkProfile } from "@opencode/core/plugin/jabisu/work/profile"
+import { ReadCopy } from "@opencode/core/tool/read-copy"
 import { Global } from "@opencode/util/global"
 import { startServer } from "./fixture/server"
 
@@ -237,6 +238,35 @@ it.live("indexes 자비수's work folder and the folders the user chooses, and r
     }
     expect(indexed.jabisu).toMatchObject({ path: jabisu, files: 1, documents: 1, ready: 1, pending: 0 })
     expect(indexed.saved[0]).toMatchObject({ path: folder, files: 1, documents: 1, ready: 1, pending: 0 })
+  }),
+)
+
+it.live("lets go of what an earlier engine kept of a long document for programs", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-jabisu-copies-")))
+    const folder = ReadCopy.folder(Global.make())
+    const [old, fresh] = ["0123abcd", "4567cdef"].map((mark) =>
+      path.join(folder, `${path.basename(tmp.path)}-${mark}.txt`),
+    )
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(() => Promise.all([old, fresh].map((file) => fs.rm(file, { force: true })))),
+    )
+    yield* Effect.promise(async () => {
+      await fs.mkdir(folder, { recursive: true })
+      for (const file of [old, fresh]) await fs.writeFile(file, "가나다")
+      const before = new Date(Date.now() - 25 * 60 * 60 * 1000)
+      await fs.utimes(old, before, before)
+    })
+    yield* startServer(tmp.path)
+    const there = (file: string) =>
+      Effect.promise(() =>
+        fs.stat(file).then(
+          () => true,
+          () => false,
+        ),
+      )
+    for (let tries = 0; tries < 200 && (yield* there(old)); tries++) yield* Effect.sleep("25 millis")
+    expect([yield* there(old), yield* there(fresh)]).toEqual([false, true])
   }),
 )
 

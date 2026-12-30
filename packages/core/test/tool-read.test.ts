@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect } from "bun:test"
+import fs from "fs/promises"
 import path from "path"
 import { DateTime, Effect, Exit, Layer, Result } from "effect"
+import { utils, write } from "xlsx"
 import { Money } from "@opencode/schema/money"
 import { Config } from "@opencode/core/config"
 import { Model } from "@opencode/core/model"
@@ -21,6 +23,7 @@ import { AbsolutePath, RelativePath } from "@opencode/core/schema"
 import { Global } from "@opencode/util/global"
 import { FileAccess } from "@opencode/core/file-access"
 import { location } from "./fixture/location"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { Tool } from "@opencode/core/tool"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
@@ -32,26 +35,29 @@ import { unusedIntegrations } from "./lib/integration"
 import { permissionLayer } from "./lib/permission"
 import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "./lib/tool"
 
-const readToolNode = makeLocationNode({
-  name: "test/read-tool-plugin",
-  layer: Layer.effectDiscard(registerToolPlugin(ReadTool.Plugin)),
-  deps: [
-    Tool.node,
-    ReadToolFileSystem.node,
-    FileAccess.node,
-    Image.node,
-    Permission.node,
-    SessionInstructions.node,
-    FSUtil.node,
-    Location.node,
-    Session.node,
-    Model.node,
-    Global.node,
-    Integration.node,
-    AppProcess.node,
-    httpClient,
-  ],
-})
+const readToolOn = (channel: string) =>
+  makeLocationNode({
+    name: "test/read-tool-plugin",
+    layer: Layer.effectDiscard(
+      registerToolPlugin(ReadTool.Plugin, { app: { name: "test", version: "test", channel } }),
+    ),
+    deps: [
+      Tool.node,
+      ReadToolFileSystem.node,
+      FileAccess.node,
+      Image.node,
+      Permission.node,
+      SessionInstructions.node,
+      FSUtil.node,
+      Location.node,
+      Session.node,
+      Model.node,
+      Global.node,
+      Integration.node,
+      AppProcess.node,
+      httpClient,
+    ],
+  })
 
 const assertions: Permission.AssertInput[] = []
 const missingPath = "__missing_read_target__.txt"
@@ -162,10 +168,11 @@ const locationLayer = Layer.succeed(
 const unavailableImage = Layer.mock(Image.Service, {
   normalize: () => Effect.fail(new Image.ResizerUnavailableError()),
 })
-const readLayer = (imageLayer: Layer.Layer<Image.Service>) =>
+/** The tool as a channel has it, over a stand-in for what reads the files unless it is to read real ones. */
+const readLayer = (imageLayer: Layer.Layer<Image.Service>, channel = "test", real = false) =>
   Layer.mergeAll(
-    AppNodeBuilder.build(LayerNode.group([Tool.node, readToolNode]), [
-      ReadToolFileSystem.node.replace(reader),
+    AppNodeBuilder.build(LayerNode.group([Tool.node, readToolOn(channel)]), [
+      ...(real ? [] : [ReadToolFileSystem.node.replace(reader)]),
       Permission.node.replace(permission),
       Config.node.replace(config),
       Image.node.replace(imageLayer),
@@ -183,6 +190,9 @@ const readLayer = (imageLayer: Layer.Layer<Image.Service>) =>
   )
 const it = testEffect(readLayer(imageLayer))
 const itWithoutResizer = testEffect(readLayer(unavailableImage))
+const channels = ["jabisu", "test"].map(
+  (channel) => [channel, testEffect(readLayer(imageLayer, channel, true))] as const,
+)
 const sessionID = Session.ID.make("ses_read_tool_test")
 
 describe("ReadTool", () => {
@@ -1094,6 +1104,35 @@ describe("ReadTool", () => {
       ])
     }),
   )
+
+  for (const [channel, itOn] of channels)
+    itOn.live(`gives programs the text of a long document on 자비수's channel only (${channel})`, () =>
+      Effect.gen(function* () {
+        const registry = yield* Tool.Service
+        const directory = (yield* tmpdirScoped()).path
+        const read = (rows: number) =>
+          Effect.gen(function* () {
+            const book = utils.book_new()
+            utils.book_append_sheet(book, utils.aoa_to_sheet(Array.from({ length: rows }, (_, row) => [`손님 ${row}`])))
+            const file = path.join(directory, `상담대장 ${rows}.xlsx`)
+            yield* Effect.promise(() => fs.writeFile(file, write(book, { type: "buffer", bookType: "xlsx" })))
+            const result = yield* executeTool(registry, {
+              sessionID,
+              ...toolIdentity,
+              call: { type: "tool-call", id: `call-${rows}`, name: "read", input: { path: file, limit: 1 } },
+            })
+            expect(result.status).toBe("completed")
+            return /All of this text is also in (.+?) \(UTF-8/.exec(JSON.stringify(result.content))?.[1]
+          })
+
+        const copy = yield* read(300)
+        expect([yield* read(3), copy !== undefined]).toEqual([undefined, channel === "jabisu"])
+        if (!copy) return
+        const file: string = JSON.parse(`"${copy}"`)
+        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(file, { force: true })))
+        expect((yield* Effect.promise(() => fs.readFile(file, "utf8"))).match(/손님 \d+/g)).toHaveLength(300)
+      }),
+    )
 
   it.effect("rejects unsupported binary discovered by a direct read", () =>
     Effect.gen(function* () {

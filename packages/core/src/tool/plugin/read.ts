@@ -53,7 +53,7 @@ export const Plugin = {
       process: yield* AppProcess.Service,
     }
 
-    const copies = ctx.app.channel === "jabisu" ? yield* ReadCopy.open(fs, join(global.tmp, "documents")) : undefined
+    const copy = ctx.app.channel === "jabisu" ? ReadCopy.keep(fs, ReadCopy.folder(global)) : undefined
 
     // A PDF reads as its text for a model without PDF input; an unknown model keeps the PDF itself.
     const pdfAsText = (sessionID: Parameters<typeof sessions.get>[0]) =>
@@ -82,7 +82,7 @@ export const Plugin = {
                   { offset: input.offset, limit: input.limit },
                   {
                     pdfAsText: pdfAsText(context.sessionID),
-                    ...(copies ? { copy: copies.keep } : {}),
+                    ...(copy ? { copy } : {}),
                     transcript: (path) =>
                       Transcribe.transcript(transcribeDeps, path).pipe(
                         Effect.mapError(
