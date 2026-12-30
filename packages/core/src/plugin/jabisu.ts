@@ -25,6 +25,7 @@ import { Permission } from "../permission.js"
 import { JabisuAnswer } from "./jabisu/answer.js"
 import { FilmCraft } from "./jabisu/filmcraft.js"
 import { JabisuDrafting } from "./jabisu/drafting.js"
+import { GuideState } from "./jabisu/guide-state.js"
 import { Exaone } from "./jabisu/exaone.js"
 import { FileName } from "./jabisu/file-name.js"
 import { FreeConsole } from "./jabisu/free-console.js"
@@ -223,6 +224,7 @@ export const Plugin = define({
       })
     })
     yield* ctx.tool.transform((editor) => editor.add(SkillTurnOn.tool({ fs, global })))
+    yield* GuideState.install(ctx, { fs, global })
 
     // Which MCP servers are on: the user's choices in 설정, which hold for every 작업실, and the servers a skill turned
     // on in this 작업실 until 자비수 restarts.
