@@ -35,6 +35,7 @@ import { ImageTool } from "./jabisu/image/tool.js"
 import { SvgTool } from "./jabisu/svg/tool.js"
 import { JabisuMcp } from "./jabisu/mcp-switches.js"
 import { McpTurnOn } from "./jabisu/mcp-turn-on.js"
+import { JabisuPdf } from "./jabisu/pdf.js"
 import { JabisuCommand } from "./jabisu/command.js"
 import { JabisuSafety } from "./jabisu/safety.js"
 import { JabisuWorkflow } from "./jabisu/workflow.js"
@@ -225,6 +226,7 @@ export const Plugin = define({
     })
     yield* ctx.tool.transform((editor) => editor.add(SkillTurnOn.tool({ fs, global })))
     yield* GuideState.install(ctx, { fs, global })
+    yield* JabisuPdf.install(ctx, { fs, global })
 
     // Which MCP servers are on: the user's choices in 설정, which hold for every 작업실, and the servers a skill turned
     // on in this 작업실 until 자비수 restarts.

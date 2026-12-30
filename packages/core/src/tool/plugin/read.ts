@@ -221,9 +221,7 @@ export const toModelContent = (path: string, offset: number | undefined, output:
         type: "text",
         text:
           (output.mime === "application/pdf" ? "PDF read successfully" : "Image read successfully") +
-          (output.copy === undefined
-            ? ""
-            : `\n[Its text is also in ${output.copy} (UTF-8 with a byte order mark: encoding="utf-8-sig" in Python). When asked to count, add up or compare what it says, go through that file with a program at once, before counting any of it by eye. For all else look at the PDF itself: scans, ticks, charts and the lines of tables are not in that file.]`),
+          (output.copy === undefined ? "" : `\n[${ReadCopy.beside(output.copy)}]`),
       },
       {
         type: "file",

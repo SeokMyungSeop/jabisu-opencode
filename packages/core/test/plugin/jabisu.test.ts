@@ -4,6 +4,7 @@ import path from "path"
 import { Effect, type Types } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient } from "effect/http"
+import { Media, Message } from "@opencode/ai"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { ConfigInstructionPlugin } from "@opencode/core/config/plugin/instruction"
@@ -832,6 +833,23 @@ describe("JabisuPlugin.Plugin", () => {
       }
       for (const words of ["녹취", "명단", "열지 않는다", "하위 일꾼(subagent)", "「설정 › 공급자」"])
         expect(FreeConsole.CAUTION).toContain(words)
+    }),
+  )
+
+  it.live("lets no request go out with a PDF that cannot be opened", () =>
+    Effect.gen(function* () {
+      const { free } = yield* run("jabisu", {})
+      const event = {
+        sessionID: "ses_pdf",
+        model: { providerID: "openrouter", id: "any" },
+        messages: [
+          Message.user({ type: "media", media: Media.base64("JVBERi0xLjQK", "application/pdf"), filename: "a.pdf" }),
+        ],
+      }
+      for (const hook of free.hooks.filter((item) => item.name === "compaction")) yield* hook.callback(event as never)
+      expect(event.messages[0]?.content).toEqual([
+        { type: "text", text: expect.stringContaining('ERROR: Cannot read "a.pdf"') },
+      ])
     }),
   )
 

@@ -8,8 +8,8 @@ export function openWorkDatabase(
 ): WorkDatabase | undefined {
   const db = options.readonly ? new Database(filename, { readonly: true }) : new Database(filename, { create: true })
 
-  if (!options.readonly) db.run("pragma journal_mode = wal")
   db.run("pragma busy_timeout = 3000")
+  if (!options.readonly) db.run("pragma journal_mode = wal")
 
   return {
     run: (sql, ...params) => void db.query<unknown, Value[]>(sql).run(...params),
