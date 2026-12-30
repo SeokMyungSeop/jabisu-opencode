@@ -96,9 +96,9 @@ describe("WorkIndex", () => {
       yield* indexAll(db)
       expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
 
-      // An index of version 2 holds broken text for the one and none for the other; opening it reads those two again, and
-      // no text that was read well, which a file that is open elsewhere just then would lose.
-      yield* write(path.join(folder, "그림.hwpx"), "not really one")
+      // An index of version 2 holds broken text for the one and none for the other; opening it reads those two again with
+      // what could not be read, and no text that was read well, which a file that is open elsewhere just then would lose.
+      yield* write(path.join(folder, "그림.hwpx"), "PK\u0003\u0004 cut short")
       yield* WorkIndex.scan(db, folder)
       yield* indexAll(db)
       db.run("update texts set body = '����' where rowid in (select id from files where ext = 'csv')")
@@ -109,13 +109,17 @@ describe("WorkIndex", () => {
       WorkIndex.migrate(db)
       const waiting = () =>
         db.all<{ name: string }>("select name from files where text_state = 'pending'").map((row) => row.name)
-      expect(waiting().toSorted()).toEqual(["메모.txt", "집행 현황.csv"])
+      expect(waiting().toSorted()).toEqual(["그림.hwpx", "메모.txt", "집행 현황.csv"])
       expect(search()).toEqual(["보고.md"])
       yield* indexAll(db)
       expect(search()).toEqual(["메모.txt", "보고.md", "집행 현황.csv"])
       // Once is enough.
       WorkIndex.migrate(db)
       expect(waiting()).toEqual([])
+      // One of version 3 has only what could not be read then, as more can be now.
+      db.run("update meta set value = '3' where key = 'version'")
+      WorkIndex.migrate(db)
+      expect(waiting()).toEqual(["그림.hwpx"])
     }),
   )
 

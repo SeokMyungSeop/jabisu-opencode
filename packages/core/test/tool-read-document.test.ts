@@ -2164,6 +2164,44 @@ describe("ReadDocument text to search", () => {
     expect(converted.text).toContain("(no text on this page; it may be a scanned image)")
   })
 
+  test("reads the letters of a PDF whose Korean font is not in it, and tells those of other languages from a scan", async () => {
+    // 가족 증명 as each way of writing Korean names its letters.
+    const written = {
+      "KSCms-UHC-H": "B0A1C1B720C1F5B8ED",
+      "KSC-EUC-H": "B0A1C1B720C1F5B8ED",
+      "UniKS-UCS2-H": "AC00C8710020C99DBA85",
+      "UniKS-UTF16-H": "AC00C8710020C99DBA85",
+    }
+    const pdf = (encoding: string, letters: string, ordering = "Korea1") => {
+      const text = `BT /F1 18 Tf 20 100 Td <${letters}> Tj ET`
+      return Buffer.from(
+        [
+          "%PDF-1.4",
+          "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+          "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+          "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+          `4 0 obj << /Length ${text.length} >> stream`,
+          text,
+          "endstream endobj",
+          `5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /HYSMyeongJo-Medium /Encoding /${encoding} /DescendantFonts [6 0 R] >> endobj`,
+          `6 0 obj << /Type /Font /Subtype /CIDFontType0 /BaseFont /HYSMyeongJo-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 1 >> /FontDescriptor 7 0 R >> endobj`,
+          "7 0 obj << /Type /FontDescriptor /FontName /HYSMyeongJo-Medium /Flags 6 /FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >> endobj",
+          "trailer << /Root 1 0 R >>",
+          "%%EOF",
+        ].join("\n"),
+      )
+    }
+
+    for (const [encoding, letters] of Object.entries(written))
+      expect([encoding, (await ReadDocument.convert("pdf", pdf(encoding, letters))).text]).toEqual([
+        encoding,
+        "## 쪽 1\n가족 증명",
+      ])
+    await expect(ReadDocument.convert("pdf", pdf("90ms-RKSJ-H", "93FA967B8CEA", "Japan1"))).rejects.toThrow(
+      "Chinese or Japanese font that is not in the file",
+    )
+  })
+
   test("reads what a PDF form was filled in with, even one with no other text", async () => {
     const field = (id: number, more: string) =>
       `${id} 0 obj << /Type /Annot /Subtype /Widget /Rect [10 10 90 30] /P 3 0 R ${more} >> endobj`

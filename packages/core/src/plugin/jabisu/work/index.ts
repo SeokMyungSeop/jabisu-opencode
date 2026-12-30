@@ -17,16 +17,36 @@ import type { WorkSettings } from "./settings.js"
 // documents' text fills an FTS5 trigram index in the background so Korean words match without a dictionary.
 // The indexer is the only writer; search opens the file read-only.
 
-export const VERSION = 3
+export const VERSION = 4
 
 /** Extensions whose text is indexed. */
-export const DOCUMENTS = new Set(["hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ods", "ppt", "pptx", "pdf", "txt", "md", "csv"])
+export const DOCUMENTS = new Set([
+  "hwp",
+  "hwpx",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "ods",
+  "ppt",
+  "pptx",
+  "pdf",
+  "txt",
+  "md",
+  "csv",
+])
 
 // Text past this length is not indexed; a longer document is still found by its start and its name.
 const MAX_TEXT = 500_000
 
 // Folders no one keeps work in, and lock or system files.
-const SKIPPED_DIRECTORIES = new Set(["node_modules", ".git", "$recycle.bin", "system volume information", "filmcraft previews"])
+const SKIPPED_DIRECTORIES = new Set([
+  "node_modules",
+  ".git",
+  "$recycle.bin",
+  "system volume information",
+  "filmcraft previews",
+])
 const skippedName = (name: string) =>
   name.startsWith("~$") || name.startsWith(".") || name === "Thumbs.db" || name === "desktop.ini"
 
@@ -49,16 +69,19 @@ export function migrate(db: WorkDatabase) {
   const version = db.get<{ value: string }>("select value from meta where key = 'version'")?.value
 
   if (version === String(VERSION)) return
-  // Version 2 read every text file as UTF-8, so what older Korean ones say was never found. Only those whose text came out
-  // broken, or not at all, are read again.
-  if (version === "2") {
+  if (version === "2" || version === "3") {
     db.transaction(() => {
-      db.run(
-        `update files set text_state = 'pending', text_reason = null where ext in ('txt', 'md', 'csv') and (
-          text_state = 'unsupported' or
-          exists (select 1 from texts where texts.rowid = files.id and instr(texts.body, char(65533)))
-        )`,
-      )
+      // Version 2 read every text file as UTF-8, so what older Korean ones say was never found. Only those whose text
+      // came out broken, or not at all, are read again.
+      if (version === "2")
+        db.run(
+          `update files set text_state = 'pending', text_reason = null where ext in ('txt', 'md', 'csv') and (
+            text_state = 'unsupported' or
+            exists (select 1 from texts where texts.rowid = files.id and instr(texts.body, char(65533)))
+          )`,
+        )
+      // Version 3 took a PDF whose Korean font is not in it for a scan, and refused a workbook that was cut short.
+      db.run("update files set text_state = 'pending', text_reason = null where text_state = 'unreadable'")
       db.run("insert or replace into meta (key, value) values ('version', ?)", String(VERSION))
     })
 
@@ -170,7 +193,13 @@ export const scan = Effect.fn("WorkIndex.scan")(function* (db: WorkDatabase, fol
   )
   const infos = yield* Effect.forEach(
     found,
-    (filepath) => Effect.promise(() => stat(filepath).then((info) => ({ filepath, info }), () => undefined)),
+    (filepath) =>
+      Effect.promise(() =>
+        stat(filepath).then(
+          (info) => ({ filepath, info }),
+          () => undefined,
+        ),
+      ),
     { concurrency: STAT_CONCURRENCY },
   )
   let changed = 0
@@ -251,7 +280,12 @@ export const extractNext = Effect.fn("WorkIndex.extractNext")(function* (db: Wor
     return true
   }
 
-  const bytes = yield* Effect.promise(() => readFile(row.path).then((buffer) => new Uint8Array(buffer), () => undefined))
+  const bytes = yield* Effect.promise(() =>
+    readFile(row.path).then(
+      (buffer) => new Uint8Array(buffer),
+      () => undefined,
+    ),
+  )
 
   if (!bytes) {
     settle("unreadable", "it cannot be read")
@@ -356,7 +390,9 @@ export function search(db: WorkDatabase, query: Query): Hit[] {
 
   if (query.words.length === 0)
     return db
-      .all<Omit<Hit, "match">>(`select ${columns} from files f ${where([])} order by f.mtime desc limit ?`, ...params, query.limit)
+      .all<
+        Omit<Hit, "match">
+      >(`select ${columns} from files f ${where([])} order by f.mtime desc limit ?`, ...params, query.limit)
       .map((hit) => ({ ...hit, match: "recent" }))
 
   const hits = new Map<string, Hit>()

@@ -51,12 +51,33 @@ async function hangul(format: "hwp" | "hwpx", bytes: Uint8Array) {
   return DocumentText.text(format, bytes)
 }
 
+/**
+ * What the letters of a Korean font are when the file only names it, as many forms of public offices do and count on the
+ * PC having it. PDF.js asks for these tables of Adobe's by name, and unpdf brings none: without them the letters are
+ * left out as if they were not there. `missing` is told of those not here, which are of Chinese and Japanese fonts.
+ */
+const letters = (missing: Set<string>) =>
+  class {
+    async fetch({ filename }: { readonly filename: string }) {
+      const { tables } = await import("./pdf-korean.js")
+      const name = filename.replace(/\.bcmap$/, "")
+      const table = tables[name]
+      if (table) return new Uint8Array(Buffer.from(table, "base64"))
+      missing.add(name)
+      throw new Error(`no table of the letters of ${name}`)
+    }
+  }
+
 /** Each page's text, and the pages without any. */
 async function pdf(bytes: Uint8Array): Promise<Converted> {
   const { extractText, getDocumentProxy } = await import("unpdf")
+  const missing = new Set<string>()
   // PDF.js detaches the buffer it is given, so it gets a copy. Verbosity 0 keeps its warnings about damaged
   // files off the console, which a terminal interface shares.
-  const document = await getDocumentProxy(new Uint8Array(bytes), { verbosity: 0 }).catch((error: unknown) => {
+  const document = await getDocumentProxy(new Uint8Array(bytes), {
+    verbosity: 0,
+    BinaryDataFactory: letters(missing),
+  }).catch((error: unknown) => {
     if (error instanceof Error && error.name === "PasswordException")
       throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
     throw error
@@ -72,7 +93,9 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   const pages = result.text.map((page) => page.trim())
   if (!pages.some(readable) && !answers.length)
     throw new DocumentText.Unreadable(
-      "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
+      missing.size
+        ? "its letters are of a Chinese or Japanese font that is not in the file; a model that accepts PDF input can read it"
+        : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
     )
   return {
     text: [
@@ -81,6 +104,9 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
           `## 쪽 ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
       ),
       ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
+      ...(missing.size
+        ? ["(이 PDF에는 파일에 글꼴이 들어 있지 않은 중국어나 일본어 글자가 있어요. 그 글자는 위의 글에서 빠졌어요.)"]
+        : []),
     ].join("\n\n"),
     blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
   }
