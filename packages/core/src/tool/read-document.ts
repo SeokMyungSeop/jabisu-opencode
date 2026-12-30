@@ -14,6 +14,8 @@ export const LABELS = { ...DocumentText.LABELS, pdf: "PDF" } satisfies Record<Fo
 export interface Converted {
   readonly text: string
   readonly blank: readonly number[]
+  /** What damage took of a PDF: some of its pages, or all from one on, of which nothing tells how many those were. */
+  readonly broken?: "pages" | "rest"
 }
 
 /** A sound document that says nothing here. A model that takes in its pages may see what it shows. */
@@ -29,7 +31,9 @@ export async function convert(format: Format, bytes: Uint8Array): Promise<Conver
       if (error.name === "PasswordException")
         throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
       // It says which way of locking it does not know. All else it stops at is a file it cannot take apart.
-      throw /encryption/.test(error.message) ? error : DocumentText.ruined()
+      throw /encryption/.test(error.message)
+        ? new DocumentText.Unreadable("it is encrypted in a way that cannot be read here", "locked")
+        : DocumentText.ruined()
     })
   const text =
     format === "hwp" || format === "hwpx" ? await hangul(format, bytes) : await DocumentText.text(format, bytes)
@@ -98,7 +102,7 @@ function unknown(name: string) {
     return [
       0,
       ...Array.from({ length: 0x100 }, (_, high) => [0xa1, 1, high, 0, ...length(0xff), 0xd8, 0]).flat(),
-      ...[0x20, 0x3000, 0x8140, 0xa140, 0xa1a1].flatMap((blank) => [0x81, 1, ...pair(blank), 0, 0x20]),
+      ...[0x01, 0x20, 0x3000, 0x8140, 0xa140, 0xa1a1].flatMap((blank) => [0x81, 1, ...pair(blank), 0, 0x20]),
     ]
   const codes = (from: number, to: number) => [
     ...[0x01, 1, ...pair(from), ...length(to - from)],
@@ -112,8 +116,79 @@ function unknown(name: string) {
 
 /** Each page's text, and the pages without any. */
 async function pdf(bytes: Uint8Array): Promise<Converted> {
-  const { getDocumentProxy } = await import("unpdf")
   const missing = new Set<string>()
+  const listed = await contents(bytes, missing)
+  const damaged = listed.texts.includes(undefined)
+  // Of a download that broke off, the letters left may be wrong ones without their fonts, and nothing would tell.
+  if (damaged && !ended(bytes)) throw DocumentText.ruined()
+  const { texts, unsure, answers } = damaged ? await contents(unlisted(bytes), missing).catch(() => listed) : listed
+  const pages = texts.map((page) => page?.replace(LOST, "").trim())
+  const blank = pages.flatMap((page, index) => (page !== undefined && readable(page) ? [] : [index + 1]))
+  const unread = blank.filter((page) => pages[page - 1] === undefined)
+  const lost = missing.size > 0 || texts.some((page) => page !== undefined && page.search(LOST) >= 0)
+  // PDF.js goes no further than a page that its list has wrong, as if that were the last.
+  const rest = unread.includes(pages.length)
+  if (blank.length === pages.length && !answers.length) {
+    if (rest) throw DocumentText.ruined()
+    throw new Wordless(
+      lost
+        ? "its letters are in a font that cannot be read here, often a Chinese or Japanese one; a model that accepts PDF input can read it"
+        : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
+    )
+  }
+  const none = `(no text on this page; it may be a scanned image${lost ? " or in a font that cannot be read here" : ""})`
+  return {
+    text: [
+      // Before all else, since a long one is read a part at a time.
+      ...(unread.length
+        ? [
+            `(주의: 이 PDF는 일부가 망가져 있어서 쪽 ${unread.join(", ")}의 글을 읽지 못했어요.${rest ? " 그 뒤에 쪽이 더 있었을 수도 있어요." : ""} 아래 글이 전부라고 보면 안 돼요. 빠진 쪽은 파일을 다시 받아야 볼 수 있다고 말하고, 파일을 뜯어 찾는 일은 부탁받을 때만 해 주세요.)`,
+          ]
+        : []),
+      ...pages.map((page, index) => {
+        if (page === undefined) return `## 쪽 ${index + 1}\n(이 쪽은 망가져 있어서 읽지 못했어요.)`
+        return `## 쪽 ${index + 1}\n${readable(page) ? page : none}`
+      }),
+      ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
+      ...(unsure
+        ? [
+            `(이 PDF는 그림이 많아 글꼴을 끝까지 확인하지 못했어요. 쪽 ${unsure}부터는 따로 적힌 4, 8, n, l 같은 글자가 체크 표시(✔)나 네모(■) 같은 기호일 수도 있어요.)`,
+          ]
+        : []),
+      ...(lost
+        ? [
+            "(이 PDF에는 여기서 읽지 못하는 글꼴로 쓴 글자가 있어서, 그 글자는 위의 글에서 빠졌어요. 중국어나 일본어 글자일 때가 많아요.)",
+          ]
+        : []),
+      ...(damaged && !unread.length ? [DocumentText.DAMAGED] : []),
+    ].join("\n\n"),
+    blank,
+    ...(unread.length ? { broken: rest ? ("rest" as const) : ("pages" as const) } : {}),
+  }
+}
+
+/** Whether a PDF has its end. One made to show its first page early, or changed later, has another before that. */
+function ended(bytes: Uint8Array) {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return file.lastIndexOf("%%EOF") > file.lastIndexOf("endobj")
+}
+
+/**
+ * The same PDF without what says where its table of parts is. The table may be wrong about a few of them, and PDF.js
+ * then looks through the file for each instead. One made to show its first page early has a second table at its start,
+ * which PDF.js takes for good only while the file is as long as that says, so not of this copy either.
+ */
+const unlisted = (bytes: Uint8Array) =>
+  Buffer.from(
+    Buffer.from(bytes)
+      .toString("latin1")
+      .replace(/\bstartxref\s+\d+/g, "startxref 0"),
+    "latin1",
+  )
+
+/** What is written on each page of a PDF, none for one that cannot be read, and what its form was filled in with. */
+async function contents(bytes: Uint8Array, missing: Set<string>) {
+  const { getDocumentProxy } = await import("unpdf")
   // PDF.js detaches the buffer it is given, so it gets a copy. Verbosity 0 keeps its warnings about damaged
   // files off the console, which a terminal interface shares.
   const document = await getDocumentProxy(new Uint8Array(bytes), {
@@ -130,47 +205,27 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       .then(async (fields) => formAnswers(fields, await severalChosen(document, fields)))
       .catch(() => []),
   ]).finally(() => document.loadingTask.destroy())
-  const pages = texts.map((page) => page.replace(LOST, "").trim())
-  const lost = missing.size > 0 || texts.some((page) => page.search(LOST) >= 0)
-  if (!pages.some(readable) && !answers.length)
-    throw new Wordless(
-      lost
-        ? "its letters are in a font that cannot be read here, often a Chinese or Japanese one; a model that accepts PDF input can read it"
-        : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
-    )
-  const none = `(no text on this page; it may be a scanned image${lost ? " or in a font that cannot be read here" : ""})`
-  return {
-    text: [
-      ...pages.map((page, index) => `## 쪽 ${index + 1}\n${readable(page) ? page : none}`),
-      ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
-      ...(unsure
-        ? [
-            `(이 PDF는 그림이 많아 글꼴을 끝까지 확인하지 못했어요. 쪽 ${unsure}부터는 따로 적힌 4, 8, n, l 같은 글자가 체크 표시(✔)나 네모(■) 같은 기호일 수도 있어요.)`,
-          ]
-        : []),
-      ...(lost
-        ? [
-            "(이 PDF에는 여기서 읽지 못하는 글꼴로 쓴 글자가 있어서, 그 글자는 위의 글에서 빠졌어요. 중국어나 일본어 글자일 때가 많아요.)",
-          ]
-        : []),
-    ].join("\n\n"),
-    blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
-  }
+  return { texts, unsure, answers }
 }
 
 /** What is written on each page, and the first page, from 1, from which on signs may stand there as letters. */
 async function pageTexts(document: PDFDocumentProxy) {
   const pages = await Promise.all(
     Array.from({ length: document.numPages }, (_, index) =>
-      document.getPage(index + 1).then(async (page) => {
-        const { items, styles } = await page.getTextContent()
-        return { page, styles, items: items.filter((item) => "str" in item) }
-      }),
+      document
+        .getPage(index + 1)
+        .then(async (page) => {
+          const { items, styles } = await page.getTextContent()
+          return { page, styles, items: items.filter((item) => "str" in item) }
+        })
+        .catch(() => undefined),
     ),
   )
-  const { drawn, unsure } = await dingbats(pages)
-  const texts = pages.map(({ items }) =>
-    items.map((item) => (drawn.has(item.fontName) ? signs(item.str) : item.str) + (item.hasEOL ? "\n" : "")).join(""),
+  const { drawn, unsure } = await dingbats(pages.filter((page) => page !== undefined))
+  const texts = pages.map((page) =>
+    page?.items
+      .map((item) => (drawn.has(item.fontName) ? signs(item.str) : item.str) + (item.hasEOL ? "\n" : ""))
+      .join(""),
   )
   return { texts, unsure }
 }

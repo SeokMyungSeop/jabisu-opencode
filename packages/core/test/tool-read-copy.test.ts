@@ -34,14 +34,14 @@ it.effect("lets go of a text after a day though no other document is read, and o
     const keep = ReadCopy.keep(files, folder)
     const [old, fresh] = [(yield* keep("ses_one", "가나다"))!, (yield* keep("ses_two", "라마바"))!]
     // As they were named before each conversation had its folder.
-    const before = path.join(folder, `어제.hwpx-${path.basename(old)}`)
+    const [before, today] = ["어제", "오늘"].map((name) => path.join(folder, `${name}.hwpx-${path.basename(old)}`))
     const others = ["남의 것.txt", "보고서-20261230.txt", path.join("chat-20261230", "내 메모.txt")].map((name) =>
       path.join(folder, name),
     )
     const now = Date.now()
     yield* TestClock.setTime(now)
     yield* Effect.promise(async () => {
-      await fs.copyFile(old, before)
+      for (const file of [before, today]) await fs.copyFile(old, file)
       await fs.mkdir(path.dirname(others[2]))
       for (const file of others) await fs.writeFile(file, "그대로")
       const yesterday = new Date(now - 25 * 60 * 60 * 1000)
@@ -64,9 +64,9 @@ it.effect("lets go of a text after a day though no other document is read, and o
 
     // One an earlier engine left goes when this one starts, and the rest as their day is over.
     yield* Effect.forkScoped(ReadCopy.sweep(files, folder), { startImmediately: true })
-    yield* left(0, fresh, ...others)
+    yield* left(0, fresh, today, ...others)
     yield* TestClock.adjust("23 hours")
-    yield* left(0, fresh, ...others)
+    yield* left(0, fresh, today, ...others)
     yield* left("1 hour", ...others)
   }),
 )

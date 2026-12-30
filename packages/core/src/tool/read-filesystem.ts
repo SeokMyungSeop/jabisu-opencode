@@ -178,8 +178,12 @@ export const read = Effect.fn("ReadTool.read")(function* (
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)
-    const copy =
-      media === "application/pdf" && options.copy ? yield* pdfCopy(whole.bytes, resource, options.copy) : undefined
+    const seen = media === "application/pdf" && options.copy ? yield* pdfText(whole.bytes, resource) : undefined
+    // A provider may refuse one whose pages break off, or show a blank page in place of what it cannot open.
+    if (seen?.broken === "rest")
+      return yield* converted(input, resource, seen.text, ReadDocument.LABELS.pdf, page, options)
+    // A program would leave out the pages that are not in its text, and count too few.
+    const copy = seen && !seen.broken ? yield* copied(seen.text, options) : undefined
     return {
       type: "file" as const,
       uri: pathToFileURL(input).href,
@@ -346,10 +350,24 @@ const document = Effect.fnUntraced(function* (
             reason: `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
           }),
   })
-  const lines = content.split("\n")
-  const copy = lines.length > LONG_DOCUMENT_LINES && options.copy ? yield* options.copy(content) : undefined
-  return yield* textDocument(input, resource, lines.flatMap(wrapped).join("\n"), label, page, copy)
+  return yield* converted(input, resource, content, label, page, options)
 })
+
+/** A page of a converted document's text, and where all of a long one is. */
+const converted = Effect.fnUntraced(function* (
+  input: AbsolutePath,
+  resource: string,
+  content: string,
+  label: string,
+  page: PageInput,
+  options: ReadOptions,
+) {
+  const text = content.split("\n").flatMap(wrapped).join("\n")
+  return yield* textDocument(input, resource, text, label, page, yield* copied(content, options))
+})
+
+const copied = (content: string, options: ReadOptions) =>
+  content.split("\n").length > LONG_DOCUMENT_LINES && options.copy ? options.copy(content) : Effect.succeed(undefined)
 
 const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
   new DocumentError({
@@ -361,26 +379,21 @@ const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
   })
 
 /**
- * Where the text of a long PDF is that the model takes in as it is, since it counts what it sees by eye. One that is
- * locked or damaged is not for it to take in: its provider refuses the whole request, and the person gets no answer.
+ * What can be read of a PDF that the model takes in as it is, or nothing of one it sees more of, such as scans. One that
+ * is locked, or of which nothing can be read, is not for it to take in: its provider refuses the whole request, and the
+ * person gets no answer.
  */
-const pdfCopy = Effect.fnUntraced(function* (
-  bytes: Uint8Array,
-  resource: string,
-  copy: NonNullable<ReadOptions["copy"]>,
-) {
-  const content = yield* Effect.tryPromise({
-    try: () => ReadDocument.text("pdf", bytes),
+const pdfText = (bytes: Uint8Array, resource: string) =>
+  Effect.tryPromise({
+    try: () => ReadDocument.convert("pdf", bytes),
     catch: (cause) => cause,
   }).pipe(
     Effect.catch((cause) =>
       cause instanceof DocumentText.Unreadable && !(cause instanceof ReadDocument.Wordless)
         ? Effect.fail(unreadable(resource, cause))
-        : Effect.succeed(""),
+        : Effect.succeed(undefined),
     ),
   )
-  return content.split("\n").length > LONG_DOCUMENT_LINES ? yield* copy(content) : undefined
-})
 
 /**
  * A line of a converted document, going on in the next when it is too long to show. A cell of a table is on one line

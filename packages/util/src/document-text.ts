@@ -1467,7 +1467,7 @@ function hwpFlags(streams: Map<string, Uint8Array>) {
   const header = streams.get("/FileHeader")
   if (!header || header.length < 40 || !startsWith(header, HWP_MAGIC))
     // The names of a Hangul document's streams may be all that is left to tell that it is one.
-    throw header || [...streams.keys()].some((name) => name.startsWith("/BodyText/"))
+    throw header || [...streams.keys()].some((name) => /^\/(?:BodyText\/|DocInfo$|Prv(?:Text|Image)$)/.test(name))
       ? ruined()
       : new Unreadable("it is cut short or damaged (끊겼거나 망가진 파일), or not an HWP document")
   return view(header).getUint32(36, true)
@@ -2016,7 +2016,7 @@ type Zip = {
   readonly damaged: () => boolean
   /** Whether the list of parts at the file's end is gone, as from a download that broke off, and maybe parts with it. */
   readonly cut: boolean
-  /** Whether what stands before a part is not as the list says, which hinders other readers and not this one. */
+  /** Whether what stands before a part does not say what the list does, which hinders other readers and not this one. */
   readonly askew: boolean
   /** The damaged ones of the parts read so far: those the file ends in, and those that are not what was put in. */
   readonly torn: ReadonlyMap<string, "cut" | "spoiled">
@@ -2086,6 +2086,10 @@ function zip(bytes: Uint8Array, limit = MAX_DOCUMENT_BYTES): Zip {
     }
     known.set(entry.local, entry)
     if (data.getUint32(entry.local, true) !== ZIP_PART || nameAt(entry.local) !== name) askew = true
+    // One written while it was made has no sizes here, and one from a program that always writes for a file past 4 GiB
+    // says elsewhere what they are.
+    const sizes = [data.getUint32(entry.local + 18, true), data.getUint32(entry.local + 22, true)]
+    if (sizes.some((size, index) => size && size !== [entry.size, entry.expanded][index])) askew = true
     // A name damaged in the list alone is right here.
     if (!entries.has(nameAt(entry.local))) entries.set(nameAt(entry.local), entry)
   }
