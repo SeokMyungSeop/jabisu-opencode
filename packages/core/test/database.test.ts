@@ -21,9 +21,9 @@ const openModes = (filename: string) =>
 // The other holds it as an engine that begins at the same moment does, until it has made its tables.
 const HOLDS = `
   const { Database } = require("bun:sqlite")
-  const db = new Database(process.argv.at(-1))
+  const db = new Database(process.argv.at(-2))
   db.run("create table held (at integer)")
-  db.run("begin exclusive")
+  db.run("begin " + process.argv.at(-1))
   console.log("held")
   Bun.sleepSync(300)
   db.run("commit")
@@ -35,19 +35,25 @@ test.each([
   ["Node", () => import("@opencode/core/database/sqlite.node")],
 ] as const)("waits with %s's SQLite for a file another process holds for a moment", async (_, load) => {
   await using tmp = await tmpdir()
-  const filename = path.join(tmp.path, "opencode.db")
-  const other = Bun.spawn([process.execPath, "-e", HOLDS, filename], { stdout: "pipe", stderr: "inherit" })
-  await other.stdout.getReader().read()
   const { sqliteLayer } = await load()
-  const mode = Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    return yield* sql.unsafe("PRAGMA journal_mode")
-  })
+  for (const [how, disableWAL, query, answer] of [
+    ["exclusive", true, "SELECT count(*) AS count FROM held", { count: 0 }],
+    // What may still be read is opened, and then its journal cannot be changed, for which SQLite does not wait itself.
+    ["immediate", false, "PRAGMA journal_mode", { journal_mode: "wal" }],
+  ] as const) {
+    const filename = path.join(tmp.path, `${how}.db`)
+    const other = Bun.spawn([process.execPath, "-e", HOLDS, filename, how], { stdout: "pipe", stderr: "inherit" })
+    await other.stdout.getReader().read()
+    const asked = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      return yield* sql.unsafe(query)
+    })
 
-  expect(await Effect.runPromise(mode.pipe(Effect.provide(sqliteLayer({ filename })), Effect.scoped))).toEqual([
-    { journal_mode: "wal" },
-  ])
-  await other.exited
+    expect(
+      await Effect.runPromise(asked.pipe(Effect.provide(sqliteLayer({ filename, disableWAL })), Effect.scoped)),
+    ).toEqual([answer])
+    await other.exited
+  }
 })
 
 describe.skipIf(process.platform === "win32")("Database file permissions", () => {

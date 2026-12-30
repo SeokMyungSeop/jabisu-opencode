@@ -1,6 +1,6 @@
 export * as Sqlite from "./sqlite.js"
 
-import { Context, Effect, Fiber, Scope, Semaphore, Stream } from "effect"
+import { Context, Effect, Fiber, Schedule, Scope, Semaphore, Stream } from "effect"
 import { identity } from "effect/Function"
 import { SqlClient, Statement } from "effect/sql"
 import type { Connection } from "effect/sql/SqlConnection"
@@ -13,6 +13,23 @@ export interface ClientConfig {
   readonly transformResultNames?: (str: string) => string
   readonly transformQueryNames?: (str: string) => string
 }
+
+/**
+ * Two processes that make the same file at the same moment both hold it when they change its journal, and SQLite has
+ * one of them fail at once, however long it may wait for the other.
+ */
+export const enableWAL = (run: (query: string) => unknown) =>
+  Effect.try({
+    try: () => run("PRAGMA journal_mode = WAL;"),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.retry({
+      // Bun and Node number it under different names, and say the same.
+      while: (cause) => cause instanceof Error && cause.message === "database is locked",
+      schedule: Schedule.spaced("20 millis").pipe(Schedule.upTo({ duration: "5 seconds" })),
+    }),
+    Effect.orDie,
+  )
 
 type Run = (
   query: string,
