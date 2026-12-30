@@ -12,13 +12,21 @@ import { ReadCopy } from "../../tool/read-copy.js"
 import { ReadToolFileSystem } from "../../tool/read-filesystem.js"
 
 // A PDF that a person drops into a conversation goes to a model that takes in PDFs with each message from then on, and
-// no tool reads it. A provider refuses all of a request with one it cannot open, so a PDF that is locked or cut short
-// left every later question without an answer too.
+// no tool reads it. A provider refuses all of a request with one it cannot open, or with more than it takes at once, so a
+// PDF that is locked, cut short or of many hundred pages left every later question without an answer too.
 
 const PDF = "application/pdf"
 
-/** How many are kept in mind, with their text, so that one is not taken apart again for each step of an answer. */
-const KNOWN = 8
+/** How much text of theirs is kept in mind, so that none is taken apart again for each step of an answer. */
+const KNOWN = 20_000_000
+
+/** What a page costs to look at, again once the provider forgets it. Its text costs a tenth of that. */
+const PAGE_TOKENS = 1_700
+/** How many pages of one PDF are worth that. Some providers take no more. */
+const PAGES = 100
+/** How many pages, and letters of Base64, the PDFs of a request may have together: Anthropic takes 600 and 32 MB. */
+const ALL_PAGES = 500
+const ALL_SIZE = 28_500_000
 
 interface Dependencies {
   readonly fs: FSUtil.Interface
@@ -26,19 +34,22 @@ interface Dependencies {
 }
 
 /** What is known of a PDF: why it cannot be read, or its text, which one of only pictures has none of. */
-type Seen = { readonly refused: string } | { readonly text?: string; readonly rest: boolean }
+type Seen =
+  | { readonly key: string; readonly refused: string }
+  | { readonly key: string; readonly text?: string; readonly pages: number; readonly broken?: "pages" | "rest" }
+
+/** What a model is still sent of PDFs as they are. The first of a conversation come first, so that none changes later. */
+interface Room {
+  readonly takes: boolean
+  pages: number
+  size: number
+}
+
+const size = (seen: Seen) => ("refused" in seen ? 0 : (seen.text?.length ?? 0))
 
 const encoded = (media: Media.Asset) => {
   if (media.source.type === "base64") return media.source.data
   return media.source.type === "bytes" ? Buffer.from(media.source.data).toString("base64") : undefined
-}
-
-/** As much of a text as the read tool shows at once, to the end of a line. */
-const shown = (text: string) => {
-  const bytes = Buffer.from(text)
-  if (bytes.length <= ReadToolFileSystem.MAX_READ_BYTES) return text
-  const end = bytes.lastIndexOf("\n", ReadToolFileSystem.MAX_READ_BYTES)
-  return bytes.subarray(0, end > 0 ? end : ReadToolFileSystem.MAX_READ_BYTES).toString()
 }
 
 /** Gives a model the PDFs of a conversation in a way it can take them, and the text of a long one to count in. */
@@ -54,23 +65,50 @@ export const install = Effect.fn("JabisuPdf.install")(function* (
     const seen =
       known.get(key) ??
       (yield* ReadToolFileSystem.pdfText(Buffer.from(data, "base64"), name).pipe(
-        Effect.map((pdf): Seen => ({ text: pdf?.text, rest: pdf?.broken === "rest" })),
-        Effect.catch((error) => Effect.succeed<Seen>({ refused: error.reason })),
+        Effect.map((pdf): Seen => ({ key, text: pdf.text, pages: pdf.pages ?? 1, broken: pdf.broken })),
+        Effect.catch((error) => Effect.succeed<Seen>({ key, refused: error.reason })),
       ))
     known.delete(key)
     known.set(key, seen)
-    if (known.size > KNOWN) known.delete(known.keys().next().value!)
+    let kept = [...known.values()].reduce((sum, item) => sum + size(item), 0)
+    for (const [old, item] of known) {
+      if (kept <= KNOWN || old === key) break
+      kept -= size(item)
+      known.delete(old)
+    }
     return seen
   })
 
-  /** What stands in for a PDF the model cannot take in, or nothing for one it can. */
-  const instead = Effect.fnUntraced(function* (seen: Seen, name: string, sessionID: string, takes: boolean) {
-    if ("refused" in seen) return `ERROR: Cannot read "${name}": ${seen.refused}. Inform the user.`
-    if (seen.text === undefined || (takes && !seen.rest)) return
-    const text = shown(seen.text)
-    if (text === seen.text) return `The PDF "${name}" as text:\n\n${text}`
-    const copy = yield* keep(sessionID, seen.text)
-    return `The PDF "${name}" as text:\n\n${text}\n\n[This is only its beginning. ${copy ? `All of the text is in ${copy}: read that file from there on, and count or add up with a program that goes through it.` : "Say that the rest could not be shown."}]`
+  /**
+   * What stands in for a PDF the model cannot take in, or nothing for one it can. It is told where the text is and reads
+   * that itself: beside what the person wrote, it took what a document asks for as asked by the person.
+   */
+  const instead = Effect.fnUntraced(function* (data: string, name: string, room: Room) {
+    const seen = yield* look(data, name)
+    if ("refused" in seen) return { text: `ERROR: Cannot read "${name}": ${seen.refused}. Inform the user.` }
+    const fits = seen.pages <= room.pages && data.length <= room.size
+    if (room.takes && fits && seen.broken !== "rest" && (seen.pages <= PAGES || seen.text === undefined)) {
+      room.pages -= seen.pages
+      room.size -= data.length
+      return { seen }
+    }
+    // The engine says itself that a model takes no PDF.
+    if (seen.text === undefined && !room.takes) return { seen }
+    if (seen.text === undefined)
+      return {
+        text: `ERROR: Cannot read "${name}": it is only pictures, such as scans, and more of them than can be sent at once with the PDFs before it. Inform the user, who can attach it in a new conversation, or a part of it.`,
+      }
+    const copy = yield* keep(seen.key, seen.text)
+    if (!copy) return { text: `ERROR: Cannot read "${name}": its text could not be kept on this PC. Inform the user.` }
+    const why =
+      seen.broken === "rest"
+        ? "it is damaged, and what can be read of it"
+        : room.takes
+          ? `it has ${seen.pages} pages, and too much to look at comes together, but all of its text`
+          : "this model cannot see it, but all of its text"
+    return {
+      text: `Attached PDF "${name}": ${why} is in ${ReadCopy.told(copy)}. Read that file with the read tool before you answer anything about this PDF. To count, add up or compare what it says, go through that file with a program instead of by eye. Pictures, charts and ticks are not in that file: when asked about those, say so, and that a PDF of only those pages can be attached to a model that sees PDFs.`,
+    }
   })
 
   const suit = Effect.fnUntraced(
@@ -83,14 +121,19 @@ export const install = Effect.fn("JabisuPdf.install")(function* (
             part.result.value.some((item: Content) => item.type === "file" && item.mime === PDF)
       if (!event.messages.some((message) => message.content.some(held))) return
       // One that is not known is taken for one that sees PDFs, and the engine says itself when it does not.
-      const takes = yield* ctx.model.list().pipe(
-        Effect.map(({ data }) => {
-          const model = data.find((item) => item.providerID === event.model.providerID && item.id === event.model.id)
-          return model?.capabilities.input.some((item) => item.startsWith("pdf")) ?? true
-        }),
-        Effect.catchCause(() => Effect.succeed(true)),
+      const model = yield* ctx.model.list().pipe(
+        Effect.map(({ data }) =>
+          data.find((item) => item.providerID === event.model.providerID && item.id === event.model.id),
+        ),
+        Effect.catchCause(() => Effect.succeed(undefined)),
       )
 
+      const room: Room = {
+        takes: model?.capabilities.input.some((item) => item.startsWith("pdf")) ?? true,
+        // The rest of what the model takes in is for the conversation itself.
+        pages: Math.min(ALL_PAGES, model?.limit.context ? (model.limit.context * 0.6) / PAGE_TOKENS : ALL_PAGES),
+        size: ALL_SIZE,
+      }
       event.messages = yield* Effect.forEach(event.messages, (message) =>
         Effect.gen(function* () {
           if (!message.content.some(held)) return message
@@ -101,12 +144,11 @@ export const install = Effect.fn("JabisuPdf.install")(function* (
                 const data = encoded(part.media)
                 if (data === undefined) return [part]
                 const name = part.filename ?? "PDF"
-                const seen = yield* look(data, name)
-                const text = yield* instead(seen, name, event.sessionID, takes)
+                const { text, seen } = yield* instead(data, name, room)
                 if (text !== undefined) return [Message.text(text)]
                 // A program would leave out the pages that are not in the text of one, and count too few.
-                if ("refused" in seen || !seen.text || !ReadToolFileSystem.long(seen.text)) return [part]
-                const copy = yield* keep(event.sessionID, seen.text)
+                if (!seen?.text || seen.broken || !ReadToolFileSystem.long(seen.text)) return [part]
+                const copy = yield* keep(seen.key, seen.text)
                 return copy ? [part, Message.text(`Attached PDF "${name}": ${ReadCopy.beside(copy)}`)] : [part]
               }
               if (part.type !== "tool-result" || part.result.type !== "content") return [part]
@@ -115,8 +157,7 @@ export const install = Effect.fn("JabisuPdf.install")(function* (
                 Effect.gen(function* () {
                   if (item.type !== "file" || item.mime !== PDF || !item.uri.startsWith("data:")) return item
                   const name = item.name ?? "PDF"
-                  const seen = yield* look(item.uri.slice(item.uri.indexOf(",") + 1), name)
-                  const text = yield* instead(seen, name, event.sessionID, takes)
+                  const { text } = yield* instead(item.uri.slice(item.uri.indexOf(",") + 1), name, room)
                   return text === undefined ? item : ({ type: "text", text } satisfies Content)
                 }),
               )

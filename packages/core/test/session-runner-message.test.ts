@@ -499,6 +499,30 @@ Earlier work
     ])
   })
 
+  test("tells of an inline file that is not what its name says", () => {
+    const locked = { data: Base64.make("U0NEU0EwMDI="), mime: "application/octet-stream", name: "보고서.pdf" }
+    const messages = toLLMMessages(
+      [
+        SessionMessage.User.make({
+          id: id("user-locked-file"),
+          type: "user",
+          text: "요약해 줘",
+          files: [
+            FileAttachment.make({ ...locked, source: { type: "inline" } }),
+            FileAttachment.make({ ...locked, source: { type: "uri", uri: pathToFileURL("/project/보고서.pdf").href } }),
+          ],
+          time: { created },
+        }),
+      ],
+      model,
+    )
+
+    expect(messages[0]?.content).toMatchObject([
+      { type: "text", text: "요약해 줘" },
+      { type: "text", text: expect.stringMatching(/^ERROR: Cannot read "보고서\.pdf": .*문서 보안, DRM/) },
+    ])
+  })
+
   test("uses materialized image and PDF data as provider media", () => {
     const data = Base64.make("AAECAw==")
     const messages = toLLMMessages(
