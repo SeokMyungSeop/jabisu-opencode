@@ -169,6 +169,8 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   expect(more).toMatch(
     /이번 말만 하던 일이 끝난 뒤에 전하려면 Enter 대신 Ctrl\+Enter로 보낸다\..*늘 그렇게 하려면 설정/,
   )
+  // Without this both models told whoever had changed the setting that the key does what it did before.
+  expect(more).toContain("바꾼 뒤에는 거꾸로 Ctrl+Enter로 보낸 말만 바로 전해진다")
   const beside = lines("workroom.md").filter((said) => said.includes("일하는 중에도"))
   expect(beside.some((text) => sentences(text).some((said) => /한 번만.*반대로.*Ctrl\+Enter/.test(said)))).toBe(true)
   for (const text of [more, ...beside]) expect(text).not.toMatch(/기다려야|끝난 뒤에만|보낼 수 없|보내지 못|보내면 안/)
@@ -209,7 +211,13 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   // A reminder has no AI, and one who asked for another in it was sent to choose one all the same.
   const chosen = [...steps.matchAll(/「[^」]+」/g)].map(([said]) => said)
   const ai = line("SKILL.md", "예약이 쓸 AI(하이쿠, 딥시크 등) 바꾸기")
-  for (const said of [...chosen, "말로는 못 바꾼다", `「${words("schedule", "kind.remind")}」 예약에는 AI가 없다`])
+  // Whoever read the first page alone said that nothing more can come into the list.
+  for (const said of [
+    ...chosen,
+    `${listed} 나온다`,
+    "말로는 못 바꾼다",
+    `「${words("schedule", "kind.remind")}」 예약에는 AI가 없다`,
+  ])
     expect(ai).toContain(said)
   expect(changing[0]).toContain(`「${words("schedule", "kind.remind")}」 예약은 AI가 일하지 않아서 ${chosen[1]}가 없고`)
   // Whoever answered from the first page alone let the free console do the work of a schedule.
@@ -239,6 +247,14 @@ test("the manual does not say the opposite of what 자비수 does", () => {
   ])
     expect(back.replaceAll("*", "")).toContain(said)
   expect(back).toContain("30일이 지나거나 예약을 지우면 되돌릴 수 없다")
+  // Once the files are back the button has another name, and both models told people to press the one that is gone.
+  expect(read("packages/gui-extensions/src/schedule/window.tsx")).toContain(
+    'props.run.back ? "action.redo" : "action.restore"',
+  )
+  const [redo] = words("schedule", "action.redo").split(" (")
+  expect(lines("schedule.md").find((text) => text.startsWith("- 바꾼 파일 되돌리기"))).toContain(
+    `「${restore}」를 누르면 돌아와요. 되돌린 뒤에는 그 단추가 「${redo}」로 바뀌고, 누르면 예약이 만든 내용으로 다시 가요`,
+  )
   const refused = line("trouble.md", "예약이 바꾼 파일을 되돌리지 못한다")
   expect(refused).toContain("읽기 전용 파일이 안 되던 것은 1.7.1에서 고쳤다")
   expect(read("packages/core/src/plugin/jabisu/schedule/runner.ts")).toMatch(/KEEP = \{.* days: 30 \}/)
@@ -260,6 +276,22 @@ test("the manual does not say the opposite of what 자비수 does", () => {
     "작업실 밖의 파일은 남기지 않아서 되돌릴 수 없고",
   )
   expect(read("README.md")).toContain("작업실 밖의 파일은 고치면 되돌릴 수 없고")
+  // What Python saves outside is stopped with no question, and the run ends as done; people waited to be asked.
+  expect(read("packages/core/src/plugin/jabisu/schedule/held.ts")).toContain('stop("작업실 밖의 파일을 고칠")')
+  const papers = lines("schedule.md").findIndex((text) => text.includes("작업실 밖의 엑셀·워드·한글 파일은"))
+  expect(lines("schedule.md")[papers - 1]).toContain(
+    "작업실 밖의 파일을 고칠 때(엑셀·워드·한글 파일은 바로 아래를 보세요)",
+  )
+  for (const said of [
+    "예약이 고치지 못할 때가 많아요",
+    `허락 창도 뜨지 않고, 원본을 그대로 둔 채 「${words("schedule", "outcome.done")}」으로 끝나요`,
+    "작업실에 사본을 두고",
+  ])
+    expect(lines("schedule.md")[papers]).toContain(said)
+  // Whoever read the first page alone said that nothing tells of a high cost.
+  expect(read("packages/app/src/shell/nav/schedule-news.tsx")).toContain("MUCH = { won: 10_000,")
+  expect(line("SKILL.md", "돈이 얼마 드나")).toContain("이번 달 합계가 만 원을 넘으면 한 번 알려 준다")
+  expect(lines("schedule.md").find((text) => text.startsWith("- 요금은"))).toContain("만 원을 넘으면 한 번 알려 줘요")
   // What a schedule cost stays in the sum of the month when it is removed.
   expect(read("packages/core/src/plugin/jabisu/schedule/store.ts")).toContain("also by those that were removed since")
   expect(lines("schedule.md").find((text) => text.startsWith("- 요금은"))).toContain(
@@ -387,8 +419,21 @@ test("the manual knows what the last update brought", () => {
   // A longer one is not shown to any model for the look of it, and people asked for its charts.
   const pages = /const PAGES = (\d+)/.exec(read("packages/core/src/plugin/jabisu/pdf.ts"))?.[1]
   expect(lines("documents.md").find((said) => said.includes(`PDF가 ${pages}쪽을 넘으면`))).toMatch(
-    /글로 읽어요\. .*도표·체크 표시는 보지 못하니, 볼 쪽만 뽑은 PDF를 새 대화에 붙이세요\..*스캔한 PDF는 .*통째로 보지만/,
+    /글로 읽어요\. .*도표·체크 표시는 보지 못하니, 볼 쪽만 뽑은 PDF를 새 대화에 붙이세요\./,
   )
+  // A scan is looked at whatever its length, but not one with letters laid over it, nor by a model that takes in little.
+  expect(lines("documents.md").find((said) => said.includes("글자가 없는 스캔은"))).toMatch(
+    new RegExp(
+      `글자가 없는 스캔은 ${pages}쪽이 넘어도 통째로 봐요\\..*한 번에 받는 양이 적은 AI는 쪽이 많은 스캔을 못 보니.*글자를 입힌 스캔.*${pages}쪽이 넘으면 글로 읽어요`,
+    ),
+  )
+  const charts = line("SKILL.md", "PDF 속 그림·도표나 스캔한 PDF도 보나")
+  for (const said of [
+    `글이 든 PDF가 ${pages}쪽을 넘으면 글만 읽고 그림은 못 보니, 볼 쪽만 뽑은 PDF를 새 대화에 붙이게 한다`,
+    // Without this a model said of a long scan that it cannot be seen either.
+    "글자가 없는 스캔은 넘어도 본다",
+  ])
+    expect(charts).toContain(said)
   expect(line("trouble.md", "PDF나 스캔한 문서를 못 읽는다")).toMatch(
     new RegExp(`PDF가 ${pages}쪽을 넘으면 그 모델도 글만 읽으니, .*그 쪽만 뽑아 새 대화에 붙이게 한다`),
   )
@@ -410,6 +455,8 @@ test("the manual knows what the last update brought", () => {
     "긴 명단을 프로그램으로 세고",
     "끊긴 엑셀·워드도 읽을 수 있는 데까지 읽고",
     "PDF의 체크 표시를 바르게 읽고",
+    // Without it a model said that it sees the charts of 250 pages, and did not open the manual: 5 of 5 times.
+    `글이 든 PDF가 ${pages}쪽 넘으면 그림을 못 보고`,
     "예약이 작업실에서 고친 파일을 되돌려 준다",
     "'묻는' 말이면 아는 대로 답하지 말고 먼저 연다",
     "일을 '시키는' 말이면 그 속에 파일·오류·업데이트 이야기가 있어도 열지 않는다",
