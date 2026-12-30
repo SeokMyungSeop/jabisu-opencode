@@ -366,8 +366,11 @@ const converted = Effect.fnUntraced(function* (
   return yield* textDocument(input, resource, text, label, page, yield* copied(content, options))
 })
 
+/** Whether a document is one to go through with a program. */
+export const long = (content: string) => content.split("\n").length > LONG_DOCUMENT_LINES
+
 const copied = (content: string, options: ReadOptions) =>
-  content.split("\n").length > LONG_DOCUMENT_LINES && options.copy ? options.copy(content) : Effect.succeed(undefined)
+  long(content) && options.copy ? options.copy(content) : Effect.succeed(undefined)
 
 const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
   new DocumentError({
@@ -383,7 +386,7 @@ const unreadable = (resource: string, cause: DocumentText.Unreadable) =>
  * is locked, or of which nothing can be read, is not for it to take in: its provider refuses the whole request, and the
  * person gets no answer.
  */
-const pdfText = (bytes: Uint8Array, resource: string) =>
+export const pdfText = (bytes: Uint8Array, resource: string) =>
   Effect.tryPromise({
     try: () => ReadDocument.convert("pdf", bytes),
     catch: (cause) => cause,

@@ -67,3 +67,7 @@ export const keep = (fs: FSUtil.Interface, folder: string) =>
     },
     Effect.orElseSucceed(() => undefined),
   )
+
+/** Tells a model that sees a PDF itself of its text beside it, which is what there is to count in. */
+export const beside = (file: string) =>
+  `Its text is also in ${file} (UTF-8 with a byte order mark: encoding="utf-8-sig" in Python). When asked to count, add up or compare what it says, go through that file with a program at once, before counting any of it by eye. For all else look at the PDF itself: scans, ticks, charts and the lines of tables are not in that file.`
