@@ -2338,11 +2338,45 @@ describe("ReadDocument text to search", () => {
       expect.stringContaining("그 글자는 위의 글에서 빠졌어요."),
     ])
 
-    // PDF.js asks for the files of these two fonts as well, and nothing is left out without them.
+    // PDF.js asks for the file of this font as well, and nothing is left out without it.
     const helvetica = [standard("Helvetica"), Buffer.from("Report 2026").toString("hex")] as const
-    expect((await pdf(helvetica, [standard("Symbol"), "616263"], [standard("ZapfDingbats"), "6C"])).text).toBe(
-      "## 쪽 1\nReport 2026\n\n## 쪽 2\nαβχ\n\n## 쪽 3\nl",
-    )
+    expect((await pdf(helvetica, [standard("Symbol"), "616263"])).text).toBe("## 쪽 1\nReport 2026\n\n## 쪽 2\nαβχ")
+  })
+
+  test("reads the ticks and boxes of a form, drawn with letters of a font of signs, as what they show", async () => {
+    // The font may be in the file or not. A tick is a 4 there.
+    const read = async (font: string) => {
+      const text = [
+        "BT /F1 12 Tf 20 100 Td (Room 4, 44 people) Tj ET",
+        "BT /F2 12 Tf 20 80 Td (4) Tj /F1 12 Tf ( agreed) Tj ET",
+        "BT /F2 12 Tf 20 60 Td (8) Tj /F1 12 Tf ( refused) Tj ET",
+        "BT /F2 12 Tf 20 40 Td (nlo\\300) Tj /F1 12 Tf ( 4) Tj ET",
+      ].join(" ")
+      return ReadDocument.convert(
+        "pdf",
+        Buffer.from(
+          [
+            "%PDF-1.4",
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+            "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+            "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >> endobj",
+            `4 0 obj << /Length ${text.length} >> stream`,
+            text,
+            "endstream endobj",
+            "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+            `6 0 obj << /Type /Font /Subtype /Type1 ${font} >> endobj`,
+            "trailer << /Root 1 0 R >>",
+            "%%EOF",
+          ].join("\n"),
+        ),
+      ).then((converted) => converted.text)
+    }
+    const named = "/Encoding << /Type /Encoding /Differences [52 /a20 56 /a24 108 /a71 110 /a73 /a74 192 /a140] >>"
+    const signs = "## 쪽 1\nRoom 4, 44 people\n✔ agreed\n✘ refused\n■●❏➀ 4"
+
+    expect(await read("/BaseFont /ZapfDingbats")).toBe(signs)
+    expect(await read(`/BaseFont /ABCDEF+Dingbats ${named}`)).toBe(signs)
+    expect(await read("/BaseFont /Courier")).toBe("## 쪽 1\nRoom 4, 44 people\n4 agreed\n8 refused\nnlo 4")
   })
 
   test("reads what a PDF form was filled in with, even one with no other text", async () => {

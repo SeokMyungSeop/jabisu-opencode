@@ -1,7 +1,7 @@
 export * as ReadDocument from "./read-document.js"
 
 import { DocumentText } from "@opencode/util/document-text"
-import type { PDFDocumentProxy } from "unpdf/pdfjs"
+import type { PDFDocumentProxy, PDFPageProxy } from "unpdf/pdfjs"
 
 // Office documents convert through `DocumentText`, which the app's file preview shares. Hangul documents read through
 // kordoc, and PDF text stays here: only the read tool and 집현전 search need them.
@@ -73,7 +73,7 @@ const letters = (missing: Set<string>) =>
 
 /** Each page's text, and the pages without any. */
 async function pdf(bytes: Uint8Array): Promise<Converted> {
-  const { extractText, getDocumentProxy } = await import("unpdf")
+  const { getDocumentProxy } = await import("unpdf")
   const missing = new Set<string>()
   // PDF.js detaches the buffer it is given, so it gets a copy. Verbosity 0 keeps its warnings about damaged
   // files off the console, which a terminal interface shares.
@@ -85,15 +85,15 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
       throw new DocumentText.Unreadable("it is password-protected (encrypted)", "locked")
     throw error
   })
-  const [result, answers] = await Promise.all([
-    extractText(document, { mergePages: false }),
+  const [texts, answers] = await Promise.all([
+    pageTexts(document),
     // A form's answers are drawn over the page and are not part of its text.
     document
       .getFieldObjects()
       .then(async (fields) => formAnswers(fields, await severalChosen(document, fields)))
       .catch(() => []),
   ]).finally(() => document.loadingTask.destroy())
-  const pages = result.text.map((page) => page.trim())
+  const pages = texts.map((page) => page.trim())
   if (!pages.some(readable) && !answers.length)
     throw new DocumentText.Unreadable(
       missing.size
@@ -114,6 +114,75 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
     blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
   }
 }
+
+/** What is written on each page. */
+async function pageTexts(document: PDFDocumentProxy) {
+  const pages = await Promise.all(
+    Array.from({ length: document.numPages }, (_, index) =>
+      document.getPage(index + 1).then(async (page) => {
+        const { items, styles } = await page.getTextContent()
+        return { page, styles, items: items.filter((item) => "str" in item) }
+      }),
+    ),
+  )
+  const drawn = await dingbats(pages).catch(() => new Set<string>())
+  return pages.map(({ items }) =>
+    items.map((item) => (drawn.has(item.fontName) ? signs(item.str) : item.str) + (item.hasEOL ? "\n" : "")).join(""),
+  )
+}
+
+interface PageText {
+  readonly page: PDFPageProxy
+  readonly styles: Readonly<Record<string, { readonly ascent: number }>>
+  readonly items: readonly { readonly str: string; readonly fontName: string }[]
+}
+
+/** The most pages looked at for the names of fonts, as each is read once more for it. */
+const MAX_NAMED_PAGES = 20
+
+/**
+ * Those of the fonts, by PDF.js's own names for them, whose letters are drawn as signs: a tick in a form is a 4 of
+ * ZapfDingbats. PDF.js gives the letters and tells a font's name only with what a page draws, so just the pages with one
+ * that may be such are asked: it stands in marks of few letters, or is one PDF.js knows no height of.
+ */
+async function dingbats(pages: readonly PageText[]) {
+  const fonts = new Map<string, { readonly page: PDFPageProxy; readonly maybe: boolean }>()
+  for (const { page, styles, items } of pages)
+    for (const { str, fontName } of items) {
+      const marks = str.replace(/\s/g, "")
+      const known = fonts.get(fontName)
+      if (!marks || known?.maybe === false) continue
+      const few = /^[!-~¡-þμ]+$/.test(marks) && new Set(marks).size <= 3
+      fonts.set(fontName, {
+        page: known?.page ?? page,
+        maybe: few || !Number.isFinite(styles[fontName]?.ascent),
+      })
+    }
+  const asked = new Map([...fonts].flatMap(([name, { page, maybe }]) => (maybe ? [[name, page] as const] : [])))
+  for (const page of [...new Set(asked.values())].slice(0, MAX_NAMED_PAGES)) await page.getOperatorList()
+  return new Set(
+    [...asked].flatMap(([name, page]) => {
+      const font: unknown = page.commonObjs.has(name) ? page.commonObjs.get(name) : undefined
+      const title = font && typeof font === "object" && "name" in font ? String(font.name) : ""
+      // The second is the one that free programs put in its place.
+      return /dingbats|^(?:[A-Z]{6}\+)?D050000L/i.test(title) ? [name] : []
+    }),
+  )
+}
+
+/** The signs of ZapfDingbats that stand elsewhere in Unicode than the others, which are in the order of its letters. */
+const SIGNS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries([..."%*+Hlnstuw"].map((letter, index) => [letter, "☎☛☞★●■▲▼◆◗"[index]])),
+  ...Object.fromEntries([..."¨©ª«ÕÖ×"].map((letter, index) => [letter, "♣♦♥♠→↔↕"[index]])),
+  // PDF.js gives the last of these as the Greek letter, and leaves the second out.
+  ...Object.fromEntries([..."¬\xad®¯°±²³´μ"].map((letter, index) => [letter, "①②③④⑤⑥⑦⑧⑨⑩"[index]])),
+}
+
+const signs = (text: string) =>
+  text.replace(/[!-~¡-þμ]/g, (letter) => {
+    const code = letter.charCodeAt(0)
+    return SIGNS[letter] ?? String.fromCharCode(0x2700 + code - (code < 0x80 ? 0x20 : 0x40))
+  })
 
 interface Widget {
   readonly id?: string
