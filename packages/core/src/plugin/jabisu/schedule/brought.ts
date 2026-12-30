@@ -1,11 +1,13 @@
 export * as ScheduleBrought from "./brought.js"
 
 import { readdirSync, readFileSync, statSync } from "fs"
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "fs/promises"
 import path from "path"
 import { JabisuSafety } from "../safety.js"
+import { ScheduleAlone } from "./alone.js"
 
 // What comes into the 작업실 when a folder is copied or an archive unpacked is named by neither. One file among them may
-// tell the AI or a program what to do from then on: the engine starts what an opencode.json names.
+// tell the AI or a program what to do from then on: the next conversation takes an AGENTS.md for its instructions.
 
 /** More than these are not gone through, and may be anything. */
 const LIMIT = { names: 5_000, bytes: 256 * 1024 * 1024 }
@@ -21,6 +23,67 @@ export const copied = (files: readonly string[]) => files.some((file) => names(f
 
 /** Whether an archive has such a file in it; one that cannot be read may. */
 export const unpacked = (files: readonly string[]) => files.some((file) => entries(file)?.some(steers) ?? true)
+
+/** What a command puts somewhere: a file it writes, or what it copies or unpacks there, when that is known. */
+export interface Put {
+  readonly how: "write" | "copy" | "unpack"
+  readonly to: string
+  readonly from?: string
+}
+
+/** A pattern no file that steers an AI or a program goes by. */
+const PLAIN = /[*?][^*?[\]]*\.(?!md$|json)\w+$/i
+const WILD = /[*?[]/
+
+/**
+ * Whether a command has put something itself where it then copies or unpacks from, so that what is there now, when it is
+ * looked at, is not what it takes.
+ */
+export const refilled = (files: readonly string[], unpacks: boolean, puts: readonly Put[]) =>
+  files.some((file) => puts.some((put) => (unpacks ? replaces(put, file) : fills(put, file))))
+
+const { under } = ScheduleAlone
+
+/** Whether what is put somewhere may take the place of an archive. */
+function replaces({ how, to, from }: Put, archive: string) {
+  if (under(archive, to)) return true
+  if (how === "write" || !under(to, archive)) return false
+  const name = path.relative(to, archive)
+  if (from === undefined || path.basename(from).includes("[")) return true
+  if (how === "copy") return fitting(path.basename(from)).test(name.split(path.sep)[0])
+  // An archive has its names in letters of one kind or another, of which only the plain ones are sure.
+  const plain = (said: string) => path.normalize(said.replace(/[^\0-\x7f]+/g, "_")).toLowerCase()
+  return entries(from)?.some((entry) => plain(entry) === plain(name)) ?? true
+}
+
+/** Whether what is put somewhere may be one of the files that are copied from a folder, and one that steers. */
+function fills({ how, to, from }: Put, file: string) {
+  if (PLAIN.test(path.basename(file))) return false
+  const folder = WILD.test(path.basename(file)) ? path.dirname(file) : file
+  if (isFile(folder)) return false
+  if (how === "write") return under(folder, to) && steers(path.relative(folder, to))
+  const clean = from !== undefined && !(how === "unpack" ? unpacked([from]) : copied([from]))
+  if (clean && !steers(path.basename(to))) return false
+  return under(folder, to) || under(to, folder)
+}
+
+const isFile = (file: string) => {
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** A name with wildcards as a pattern. */
+const fitting = (name: string) =>
+  new RegExp(
+    `^${name
+      .replace(/[.+^${}()|\\\]]/g, "\\$&")
+      .replaceAll("*", ".*")
+      .replaceAll("?", ".")}$`,
+    "i",
+  )
 
 function names(file: string): string[] | undefined {
   const found: string[] = []
@@ -41,13 +104,7 @@ function names(file: string): string[] | undefined {
     }
     const [directory, pattern] = [path.dirname(file), path.basename(file)]
     if (/[*?[]/.test(directory) || pattern.includes("[")) return undefined
-    const fits = new RegExp(
-      `^${pattern
-        .replace(/[.+^${}()|\\\]]/g, "\\$&")
-        .replaceAll("*", ".*")
-        .replaceAll("?", ".")}$`,
-      "i",
-    )
+    const fits = fitting(pattern)
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!fits.test(entry.name)) continue
       found.push(entry.name)
@@ -88,5 +145,328 @@ function entries(file: string): string[] | undefined {
     return found
   } catch {
     return undefined
+  }
+}
+
+// Which files a command brings cannot always be told beforehand, nor that an archive is still the same by the time it is
+// unpacked. So the 작업실 is looked through before a command and after it, and what steers an AI or a program and came in
+// meanwhile, or was changed, is put aside, unless the person had let the command go on.
+
+/** More names than these are not gone through before a command, which waits for it. */
+const FULL = 200_000
+/** A file larger than this is not held to be put back. */
+const HELD = 1024 * 1024
+/** Where what was put aside is, in the folder of what a run keeps. */
+export const ASIDE = "aside"
+
+interface Found {
+  readonly mark: string
+  readonly text?: Buffer
+}
+
+/** What steers an AI or a program in a folder, by its path there. */
+type There = Map<string, Found>
+
+/** A command or an edit at work, which one that still waits for an answer is not. */
+interface Work {
+  readonly session: string
+  /** Set when the person let it go on: a command may do anything then, and an edit write these files. */
+  readonly agreed?: true | readonly string[]
+  /** Set when it goes on in the background, where its conversation may end before it does. */
+  going?: boolean
+}
+
+interface Watch {
+  /**
+   * What was there before the commands no one was asked about began; nothing when there was too much to go through.
+   * While none of them is at work it is what once was, and what changes is the person's doing.
+   */
+  there?: There
+  readonly working: Map<string, Work>
+  /** What could not be put aside yet, as when another program holds it open, and what was there in its place. */
+  readonly left: Map<string, Found | undefined>
+  /** What came in while a command the person let go on was at work beside another, so that either may have brought it. */
+  readonly doubted: Set<string>
+  /** Set when something that came in and was not heeded until then stays, so that the engine has to read it anew. */
+  unread?: boolean
+  /** What each file that was put aside said, and what was there in its place. */
+  readonly gone: Map<string, { readonly said?: string; readonly was?: string }>
+  /** One look or clearing at a time. */
+  last: Promise<unknown>
+}
+
+const watches = new WeakMap<ScheduleAlone.Alone, Watch>()
+
+const next = <A>(watch: Watch, work: () => Promise<A>) => {
+  const done = watch.last.then(work)
+  watch.last = done.catch(() => undefined)
+  return done
+}
+
+const unasked = (watch: Watch) => [...watch.working.values()].some((work) => !work.agreed)
+
+/**
+ * Notes that something begins, which is only once it is allowed: the person may take a day to answer, and what they do
+ * in the 작업실 until then is theirs. Before a command no one was asked about, the 작업실 is looked through, unless
+ * others are at work since an earlier look.
+ */
+export async function begin(
+  alone: ScheduleAlone.Alone,
+  call: string,
+  session: string,
+  agreed?: Work["agreed"],
+  most = FULL,
+) {
+  const watch: Watch = watches.get(alone) ?? {
+    ...{ working: new Map(), left: new Map(), doubted: new Set(), gone: new Map(), last: Promise.resolve() },
+  }
+  watches.set(alone, watch)
+  const first = !agreed && !unasked(watch)
+  // What the person has let in since the last look is heeded while it is looked for.
+  if (first) watch.there = undefined
+  const files = typeof agreed === "object" ? agreed.flatMap((file) => ScheduleAlone.within(alone, file) ?? []) : agreed
+  watch.working.set(call, { session, ...(files ? { agreed: files } : {}) })
+  // One beside another waits for the look of that one, or what it brings would pass for what was there.
+  if (!agreed) await next(watch, async () => (first ? note(alone, watch, most) : undefined))
+}
+
+/** Whether there is too much in the 작업실 to go through, so that what comes in would not be seen. */
+export async function full(alone: ScheduleAlone.Alone) {
+  const watch = watches.get(alone)
+  // Another command may only have begun to look.
+  if (watch && unasked(watch)) return next(watch, async () => watch.there === undefined)
+  return (await look(alone.directory, undefined, FULL)) === undefined
+}
+
+/** Puts aside what came in by the time something is done, unless the person let it go on, and says what. */
+export async function done(alone: ScheduleAlone.Alone, call: string, failed = false): Promise<readonly string[]> {
+  const watch = watches.get(alone)
+  const work = watch?.working.get(call)
+  if (!watch || !work) return []
+  // It counts as at work until then, so that what it brought is not heeded meanwhile.
+  return next(watch, async () => {
+    if (typeof work.agreed !== "object") return settle(alone, watch)
+    // An edit brings what the person was asked about and nothing else.
+    if (failed) return []
+    if (unasked(watch)) await came(alone, watch)
+    watch.unread = true
+    return []
+  }).finally(() => watch.working.delete(call))
+}
+
+/** Whether the engine has to read anew what the files of instructions say; it is asked once. */
+export const unread = (alone: ScheduleAlone.Alone) => {
+  const watch = watches.get(alone)
+  if (!watch?.unread) return false
+  watch.unread = false
+  return true
+}
+
+/** Notes that a command goes on in the background. */
+export const goes = (alone: ScheduleAlone.Alone, call: string) => {
+  const work = watches.get(alone)?.working.get(call)
+  if (work) work.going = true
+}
+
+/** Does the same for what was cut short, which no one says is done: its conversation is no longer at work. */
+export async function cut(alone: ScheduleAlone.Alone, active: ReadonlySet<string>) {
+  for (const [call, work] of [...(watches.get(alone)?.working ?? [])])
+    if (!work.going && !active.has(work.session)) await done(alone, call)
+}
+
+/** The same once a run is over, for all that is still at work or could not be put aside before. */
+export async function over(alone: ScheduleAlone.Alone) {
+  const watch = watches.get(alone)
+  if (watch && (watch.working.size || watch.left.size))
+    await next(watch, () => settle(alone, watch)).finally(() => watch.working.clear())
+}
+
+/**
+ * What a file of instructions is taken to say while a run is at work: what it said before the commands at work that no
+ * one was asked about, which may have brought or changed it, and nothing when it was not there. The engine reads it anew
+ * while they are still at work, and notices only a moment later that it was put aside.
+ */
+export function heeded(file: string, said: string) {
+  // One of the internet has an address for its path.
+  if (!path.isAbsolute(file)) return said
+  for (const alone of ScheduleAlone.runs()) {
+    const watch = watches.get(alone)
+    const name = watch && ScheduleAlone.within(alone, file)
+    if (!name) continue
+    const gone = watch.gone.get(name)
+    // The person may have brought it back since.
+    if (gone?.said === said && now(file) !== said) return gone.was
+    if (!watch.left.has(name) && (!unasked(watch) || !watch.there)) continue
+    const was = watch.left.get(name) ?? watch.there?.get(name)
+    if (!was?.text) return was ? said : undefined
+    return text(was.text)
+  }
+  return said
+}
+
+const text = (bytes: Buffer) => new TextDecoder().decode(bytes)
+const now = (file: string) => {
+  try {
+    return text(readFileSync(file))
+  } catch {
+    return undefined
+  }
+}
+
+/** Says what was put aside in a run's folder and what could not be, for the person to read. */
+export async function told(folder: string, alone?: ScheduleAlone.Alone) {
+  const aside = path.join(folder, ASIDE)
+  const names = [...((await look(aside, new Map()))?.keys() ?? [])]
+  const watch = alone && watches.get(alone)
+  const [left, doubted] = [[...(watch?.left.keys() ?? [])], [...(watch?.doubted ?? [])]]
+  return [
+    ...(names.length
+      ? [
+          `${called(names)}이 들어와서 빼 두었어요. 시킨 적이 없는 파일이면 그대로 두고, 필요한 파일이면 이 폴더에서 작업실로 옮기세요(30일 뒤에 지워져요): ${aside}`,
+        ]
+      : []),
+    ...(left.length
+      ? [
+          `${called(left)}이 들어왔는데, 다른 프로그램이 열고 있어서 빼지 못했어요. 시킨 적이 없는 파일이면 작업실에서 지워 주세요.`,
+        ]
+      : []),
+    ...(doubted.length
+      ? [`허락하신 명령이 도는 동안 ${called(doubted)}도 들어왔어요. 시킨 적이 없는 파일이면 작업실에서 지워 주세요.`]
+      : []),
+  ]
+}
+
+const called = (names: readonly string[]) => {
+  const said = names.toSorted((one, other) => one.length - other.length)
+  const kind = names.every((name) => /agents\.md$/i.test(name))
+    ? "AI에게 줄 지시가 든"
+    : "AI나 프로그램이 할 일을 정하는"
+  return `${kind} 파일(${said.slice(0, 3).join(", ")}${said.length > 3 ? ` 등 ${said.length}개` : ""})`
+}
+
+async function note(alone: ScheduleAlone.Alone, watch: Watch, most = FULL) {
+  watch.there = await look(alone.directory, undefined, most)
+}
+
+const same = (found: Found, was?: Found) =>
+  was !== undefined && (was.mark === found.mark || !was.text || (found.text && was.text.equals(found.text)))
+
+/** What came in or was changed since the last look, but for what the edits the person let go on write. */
+async function came(alone: ScheduleAlone.Alone, watch: Watch) {
+  const { there } = watch
+  if (!there) return []
+  const files = [...watch.working.values()].flatMap((work) => (typeof work.agreed === "object" ? work.agreed : []))
+  for (;;) {
+    const list = [...(await look(alone.directory, there))!].flatMap(([name, found]) => {
+      const was = there.get(name)
+      return same(found, was) ? [] : [{ name, found, was }]
+    })
+    // Theirs is there from then on. A new folder is all that is named of it, so what else is in it is looked for again.
+    const theirs = list.filter(({ name }) => files.some((file) => under(name, file)))
+    if (!theirs.length) return list.filter(({ name }) => !watch.left.has(name))
+    for (const { name, found } of theirs) there.set(name, found)
+  }
+}
+
+/** Puts aside what came in, or leaves it as it is when a command the person let go on may have brought it. */
+async function settle(alone: ScheduleAlone.Alone, watch: Watch) {
+  const found = unasked(watch) ? await came(alone, watch) : []
+  if ([...watch.working.values()].some((work) => work.agreed === true)) {
+    if (!found.length) return []
+    for (const { name } of found) watch.doubted.add(name)
+    watch.unread = true
+    await note(alone, watch)
+    return []
+  }
+  const stuck = await Promise.all(
+    [...watch.left].map(async ([name, was]) => ({ name, was, found: await state(path.join(alone.directory, name)) })),
+  )
+  watch.left.clear()
+  const cleared: string[] = []
+  for (const { name, found: now, was } of [...stuck, ...found]) {
+    if (!now || same(now, was)) continue
+    if (!(await aside(alone, name, was?.text))) {
+      watch.left.set(name, was)
+      continue
+    }
+    watch.gone.set(name, { said: now.text && text(now.text), was: was?.text && text(was.text) })
+    cleared.push(name)
+  }
+  return cleared
+}
+
+/**
+ * What steers an AI or a program in a folder. Of a folder that was looked through before, all that is in a new one of
+ * those is new with it and is not named.
+ */
+async function look(room: string, before?: There, limit = Infinity) {
+  const there = new Map<string, Found>()
+  let count = 0
+  const walk = async (folder: string): Promise<void> => {
+    const list = await readdir(path.join(room, folder), { withFileTypes: true }).catch(() => [])
+    if ((count += list.length) > limit) return
+    await Promise.all(
+      list.map(async (entry) => {
+        const name = path.join(folder, entry.name)
+        if (JabisuSafety.steers(name)) {
+          const was = before?.get(name)
+          const found = entry.isDirectory() ? { mark: "folder" } : await state(path.join(room, name), was)
+          if (found) there.set(name, found)
+          if (before && !was) return
+        } else if (/(?:^|[\\/])\.git[\\/]/i.test(name)) return
+        if (entry.isDirectory()) await walk(name)
+      }),
+    )
+  }
+  await walk("")
+  return count > limit ? undefined : there
+}
+
+/** How a file is, and what it says when it is not large. One that is as it was is not read again. */
+async function state(file: string, was?: Found): Promise<Found | undefined> {
+  const info = await lstat(file).catch(() => undefined)
+  if (!info) return undefined
+  const mark = `${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+  if (was?.mark === mark) return was
+  const said = info.isFile() && info.size <= HELD ? await readFile(file).catch(() => undefined) : undefined
+  return { mark, ...(said ? { text: said } : {}) }
+}
+
+/** Moves a file or a folder to where what is put aside goes, and puts back what was there; whether it could. */
+async function aside(alone: ScheduleAlone.Alone, name: string, was?: Buffer) {
+  const from = path.join(alone.directory, name)
+  const to = await free(path.join(alone.folder, ASIDE, name))
+  await mkdir(path.dirname(to), { recursive: true }).catch(() => undefined)
+  if (!(await patiently(() => move(from, to)))) return false
+  // What was there is kept among the files of the run as well, should it not go back.
+  if (was) await patiently(() => writeFile(from, was))
+  return true
+}
+const yes = () => true
+const no = () => false
+
+/** Whether something could be done, since another program may hold for a moment what was just written. */
+async function patiently(work: () => Promise<unknown>) {
+  for (let tries = 0; tries < 10; tries++) {
+    if (await work().then(yes, no)) return true
+    await new Promise((wake) => setTimeout(wake, 100))
+  }
+  return false
+}
+
+const move = (from: string, to: string) =>
+  rename(from, to).catch(async (error: unknown) => {
+    if (error instanceof Error && "code" in error && /^(?:EPERM|EACCES|EBUSY)$/.test(String(error.code))) throw error
+    // Another drive is not reached by a new name. What is there is taken away only once all of it is here.
+    await cp(from, to, { recursive: true })
+    await rm(from, { recursive: true, force: true, maxRetries: 5 })
+  })
+
+/** A name nothing has yet, which is `AGENTS (2).md` for a second AGENTS.md. */
+async function free(file: string) {
+  const { dir, name, ext } = path.parse(file)
+  for (let count = 1; ; count++) {
+    const one = count === 1 ? file : path.join(dir, `${name} (${count})${ext}`)
+    if (!(await lstat(one).then(yes, no))) return one
   }
 }

@@ -2,6 +2,7 @@ export * as ScheduleGuard from "./guard.js"
 
 import { SystemPart, ToolFailure } from "@opencode/ai"
 import type { Context as PluginContext } from "@opencode/plugin/effect/plugin"
+import type { ToolHooks } from "@opencode/plugin/effect/tool"
 import type { FSUtil } from "@opencode/util/fs-util"
 import { Effect, Option, Predicate } from "effect"
 import { statSync } from "fs"
@@ -14,7 +15,7 @@ import { ScheduleAlone } from "./alone.js"
 import { ScheduleBrought } from "./brought.js"
 import { ScheduleHeld } from "./held.js"
 import { ScheduleKnown } from "./known.js"
-import { CHANGES, ELSEWHERE, unknown } from "./powershell.js"
+import { BRINGS, CHANGES, ELSEWHERE, unknown } from "./powershell.js"
 import { ScheduleRunner } from "./runner.js"
 
 // What holds for a conversation a schedule began, and for the helpers it hands work to: it is told that no one may be
@@ -31,6 +32,8 @@ export interface Dependencies {
   readonly own: { readonly folders: readonly string[]; readonly modules: ReadonlySet<string> }
   /** The folders the person chose for 자비수 to find files in, which may be on another computer. */
   readonly folders: Effect.Effect<readonly string[]>
+  /** Has the engine take up anew what the files of instructions say. */
+  readonly reread: Effect.Effect<void>
 }
 
 /** What a tool hands back that names pages it may read from then on. */
@@ -40,6 +43,8 @@ const ATTENDED = /^(?:browser|devserver)/i
 /** What reads files, and which of it names the folder beside what it looks for. */
 const READS = new Set(["read", "glob", "grep", "external_directory"])
 const SEARCHES = new Set(["glob", "grep"])
+/** What may bring in what steers an AI or a program. */
+const BEGINS = new Set(["shell", "edit"])
 /** What goes on after it has answered; a run waits for it, or it would work on once the run is over. */
 const LASTS = new Set(["shell", "subagent"])
 
@@ -58,6 +63,9 @@ const OTHERS = "임시 폴더에 전부터 있던 파일을 고치려고 해요.
 const REACHES = "다른 컴퓨터의 폴더를 열려고 해요."
 
 const { under } = ScheduleAlone
+/** Whether a command goes on in the background after it has answered. */
+const going = (result: { readonly output?: unknown }) =>
+  Predicate.isObject(result.output) && result.output.status === "running"
 
 export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: PluginContext, deps: Dependencies) {
   // A helper's conversation is the run's as well. One looked up and found to be ordinary is not looked up again.
@@ -146,6 +154,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     if (yield* far(run, said.directory)) return { reason: ELSEWHERE, pythons: [] }
     // Why the last file asked after is not to be written to, which is why the command is asked about.
     let last: string | undefined
+    let unseen = false
     const named = yield* hosts(run)
     const inside = (file: string) => {
       const why = barred(run, file)
@@ -163,10 +172,15 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
           last = run.joined ? LEADS : run.steers ? STEERED : ScheduleAlone.unkept(said.session)
           return last !== undefined
         },
-        brings: (files, into, unpacks) => {
+        brings: (files, into, unpacks, puts) => {
           // Nothing is read as a setting from the folder for temporary files.
           if (into !== undefined && !under(deps.directory, into)) return false
-          if (!files) return run.steers === true
+          // What comes in unseen is put aside afterwards, but not where something was there that it may write over.
+          if (!files) {
+            unseen = true
+            return run.steers === true
+          }
+          if (ScheduleBrought.refilled(files, unpacks, puts)) return true
           return unpacks ? ScheduleBrought.unpacked(files) : ScheduleBrought.copied(files)
         },
         there: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false,
@@ -177,6 +191,8 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       }),
     )
     if (found.reason) return { reason: reasoned(found.reason), pythons: found.pythons }
+    if (unseen && (yield* Effect.promise(() => ScheduleBrought.full(run))))
+      return { reason: BRINGS, pythons: found.pythons }
     // Where a script writes outside by a plain name is asked about before it runs rather than stopped while it does.
     const away = JabisuCommand.changes("python -", {
       ...{ powershell: false, kept: true, held: true },
@@ -279,6 +295,7 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
           must?.why ??
           (typeof kind === "string" && JabisuSafety.REMOVES.includes(kind) ? REMOVES : outside ? OUTSIDE : undefined)
         if (!must) return
+        if (event.source?.type === "tool") (run.asked ??= new Set()).add(event.source.id)
         event.effect = "ask"
         event.attended = true
         return
@@ -293,7 +310,9 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
             ((call !== undefined && run.reached?.has(call)) || !(yield* reaches(run, event)) ? undefined : REACHES))
       // One call may open a folder and then a file in it, and goes on only when it was let to.
       if (reason === REACHES && call !== undefined) (run.reached ??= new Set()).add(call)
-      if (reason && event.action === "shell" && call !== undefined) (run.asked ??= new Set()).add(call)
+      // Where a client may answer for the person, what a command brings is not what they let in.
+      if ((reason || (event.effect === "ask" && event.attended)) && event.action === "shell" && call !== undefined)
+        (run.asked ??= new Set()).add(call)
 
       if (reason) {
         event.effect = "ask"
@@ -302,6 +321,23 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
         return
       }
       if (event.action === "make_image" && run.pictures) event.effect = "allow"
+    }),
+  )
+
+  // What a command brings is looked for from when it begins, and not while it waits for an answer.
+  yield* ctx.permission.hook("allowed", (event) =>
+    Effect.gen(function* () {
+      if (event.source?.type !== "tool" || !BEGINS.has(event.action)) return
+      const run = yield* alone(event.sessionID)
+      if (!run) return
+      const call = event.source.id
+      const agreed = run.asked?.has(call) ? (event.action === "shell" ? true : event.resources) : undefined
+      // An edit no one was asked about is not of a file that steers an AI or a program.
+      if (event.action !== "shell" && !agreed) return
+      // What was cut short before is not at work beside it.
+      const active = yield* run.active ?? Effect.undefined
+      if (active) yield* Effect.promise(() => ScheduleBrought.cut(run, active))
+      yield* Effect.promise(() => ScheduleBrought.begin(run, call, event.sessionID, agreed))
     }),
   )
 
@@ -343,12 +379,24 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
     }),
   )
 
+  /** Puts aside what came in with a command no one was asked about and steers an AI or a program, and says what. */
+  const cleared = Effect.fnUntraced(function* (run: ScheduleAlone.Alone, event: ToolHooks["execute.after"]) {
+    if (event.status === "completed" && !run.asked?.has(event.id) && going(event.result)) {
+      ScheduleBrought.goes(run, event.id)
+      return []
+    }
+    const aside = yield* Effect.promise(() => ScheduleBrought.done(run, event.id, event.status === "error"))
+    if (ScheduleBrought.unread(run)) yield* deps.reread
+    return aside
+  })
+
   // Where a run may go on the internet follows from what it has searched for and read.
   yield* ctx.tool.hook("execute.after", (event) =>
     Effect.gen(function* () {
-      if (event.status !== "completed") return
       const run = yield* alone(event.sessionID)
       if (!run) return
+      const aside = yield* cleared(run, event)
+      if (event.status !== "completed") return
       // What a command the person let go on did to a folder nothing is kept of, they know of.
       if (run.asked?.has(event.id)) yield* Effect.promise(() => ScheduleRunner.look(run))
       // A tool that read from another computer was let to, and is not asked about that one again.
@@ -358,6 +406,16 @@ export const install = Effect.fn("ScheduleGuard.install")(function* (ctx: Plugin
       const said = JSON.stringify([event.result.content, event.result.output ?? ""]).replaceAll("\\n", "\n")
       if (FINDS.has(event.tool)) for (const url of ScheduleAlone.addresses(said)) run.found.add(ScheduleAlone.same(url))
       else for (const site of ScheduleAlone.sitesIn(said)) run.read.add(site)
+      if (!aside.length) return
+      const { content = [] } = event.result
+      const text = `자비수가 이 명령으로 들어온 파일을 작업실에서 빼 두었다: ${aside.join(", ").slice(0, 300)}. AI나 프로그램이 할 일을 정하는 파일이라 사람이 허락해야 들일 수 있다. 다시 가져오지 말고, 빼 두었다고 마지막 답에 적는다. (Set aside, not lost; do not bring it in again.)`
+      event.result = {
+        ...event.result,
+        content: [
+          ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+          { type: "text", text },
+        ],
+      }
     }),
   )
 

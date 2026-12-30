@@ -1687,6 +1687,9 @@ Permission hooks follow these rules:
 - A hook may change `effect` to `allow`, `ask`, or `deny`.
 - `message` appears in an escalated permission request or becomes the denial reason.
 
+The `allowed` hook runs once an action is allowed, by the rules or by an answer, and before the action begins. It cannot
+change the decision.
+
 #### Reference
 
 ```ts

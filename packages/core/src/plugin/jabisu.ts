@@ -38,6 +38,7 @@ import { JabisuCommand } from "./jabisu/command.js"
 import { JabisuSafety } from "./jabisu/safety.js"
 import { JabisuWorkflow } from "./jabisu/workflow.js"
 import { ScheduleAlone } from "./jabisu/schedule/alone.js"
+import { ScheduleBrought } from "./jabisu/schedule/brought.js"
 import { ScheduleGuard } from "./jabisu/schedule/guard.js"
 import { ScheduleStore } from "./jabisu/schedule/store.js"
 import { ScheduleTool } from "./jabisu/schedule/tool.js"
@@ -136,7 +137,9 @@ export const Plugin = define({
 
     // A schedule's conversation works alone, so it is asked about a few things more, and its files are kept as they were
     // before the question below is whether a command writes over them.
+    const discovery = yield* InstructionDiscovery.Service
     yield* ScheduleGuard.install(ctx, {
+      reread: discovery.reload(),
       fs,
       directory: ctx.location.directory,
       data: global.data,
@@ -203,6 +206,7 @@ export const Plugin = define({
         event.effect = "ask"
         event.attended = true
         event.message ??= ScheduleAlone.unkept(event.sessionID)
+        if (event.source?.type === "tool") ScheduleAlone.asks(event.sessionID, event.source.id)
       }),
     )
 
@@ -584,7 +588,6 @@ export const Plugin = define({
       .pipe(Effect.catchCause((cause) => Effect.logWarning("failed to make the work folder", { cause })))
 
     // The user's work profile is part of every session's instructions, and an edit to it applies at once.
-    const discovery = yield* InstructionDiscovery.Service
     const watcher = yield* Watcher.Service
     const profileFile = WorkProfile.file(global)
     const profile = { content: undefined as string | undefined }
@@ -725,6 +728,14 @@ export const AgentPlugin = define({
   id: "jabisu.agents",
   effect: Effect.fn(function* (ctx) {
     if (ctx.app.channel !== "jabisu") return
+    // After the instructions of the folders were added: what a schedule's command brings among them is none yet.
+    yield* (yield* InstructionDiscovery.Service).transform((editor) => {
+      for (const { path: file, content } of editor.list()) {
+        const said = ScheduleBrought.heeded(file, content)
+        if (said === undefined) editor.remove(file)
+        else if (said !== content) editor.update(file, (item) => void (item.content = said))
+      }
+    })
     yield* ctx.agent.transform((editor) => {
       for (const agent of editor.list()) {
         if (agent.permissions.some((rule) => rule.action === JabisuSafety.CHANGE)) continue

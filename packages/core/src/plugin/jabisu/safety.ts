@@ -21,6 +21,8 @@ export const settings = (file: string) => SETTINGS.some((pattern) => Wildcard.ma
 /** The same, and whatever else in a 작업실 tells the AI how to work or Git what to run, as Python reads it too. */
 export const STEERS = String.raw`opencode\.json|(?:^|/)\.(?:opencode|claude|agents)(?:/|$)|(?:^|/)agents\.md$|(?:^|/)\.git(?:$|/config|/hooks)`
 const STEERING = new RegExp(STEERS, "i")
+/** A word that stands in each of them, so that the other files of a whole 작업실 are soon passed over. */
+const WORDS = /opencode|claude|agents|\.git/i
 /** A path's names as Windows makes them: `AGENTS.md.` and `AGENTS.md::$DATA` are both written to AGENTS.md. */
 const made = (file: string) =>
   file
@@ -28,7 +30,8 @@ const made = (file: string) =>
     .map((name) => name.replace(/(?<=.):.*$/s, "").replace(/(?<=[^. ])[. ]+$/, ""))
     .join("/")
 /** Whether a file in the 작업실 is one of those, which a schedule, that no one watches, does not change unasked. */
-export const steers = (file: string) => settings(file) || settings(made(file)) || STEERING.test(made(file))
+export const steers = (file: string) =>
+  WORDS.test(file) && (settings(file) || settings(made(file)) || STEERING.test(made(file)))
 
 /** What a command that changes files is asked under. Which commands do is read from their text by `JabisuCommand`. */
 export const CHANGE = "shell_change"

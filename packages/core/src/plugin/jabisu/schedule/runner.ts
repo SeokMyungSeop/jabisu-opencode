@@ -16,6 +16,7 @@ import type { Session } from "../../../session.js"
 import { SessionSchema } from "../../../session/schema.js"
 import { JabisuSafety } from "../safety.js"
 import { ScheduleAlone } from "./alone.js"
+import { ScheduleBrought } from "./brought.js"
 import { ScheduleStore } from "./store.js"
 import { ScheduleWhen } from "./when.js"
 
@@ -42,6 +43,8 @@ export const PACE = {
   wait: 24 * HOUR,
   /** How long a run may work, not counting the time it waited. */
   work: 2 * HOUR,
+  /** How long one that was cut short is given to stop. */
+  stop: 10_000,
 }
 
 /** Runs that failed in a row before a schedule is paused. */
@@ -73,7 +76,10 @@ export const run = Effect.fn("ScheduleRunner.run")(function* (deps: Dependencies
   // A run this process's number is on was left by an earlier one that had the same. What it changed can still be put back.
   for (const run of store.abandoned(yield* Clock.currentTimeMillis, (pid) => pid !== process.pid && running(pid))) {
     const kept = path.join(folder(deps.global), String(run.id))
-    if (yield* Effect.promise(() => settle(kept, run.directory).catch(() => false))) store.record(run.id, { kept })
+    if (!(yield* Effect.promise(() => settle(kept, run.directory).catch(() => false)))) continue
+    const aside = yield* Effect.promise(() => ScheduleBrought.told(kept))
+    const note = [store.run(run.id)?.note, ...aside].filter(Boolean).join("\n")
+    store.record(run.id, { kept, ...(aside.length ? { note } : {}) })
   }
   yield* Effect.promise(() => forget(folder(deps.global)))
 
@@ -247,6 +253,7 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   const alone: ScheduleAlone.Alone = {
     run,
     directory: schedule.directory,
+    active: deps.sessions.active,
     began: started,
     sites: new Set(ScheduleAlone.sitesIn(schedule.text)),
     found: new Set(),
@@ -280,6 +287,8 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
         const at = yield* Clock.currentTimeMillis
 
         if (store.grant(schedule.id, "stop")) return "사람이 멈췄어요."
+        const active = yield* deps.sessions.active
+        yield* Effect.promise(() => ScheduleBrought.cut(alone, active))
         const pending = yield* Permission.Service.use((permission) => permission.list()).pipe(
           deps.instances.provide(session),
           Effect.orElseSucceed(() => []),
@@ -317,11 +326,15 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
     })
     const cut = yield* Effect.raceFirst(settled, watch)
 
-    if (cut) yield* deps.sessions.interrupt(session.id)
+    if (cut) {
+      yield* deps.sessions.interrupt(session.id)
+      // What it was at stops a moment later.
+      yield* deps.sessions.wait(session.id).pipe(Effect.timeout(pace.stop), Effect.ignore)
+    }
     return { cut, refused: waited.refused }
   })
   const result = yield* watched.pipe(
-    Effect.ensuring(Effect.sync(() => ScheduleAlone.end(alone))),
+    Effect.ensuring(Effect.promise(() => ScheduleBrought.over(alone).finally(() => ScheduleAlone.end(alone)))),
     Effect.catchCause((cause) => Effect.succeed({ cut: undefined, refused: [] as string[], cause })),
   )
   const info = yield* deps.sessions.get(session.id).pipe(Effect.orElseSucceed(() => undefined))
@@ -331,9 +344,11 @@ const carry = Effect.fn("ScheduleRunner.carry")(function* (
   )
 
   store.record(run, { cost: [...(info ? [info] : []), ...helpers].reduce((sum, item) => sum + item.cost, 0) })
+  const aside = yield* Effect.promise(() => ScheduleBrought.told(alone.folder, alone))
   const kept = yield* Effect.promise(() => settle(alone.folder, alone.directory).catch(() => alone.kept.size > 0))
   if (kept) store.record(run, { kept: alone.folder })
-  const unkept = yield* Effect.promise(() => losses(alone).catch(() => undefined))
+  const lost = yield* Effect.promise(() => losses(alone).catch(() => undefined))
+  const unkept = [...aside, lost].filter(Boolean).join("\n") || undefined
   if (!info) return yield* over("stopped", "그 대화가 지워져서 멈췄어요.", unkept)
   if (result.cut) return yield* over("stopped", result.cut, unkept)
   if ("cause" in result || info.outcome === "failed")
@@ -662,7 +677,7 @@ async function strayed(alone: ScheduleAlone.Alone) {
 
 /** Lets go of what was kept in a folder but did not change in the 작업실; whether anything is left. */
 export async function settle(kept: string, directory: string) {
-  let left = false
+  let left = await there(path.join(kept, ScheduleBrought.ASIDE))
 
   for (const file of await changed(kept)) {
     const was = path.join(kept, WAS, file)
