@@ -23,6 +23,8 @@ const TREE_BASE = 6
 const MAX_LINE_SUFFIX = `... (line truncated to ${MAX_LINE_LENGTH} chars)`
 /** What a line begins with that goes on from the one before it. */
 export const CONTINUED = "↪ "
+/** A document with more lines than this is one a model would rather count or add up with a program. */
+const LONG_DOCUMENT_LINES = 200
 export const MEDIA_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
 
 export class BinaryFileError extends Schema.TaggedError<BinaryFileError>()("ReadTool.BinaryFileError", {
@@ -102,6 +104,8 @@ export class TextPage extends Schema.Class<TextPage>("ReadTool.TextPage")({
   next: Schema.optionalKey(PositiveInt),
   /** The kind of document, such as "Word document", whose text this page holds instead of the file's own bytes. */
   document: Schema.optionalKey(Schema.String),
+  /** Where all of a long document's text is as a plain text file, for a program to go through. */
+  copy: Schema.optionalKey(Schema.String),
 }) {}
 
 export interface ListEntry extends Schema.Schema.Type<typeof ListEntry> {}
@@ -122,6 +126,8 @@ export interface ReadOptions {
   readonly pdfAsText?: Effect.Effect<boolean>
   /** A recording's transcript, for audio and video files; without it they read as other binary files do. */
   readonly transcript?: (path: AbsolutePath) => Effect.Effect<string, DocumentError>
+  /** Puts a long document's text into a file of its own and says where, for a program cannot read the document. */
+  readonly copy?: (path: AbsolutePath, text: string) => Effect.Effect<string | undefined>
 }
 
 export interface Interface {
@@ -165,7 +171,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
 
   const media = Mime.detect(first.bytes)
   if (media === "application/pdf" && (yield* options.pdfAsText ?? Effect.succeed(false)))
-    return yield* document(files, input, resource, first, "pdf", page)
+    return yield* document(files, input, resource, first, "pdf", page, options)
   if (MEDIA_MIMES.has(media)) {
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
@@ -181,7 +187,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
   }
 
   const format = DocumentText.detect(input, first.bytes)
-  if (format !== undefined) return yield* document(files, input, resource, first, format, page)
+  if (format !== undefined) return yield* document(files, input, resource, first, format, page, options)
 
   const small = first.info.size <= DocumentText.MAX_DOCUMENT_BYTES
   const old = small ? DocumentText.oldText(first.bytes) : undefined
@@ -291,6 +297,7 @@ const makeTextPage = Effect.fnUntraced(function* (
   binary: boolean,
   lines: number,
   document?: string,
+  copy?: string,
 ) {
   if (binary) return yield* new BinaryFileError({ resource })
   if (result.entries.length === 0 && result.offset !== 1)
@@ -303,6 +310,7 @@ const makeTextPage = Effect.fnUntraced(function* (
     truncated: result.next !== undefined,
     ...(result.next === undefined ? {} : { next: result.next }),
     ...(document === undefined ? {} : { document }),
+    ...(copy === undefined ? {} : { copy }),
   })
 })
 
@@ -314,6 +322,7 @@ const document = Effect.fnUntraced(function* (
   first: { readonly info: { readonly size: number }; readonly bytes: Uint8Array },
   format: ReadDocument.Format,
   page: PageInput,
+  options: ReadOptions,
 ) {
   const label = ReadDocument.LABELS[format]
   if (first.info.size > DocumentText.MAX_DOCUMENT_BYTES)
@@ -335,7 +344,9 @@ const document = Effect.fnUntraced(function* (
             : `the ${label} could not be converted to text (${cause instanceof Error ? cause.message : String(cause)})`,
       }),
   })
-  return yield* textDocument(input, resource, content.split("\n").flatMap(wrapped).join("\n"), label, page)
+  const lines = content.split("\n")
+  const copy = lines.length > LONG_DOCUMENT_LINES && options.copy ? yield* options.copy(input, content) : undefined
+  return yield* textDocument(input, resource, lines.flatMap(wrapped).join("\n"), label, page, copy)
 })
 
 /**
@@ -369,6 +380,7 @@ const textDocument = Effect.fnUntraced(function* (
   text: string,
   label: string,
   page: PageInput,
+  copy?: string,
 ) {
   const content = Buffer.from(text)
   const result = textPage(content, true, page)
@@ -380,6 +392,7 @@ const textDocument = Effect.fnUntraced(function* (
     false,
     lineCount(textLeaf(content).summary.lines, content.at(-1)),
     label,
+    copy,
   )
 })
 

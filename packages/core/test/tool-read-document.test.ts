@@ -2024,6 +2024,30 @@ describe("ReadTool documents", () => {
     }),
   )
 
+  it.live("hands on all of a long document's text for a program, its long lines whole", () =>
+    Effect.gen(function* () {
+      const handed: string[] = []
+      const read = (paragraphs: readonly string[], page?: ReadToolFileSystem.PageInput) =>
+        readDocument(
+          "record.docx",
+          zip({
+            "word/document.xml": xml(
+              `<w:document ${W}><w:body>${paragraphs.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`,
+            ),
+          }),
+          { copy: (_, text) => Effect.sync(() => (handed.push(text), "copy.txt")) },
+          page,
+        )
+      const long = "가나다 ".repeat(1_000).trim()
+
+      expect(yield* read(["한 줄", long])).not.toHaveProperty("copy")
+      expect(handed).toEqual([])
+      const paragraphs = [long, ...Array.from({ length: 250 }, (_, index) => `${index + 1}번째 방문`)]
+      expect(yield* read(paragraphs, { limit: 3 })).toMatchObject({ copy: "copy.txt", truncated: true })
+      expect(handed.map((text) => text.split("\n").filter(Boolean))).toEqual([paragraphs])
+    }),
+  )
+
   it.live("reads a PDF as text only when asked", () =>
     Effect.gen(function* () {
       const media = yield* readDocument("notice.pdf", PDF, { pdfAsText: Effect.succeed(false) })

@@ -15,6 +15,7 @@ import { Model } from "../../model.js"
 import { Session } from "../../session.js"
 import { SessionInstructions } from "../../session/instructions.js"
 import { AbsolutePath } from "../../schema.js"
+import { ReadCopy } from "../read-copy.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
 import { Transcribe } from "../transcribe.js"
 import { Environment } from "../../environment/index.js"
@@ -43,13 +44,16 @@ export const Plugin = {
     const location = yield* Location.Service
     const sessions = yield* Session.Service
     const models = yield* Model.Service
+    const global = yield* Global.Service
     const transcribeDeps: Transcribe.Dependencies = {
       fs,
-      global: yield* Global.Service,
+      global,
       http: yield* HttpClient.HttpClient,
       integrations: yield* Integration.Service,
       process: yield* AppProcess.Service,
     }
+
+    const copies = ctx.app.channel === "jabisu" ? yield* ReadCopy.open(fs, join(global.tmp, "documents")) : undefined
 
     // A PDF reads as its text for a model without PDF input; an unknown model keeps the PDF itself.
     const pdfAsText = (sessionID: Parameters<typeof sessions.get>[0]) =>
@@ -78,6 +82,7 @@ export const Plugin = {
                   { offset: input.offset, limit: input.limit },
                   {
                     pdfAsText: pdfAsText(context.sessionID),
+                    ...(copies ? { copy: copies.keep } : {}),
                     transcript: (path) =>
                       Transcribe.transcript(transcribeDeps, path).pipe(
                         Effect.mapError(
@@ -244,6 +249,10 @@ export const toModelContent = (path: string, offset: number | undefined, output:
     lines.length === 0 ? `Read ${subject}, 0 lines` : `Read ${subject}, lines ${start}-${start + lines.length - 1}`,
   ]
   lines.forEach((line, index) => content.push(`${start + index}: ${line}`))
+  if (output.type === "text-page" && output.copy !== undefined && start === 1)
+    content.push(
+      `[All of this text is also in ${output.copy} (UTF-8 with a byte order mark: encoding="utf-8-sig" in Python). To count, add up or compare what it says, go through that file with a program instead of taking the document apart. It is only the text: to change the document, open the document itself.]`,
+    )
   if (output.type === "text-page" && output.truncated && output.next !== undefined)
     content.push(
       `[Output truncated. Continue reading with offset: ${output.next}${output.document === undefined ? "" : ". What is not above, such as comments and notes, is there."}]`,

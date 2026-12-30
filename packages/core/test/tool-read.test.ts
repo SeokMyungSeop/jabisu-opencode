@@ -644,6 +644,31 @@ describe("ReadTool", () => {
     }),
   )
 
+  it.effect("tells once where all of a long document's text is for a program", () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const said = (offset: number) => {
+        readResult = new ReadToolFileSystem.TextPage({
+          type: "text-page",
+          content: "1번째 방문",
+          mime: "application/x-hwp",
+          offset,
+          truncated: false,
+          document: "HWP document",
+          copy: "C:\\Temp\\documents\\대장.hwp-0123abcd.txt",
+        })
+        return executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-hwp", name: "read", input: { path: "대장.hwp", offset } },
+        }).pipe(Effect.map((result) => JSON.stringify(result.content)))
+      }
+
+      expect(yield* said(1)).toContain(JSON.stringify("C:\\Temp\\documents\\대장.hwp-0123abcd.txt").slice(1, -1))
+      expect(yield* said(2)).not.toContain("0123abcd")
+    }),
+  )
+
   // A model that took a workbook's comments for left out went through the file with programs of its own for minutes.
   it.effect("says what a document's text holds, what goes on from the line before, and where the rest is", () =>
     Effect.gen(function* () {
