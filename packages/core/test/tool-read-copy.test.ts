@@ -37,10 +37,12 @@ it.live("counts the day of a text from when it was last told of, and leaves it a
     yield* keep("a document", "가나다")
     expect((yield* Effect.promise(() => fs.stat(file))).mtimeMs).toBeGreaterThan(before - 60_000)
 
-    // One that broke off as it was written is made whole.
-    yield* Effect.promise(() => fs.writeFile(file, "가"))
-    yield* keep("a document", "가나다")
-    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("\ufeff가나다")
+    // One that broke off as it was written, or was changed since, is made whole.
+    for (const changed of ["가", "\ufeff가나라"]) {
+      yield* Effect.promise(() => fs.writeFile(file, changed))
+      yield* keep("a document", "가나다")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("\ufeff가나다")
+    }
   }),
 )
 

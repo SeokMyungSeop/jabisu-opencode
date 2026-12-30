@@ -848,7 +848,7 @@ describe("JabisuPlugin.Plugin", () => {
       }
       for (const hook of free.hooks.filter((item) => item.name === "compaction")) yield* hook.callback(event as never)
       expect(event.messages[0]?.content).toEqual([
-        { type: "text", text: expect.stringContaining("첨부한 PDF 「a.pdf」은 읽을 수 없다") },
+        { type: "text", text: expect.stringContaining("첨부한 PDF는 읽을 수 없다") },
       ])
     }),
   )
