@@ -5,6 +5,26 @@ export type JabisuHighlight = { readonly title: string; readonly description: st
 
 export const JABISU_HIGHLIGHTS: readonly { readonly version: string; readonly items: readonly JabisuHighlight[] }[] = [
   {
+    version: "1.7.1",
+    items: [
+      {
+        title: "예약마다 일할 AI를 골라요",
+        description:
+          "정한 시간에 자비수가 알아서 일하는 「예약」에서, 만들거나 고칠 때 「쓸 AI」를 고를 수 있어요. 간단한 정리는 저렴한 AI에, 중요한 보고서는 더 똑똑한 AI에 맡겨 보세요. 고르지 않으면 전처럼 마지막으로 대화한 AI가 해요. 목록에 없는 AI는 그 AI로 새 대화를 한 번 하면 나와요.",
+      },
+      {
+        title: "엑셀과 PDF를 더 정확히 읽어요",
+        description:
+          "엑셀의 「2026-07-01(수)」, 「2026. 7. 1.」, 「1,000원」을 보이는 대로 읽어요. 전에는 요일이나 날짜가 다른 글자나 숫자로 읽힐 때가 있었어요. 글꼴이 들어 있지 않은 한글 PDF와 신청서의 체크 표시도 읽고, 긴 문서에서 몇 건인지 물으면 프로그램으로 세서 답해요. 업데이트한 뒤 처음에는 업무 비서 폴더의 PDF와 엑셀을 한 번 다시 읽느라 잠깐씩 느릴 수 있어요.",
+      },
+      {
+        title: "무료 모델은 1월까지예요",
+        description:
+          "「자비수 무료 모델」은 2027년 1월 31일까지만 쓸 수 있어요. 2월 1일부터도 이어서 쓰려면 「자비수 계정」으로 로그인하거나 내 OpenRouter 키를 연결해 주세요. 1.6.9에서 바로 올라왔다면 「집현전」 메뉴가 없어진 것도 보일 거예요. 만들어 둔 집현전은 왼쪽 목록에 작업실로 있고, 자료와 대화는 그대로예요.",
+      },
+    ],
+  },
+  {
     version: "1.7.0",
     items: [
       {

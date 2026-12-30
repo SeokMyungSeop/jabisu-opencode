@@ -2,8 +2,8 @@
 
 ## 설치와 첫 연결
 
-- 1.7.0은 정식판이에요. 이미 자비수를 쓰고 있다면 오른쪽 위 업데이트 단추로 받고, 처음이라면 아래 주소에서 설치 파일을 내려받아 실행하세요.
-  - github.com/SeokMyungSeop/jabisu-opencode/releases/latest → Assets → Jabisu-Setup-1.7.0-x64.exe
+- 1.7.1은 정식판이에요. 이미 자비수를 쓰고 있다면 오른쪽 위 업데이트 단추로 받고, 처음이라면 아래 주소에서 설치 파일을 내려받아 실행하세요.
+  - github.com/SeokMyungSeop/jabisu-opencode/releases/latest → Assets → Jabisu-Setup-1.7.1-x64.exe
   - 예전 버전이 설치돼 있어도 지우지 말고 그대로 실행하면 돼요. 대화 기록과 설정은 그대로 남도록 되어 있어요.
   - 그래도 혹시 모르니, 설치 전에 자비수 창을 모두 닫고 탐색기 주소창에 %USERPROFILE%\.local\share\opencode를 넣어 열리는 폴더를 통째로 다른 곳에 복사해 두세요. 대화 기록이 이 폴더에 있어요.
   - 「Windows의 PC 보호」 창이 뜨면 「추가 정보」 → 「실행」을 누르세요. 개인이 만들어 서명하지 않은 프로그램이라 나오는 안내예요.
