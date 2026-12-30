@@ -2113,11 +2113,19 @@ describe("the guard", () => {
     expect(await why("edit", absolute, { effect: "ask", attended: true })).toContain("작업실 밖의 파일")
     expect(await why("edit", absolute)).toBe("묻지 않음")
     expect(await why("edit", "../바깥/a.txt")).toContain("작업실 밖의 파일")
+    // Nothing is kept of it, so whoever lets it be changed is told that it stays changed.
+    writeFileSync(absolute, "중요")
+    await ScheduleRunner.keep(it.run, absolute)
+    expect((await ScheduleRunner.changed(it.run.folder)).filter((file) => file.endsWith("a.txt"))).toEqual([])
+    const final = "작업실 밖에 있던 파일은 고치거나 지우면 되돌릴 수 없어요."
+    expect(await why("edit", absolute, { effect: "ask", attended: true })).toContain(final)
+    expect(await why("shell", `Set-Content '${absolute}' x`)).toContain(final)
 
     symlinkSync(outside, path.join(room, "이음"), "junction")
     symlinkSync(path.join(outside, "없음"), path.join(room, "끊김"), "junction")
     expect(await why("shell", "Set-Content 이음\\a.txt x")).toContain("다른 곳으로 이어진")
     expect(await why("edit", "이음/새.txt")).toContain("다른 곳으로 이어진")
+    expect(await why("edit", "이음/새.txt")).toContain(final)
     expect(await why("shell", "Set-Content 끊김\\a.txt x")).toContain("확인할 수 없는")
     it.end()
   }, 60_000)
@@ -2147,6 +2155,7 @@ describe("the guard", () => {
     for (const command of [all, ...swept]) {
       expect([command, await it.ask("shell", command)]).toEqual([command, person])
       expect(it.why.last).toContain("이어진 폴더가 있어서")
+      expect(it.why.last).toContain("되돌릴 수 없어요")
     }
     it.end()
   }, 60_000)
