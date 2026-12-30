@@ -908,6 +908,8 @@ describe("the runner", () => {
       outcome?: string
       /** How its last answer ended. */
       last?: { type: string; [key: string]: unknown }
+      /** What the provider says when it fails. */
+      error?: string
       /** What an engine that is gone left behind. */
       before?: (store: ScheduleStore.Store, kept: string, directory: string) => void
     } = {},
@@ -952,7 +954,7 @@ describe("the runner", () => {
           {
             type: "assistant",
             content: options.last ? [options.last] : [],
-            error: { message: "Insufficient credits" },
+            error: { message: options.error ?? "Insufficient credits" },
           },
           { type: "user", text: "해 줘" },
         ]),
@@ -1175,6 +1177,20 @@ describe("the runner", () => {
     expect(it.store.get(failed)?.status).toBe("active")
     expect(it.store.get(gone)).toMatchObject({ status: "paused", reason: expect.stringContaining("없어졌어요") })
     expect(it.talks).toHaveLength(1)
+    await it.stop()
+  })
+
+  // A schedule made in the window works with the AI last talked with, so only these steps lead to another one.
+  test("says how to go on when the AI it was made with cannot be used", async () => {
+    const it = await start({ outcome: "failed", error: "Model unavailable: openrouter/gone/model" })
+    const { id } = it.add("없는 AI")
+    it.now(id)
+    await it.until(() => it.talks[0]?.text)
+    it.talks[0]!.end()
+    await it.until(() => it.last(id)?.ended)
+    expect(it.last(id)?.note).toMatch(
+      /설정 → 공급자.*다른 AI로 대화를 한 번.*예약을 새로 만들고.*이 예약은 지워.*Model unavailable/,
+    )
     await it.stop()
   })
 
