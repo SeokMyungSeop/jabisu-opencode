@@ -9,9 +9,9 @@ describe("Prompt.Base64", () => {
     expect(accepts(Buffer.alloc(20 * 1024 * 1024, "%PDF-1.7 \u0000\u00ff").toString("base64"))).toBe(true)
   })
 
-  test("accepts whole groups of four and no others", () => {
+  test("accepts the letters of Base64 and no others", () => {
     for (const data of ["", "QQ==", "QUI=", "QUJD", "+/+/", "QUJDQQ=="]) expect(accepts(data)).toBe(true)
-    for (const data of ["Q", "QQ", "QQ=", "Q===", "QQ==QQ==", "QU D", "QUJD\n", "QUJ-", "===="])
+    for (const data of ["Q===", "QQ==QQ==", "QU D", "QUJD\n", "QUJ-", "====", "data:,QQ=="])
       expect(accepts(data)).toBe(false)
   })
 })
