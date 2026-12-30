@@ -108,6 +108,12 @@ export const OUTCOMES = {
   reminded: "알림",
 } satisfies Record<ScheduleStore.Outcome, string>
 
+/** What a schedule does at its time, as the 「예약」 window calls it, and whether that costs anything. */
+const DOES = {
+  work: "일 시키기(할 때마다 요금이 든다)",
+  remind: "알려 주기(요금이 들지 않는다)",
+} satisfies Record<ScheduleStore.Kind, string>
+
 /** What a schedule cannot be, for the person to read; `kept` when its time is left as it was. */
 export function problem(input: Pick<typeof AddInput.Type, "name" | "text" | "when">, now: Date, kept = false) {
   if (!input.name.trim()) return "이름을 정해 주세요."
@@ -256,6 +262,7 @@ export function tools(deps: Dependencies) {
                   ...schedules.map((item) =>
                     [
                       `- 「${item.name}」 (${item.id}) ${item.when}`,
+                      DOES[item.kind],
                       item.status === "active" ? `다음: ${item.next}` : item.status === "paused" ? "멈춰 둠" : "끝남",
                       ...(item.last ? [`지난번: ${item.last}`] : []),
                       ...(item.unasked ? [`묻지 않고 쓸 서비스: ${item.unasked.join(", ")}`] : []),

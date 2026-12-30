@@ -1692,11 +1692,19 @@ describe("the list of schedules", () => {
     const made = { kind: "work", text: "보내 줘", when: weekly, directory: root } as const
     store.add({ ...made, name: "소식", services: ["gmail"] }, 1)
     store.add({ ...made, name: "정리", services: [] }, 2)
+    store.add({ ...made, kind: "remind", name: "내기", services: [] }, 3)
     store.close()
     const lines = (await said()).split("\n")
     expect(lines.at(-1)).toMatch(/「고치기」.*「쓸 AI」.*「저장」/)
     expect(lines.find((line) => line.includes("「소식」"))).toContain("묻지 않고 쓸 서비스: gmail")
     expect(lines.find((line) => line.includes("「정리」"))).not.toContain("서비스")
+    // Not told which of them cost anything, a model took a reminder for one that does.
+    for (const [name, does] of [
+      ["소식", "일 시키기(할 때마다 요금이 든다)"],
+      ["정리", "일 시키기(할 때마다 요금이 든다)"],
+      ["내기", "알려 주기(요금이 들지 않는다)"],
+    ])
+      expect(lines.find((line) => line.includes(`「${name}」`))).toContain(` · ${does} · `)
     // SAFETY: the window looks up the last conversations, and there are none here.
     const sessions = { list: () => Effect.succeed({ data: [], cursor: {} }) } as never
     const fs = await Effect.runPromise(FSUtil.Service.pipe(Effect.provide(LayerNode.compile(FSUtil.node))))
@@ -1704,6 +1712,7 @@ describe("the list of schedules", () => {
     expect(Object.fromEntries(schedules.map((item) => [item.name, item.unasked]))).toEqual({
       소식: ["gmail"],
       정리: undefined,
+      내기: undefined,
     })
   })
 })
