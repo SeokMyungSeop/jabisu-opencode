@@ -46,10 +46,13 @@ async function painted(input: { readonly head?: string; readonly rows: string; r
 const width = (column: number, letters: number) =>
   `<cols><col min="${column}" max="${column}" width="${letters}" customWidth="1"/></cols>`
 
-test("writes a date or an amount wider than its cell smaller, so that none of it is cut", async () => {
-  // Eleven points, and as many as leave room for ten letters in a cell 64 pixels wide.
-  const full = (11 * 4) / 3
+const typed = (address: string, text: string, style = 0) =>
+  `<c r="${address}" s="${style}" t="inlineStr"><is><t>${text}</t></is></c>`
 
+/** The size of a cell's letters as the sheet has them: eleven points. */
+const full = (11 * 4) / 3
+
+test("writes a date or an amount wider than its cell smaller, so that none of it is cut", async () => {
   const [date, middle, word, short] = await painted({
     rows: `<row r="1"><c r="A1" s="1"><v>46204</v></c><c r="B1" s="2"><v>46204</v></c><c r="C1" t="inlineStr"><is><t>아주 긴 낱말을 적은 칸</t></is></c><c r="D1"><v>12</v></c></row>`,
   })
@@ -69,6 +72,45 @@ test("writes a date or an amount wider than its cell smaller, so that none of it
 test("fills a cell too narrow for its number as Excel does, rather than show the end of it", async () => {
   const [amount] = await painted({ head: width(1, 3), rows: `<row r="1"><c r="A1"><v>1234567890</v></c></row>` })
 
+  expect(amount.text).toMatch(/^#+$/)
+})
+
+test("keeps a number whole whatever is written with it and wherever in its cell it stands", async () => {
+  const cells = await painted({
+    rows: `<row r="1"><c r="A1" s="3"><v>12345678</v></c><c r="B1" s="4"><v>12345678</v></c><c r="C1" s="3"><v>123456789012345</v></c><c r="D1" s="4"><v>123456789012345</v></c><c r="E1"><v>1</v></c></row>`,
+  })
+
+  for (const cell of cells.slice(0, 2)) {
+    expect(cell.text).toBe("12,345,678명")
+    expect(cell.size * letter * cell.text.length).toBeLessThanOrEqual(64)
+  }
+
+  for (const cell of cells.slice(2, 4)) expect(cell.text).toMatch(/^#+$/)
+})
+
+test("cuts a text of figures too long to be read smaller at its end, as Excel does, and fills no cell of one", async () => {
+  const [account, phone, count, address] = await painted({
+    rows: `<row r="1">${typed("A1", "123-456789-01-234")}${typed("B1", "010-1234-5678")}${typed("C1", "1,234,567명", 5)}${typed("D1", "테헤란로 123번길 45-6 가온누리빌딩", 5)}<c r="E1"><v>1</v></c></row>`,
+  })
+
+  expect(account).toEqual({ text: "123-456789-01-234", size: full })
+  expect(address).toEqual({ text: "테헤란로 123번길 45-6 가온누리빌딩", size: full })
+
+  // On the right it is the front of a text that is cut.
+  for (const cell of [phone, count]) {
+    expect(cell.text).toMatch(/^(010-1234-5678|1,234,567명)$/)
+    expect(cell.size).toBeLessThan(full)
+    expect(cell.size * letter * cell.text.length).toBeLessThanOrEqual(64)
+  }
+})
+
+test("tells a number from a text beside hidden columns and rows", async () => {
+  const [first, amount] = await painted({
+    head: `<cols><col min="1" max="1" width="3" customWidth="1"/><col min="2" max="2" hidden="1"/><col min="3" max="3" width="3" customWidth="1"/></cols>`,
+    rows: `<row r="1" hidden="1">${typed("A1", "가")}${typed("C1", "가")}</row><row r="2">${typed("A2", "123-456789")}${typed("B2", "가")}<c r="C2" s="3"><v>12345678</v></c></row>`,
+  }).then((texts) => texts.filter((cell) => cell.text !== "가"))
+
+  expect(first).toEqual({ text: "123-456789", size: full })
   expect(amount.text).toMatch(/^#+$/)
 })
 

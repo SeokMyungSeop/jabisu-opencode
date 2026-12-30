@@ -15,7 +15,10 @@ const links = "http://schemas.openxmlformats.org/officeDocument/2006/relationshi
 
 const kinds = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 
-/** An open Excel workbook. A cell of style 1 is a date as 2026-07-01, and one of style 2 the same in the middle. */
+/**
+ * An open Excel workbook. A cell of style 1 is a date as 2026-07-01, and one of style 2 the same in the middle; one of
+ * style 3 a number as 1,234명, and one of style 4 the same on the left; and one of style 5 is on the right.
+ */
 export async function openFixture(sheets: readonly Sheet[]) {
   // The tests' window fetches no file.
   const engine = new URL("./generated/xlsx_wasm_bg.wasm", import.meta.resolve("@betteroffice/xlsx"))
@@ -36,7 +39,7 @@ function workbookBytes(sheets: readonly Sheet[]) {
       ...sheets.map((_, index) => ["worksheet", file(index)] as const),
       ["styles", "styles.xml"],
     ]),
-    "xl/styles.xml": `<styleSheet xmlns="${main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf></cellXfs></styleSheet>`,
+    "xl/styles.xml": `<styleSheet xmlns="${main}"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="#,##0&quot;명&quot;"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6"><xf/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center"/></xf><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs></styleSheet>`,
     ...Object.fromEntries(
       sheets.map((sheet, index) => [
         `xl/${file(index)}`,

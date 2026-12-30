@@ -1,4 +1,10 @@
-import { paintDisplayList, type DisplayList, type GridMeta, type WorkbookHandle } from "@betteroffice/xlsx"
+import {
+  paintDisplayList,
+  type DisplayList,
+  type GridMeta,
+  type TextCmd,
+  type WorkbookHandle,
+} from "@betteroffice/xlsx"
 import { attempt } from "./sheet-cells"
 import { fitFigures, type Tucked } from "./sheet-figures"
 import { frozenSize, trackIndex } from "./sheet-paint"
@@ -30,10 +36,15 @@ type Tile = {
 type Source = { readonly workbook: WorkbookHandle; readonly sheet: number }
 
 /**
- * A frame of cells: the tiles that draw it, one display list for its grid and links, without draw commands, and the
- * viewport it shows.
+ * A frame of cells: the sheet it shows, the tiles that draw it, one display list for its grid and links, without draw
+ * commands, and the viewport it shows.
  */
-export type Frame = { readonly list: DisplayList; readonly tiles: readonly Tile[]; readonly viewport: SheetViewport }
+export type Frame = {
+  readonly source: Source
+  readonly list: DisplayList
+  readonly tiles: readonly Tile[]
+  readonly viewport: SheetViewport
+}
 
 /**
  * The cells of one viewport, as the engine draws them; `undefined` when even its smallest tiles fail. A `wider`
@@ -52,6 +63,7 @@ export function drawFrame(
 
     return (
       list && {
+        source,
         list,
         tiles: [{ list, x: 0, y: 0, clipX: 0, clipY: 0, tucked: tucked(source, shown, list, frozen.cols) }],
         viewport: shown,
@@ -98,6 +110,33 @@ function tucked(source: Source, shown: { readonly x: number }, list: DisplayList
   return { edge: grid.colOffsets[first], under: shown.x - start.x }
 }
 
+/** Those of a display list's texts whose cells hold a number, a date or a time, however it is written. */
+function numbers(source: Source, grid: GridMeta | undefined, texts: readonly TextCmd[]): ReadonlySet<TextCmd> {
+  if (!grid) return new Set()
+
+  const sheetId = source.workbook.sheetInfo().sheetIds[source.sheet]
+
+  // The engine clips a number to its cell, so that is where one stands. A text may reach into the empty cells beside.
+  const ranges = texts.map((text) => {
+    const cell = {
+      row: trackIndex(grid.startRow, grid.rowIndices, trackAt(grid.rowOffsets, text.clip?.y ?? 0)),
+      col: trackIndex(grid.startCol, grid.colIndices, trackAt(grid.colOffsets, text.clip?.x ?? 0)),
+    }
+
+    return { sheetId, range: { kind: "rowCol" as const, start: cell, end: cell } }
+  })
+
+  const result = attempt(() => source.workbook.readCells({ ranges }))
+  const cells = result?.ok ? result.ranges.map((range) => range.cells[0]?.[0]) : []
+
+  return new Set(texts.filter((_, index) => cells[index]?.value.kind === "number"))
+}
+
+/** Which of a frame's tracks starts at a place. Hidden ones may start there as well, before the one that shows. */
+function trackAt(offsets: readonly number[], place: number) {
+  return offsets.slice(0, -1).findLastIndex((offset) => offset < place + 0.5)
+}
+
 /**
  * Draws a frame's tiles with the cells' top-left corner at `origin`, in device pixels, each tile from its seam on, so a
  * tile covers the panes it repeats.
@@ -122,7 +161,12 @@ export function paintFrame(
 
   frame.tiles.forEach((tile) => {
     const at = { x: origin.x + tile.x * ratio, y: origin.y + tile.y * ratio }
-    const list = fitFigures(tile.list, measure, tile.tucked)
+
+    const list = fitFigures(tile.list, {
+      measure,
+      numbers: (texts) => numbers(frame.source, tile.list.grid, texts),
+      tucked: tile.tucked,
+    })
 
     if (tile.clipX === 0 && tile.clipY === 0) return paintDisplayList(painter, list, ratio, at)
 
@@ -184,7 +228,12 @@ function tiled(
   if (complete) {
     const hyperlinks = tiles.flatMap((tile) => tile.list.hyperlinks ?? [])
 
-    return { list: { width: viewport.width, height: viewport.height, commands: [], grid, hyperlinks }, tiles, viewport }
+    return {
+      source,
+      list: { width: viewport.width, height: viewport.height, commands: [], grid, hyperlinks },
+      tiles,
+      viewport,
+    }
   }
 
   if (split >= maxSplit) return undefined
