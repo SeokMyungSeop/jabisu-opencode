@@ -2196,33 +2196,59 @@ describe("ReadDocument text to search", () => {
       "UniKS-UCS2-H": "AC00C8710020C99DBA85",
       "UniKS-UTF16-H": "AC00C8710020C99DBA85",
     }
-    const pdf = (encoding: string, letters: string, ordering = "Korea1") => {
-      const text = `BT /F1 18 Tf 20 100 Td <${letters}> Tj ET`
-      return Buffer.from(
-        [
-          "%PDF-1.4",
-          "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
-          "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-          "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
-          `4 0 obj << /Length ${text.length} >> stream`,
-          text,
-          "endstream endobj",
-          `5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /HYSMyeongJo-Medium /Encoding /${encoding} /DescendantFonts [6 0 R] >> endobj`,
-          `6 0 obj << /Type /Font /Subtype /CIDFontType0 /BaseFont /HYSMyeongJo-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 1 >> /FontDescriptor 7 0 R >> endobj`,
-          "7 0 obj << /Type /FontDescriptor /FontName /HYSMyeongJo-Medium /Flags 6 /FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >> endobj",
-          "trailer << /Root 1 0 R >>",
-          "%%EOF",
-        ].join("\n"),
+    const named =
+      (encoding: string, ordering = "Korea1") =>
+      (id: number) => [
+        `${id} 0 obj << /Type /Font /Subtype /Type0 /BaseFont /HYSMyeongJo-Medium /Encoding /${encoding} /DescendantFonts [${id + 1} 0 R] >> endobj`,
+        `${id + 1} 0 obj << /Type /Font /Subtype /CIDFontType0 /BaseFont /HYSMyeongJo-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 1 >> /FontDescriptor ${id + 2} 0 R >> endobj`,
+        `${id + 2} 0 obj << /Type /FontDescriptor /FontName /HYSMyeongJo-Medium /Flags 6 /FontBBox [0 -120 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >> endobj`,
+      ]
+    const standard = (name: string) => (id: number) => [
+      `${id} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /${name} >> endobj`,
+    ]
+    // A page for each font, with these letters in it.
+    const pdf = (...pages: readonly (readonly [font: (id: number) => string[], letters: string])[]) =>
+      ReadDocument.convert(
+        "pdf",
+        Buffer.from(
+          [
+            "%PDF-1.4",
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+            `2 0 obj << /Type /Pages /Kids [${pages.map((_, index) => `${index * 10 + 10} 0 R`).join(" ")}] /Count ${pages.length} >> endobj`,
+            ...pages.flatMap(([font, letters], index) => {
+              const id = index * 10 + 10
+              const text = `BT /F1 18 Tf 20 100 Td <${letters}> Tj ET`
+              return [
+                `${id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${id + 1} 0 R /Resources << /Font << /F1 ${id + 2} 0 R >> >> >> endobj`,
+                `${id + 1} 0 obj << /Length ${text.length} >> stream`,
+                text,
+                "endstream endobj",
+                ...font(id + 2),
+              ]
+            }),
+            "trailer << /Root 1 0 R >>",
+            "%%EOF",
+          ].join("\n"),
+        ),
       )
-    }
 
     for (const [encoding, letters] of Object.entries(written))
-      expect([encoding, (await ReadDocument.convert("pdf", pdf(encoding, letters))).text]).toEqual([
-        encoding,
-        "## 쪽 1\n가족 증명",
-      ])
-    await expect(ReadDocument.convert("pdf", pdf("90ms-RKSJ-H", "93FA967B8CEA", "Japan1"))).rejects.toThrow(
-      "Chinese or Japanese font that is not in the file",
+      expect([encoding, (await pdf([named(encoding), letters])).text]).toEqual([encoding, "## 쪽 1\n가족 증명"])
+
+    const japanese = [named("90ms-RKSJ-H", "Japan1"), "93FA967B8CEA"] as const
+    await expect(pdf(japanese)).rejects.toThrow("in a font that cannot be read here")
+    const mixed = await pdf([named("KSCms-UHC-H"), written["KSCms-UHC-H"]], japanese)
+    expect(mixed.blank).toEqual([2])
+    expect(mixed.text.split("\n\n")).toEqual([
+      "## 쪽 1\n가족 증명",
+      "## 쪽 2\n(no text on this page; it may be a scanned image or in a font that cannot be read here)",
+      expect.stringContaining("그 글자는 위의 글에서 빠졌어요."),
+    ])
+
+    // PDF.js asks for the files of these two fonts as well, and nothing is left out without them.
+    const helvetica = [standard("Helvetica"), Buffer.from("Report 2026").toString("hex")] as const
+    expect((await pdf(helvetica, [standard("Symbol"), "616263"], [standard("ZapfDingbats"), "6C"])).text).toBe(
+      "## 쪽 1\nReport 2026\n\n## 쪽 2\nαβχ\n\n## 쪽 3\nl",
     )
   })
 

@@ -54,11 +54,14 @@ async function hangul(format: "hwp" | "hwpx", bytes: Uint8Array) {
 /**
  * What the letters of a Korean font are when the file only names it, as many forms of public offices do and count on the
  * PC having it. PDF.js asks for these tables of Adobe's by name, and unpdf brings none: without them the letters are
- * left out as if they were not there. `missing` is told of those not here, which are of Chinese and Japanese fonts.
+ * left out as if they were not there. `missing` is told of those not here, which are mostly of Chinese and Japanese
+ * fonts.
  */
 const letters = (missing: Set<string>) =>
   class {
-    async fetch({ filename }: { readonly filename: string }) {
+    async fetch({ kind, filename }: { readonly kind: string; readonly filename: string }) {
+      // It asks here for the files of Symbol and ZapfDingbats too, and knows their letters without them.
+      if (kind !== "cMapUrl") throw new Error(`no ${filename}`)
       const { tables } = await import("./pdf-korean.js")
       const name = filename.replace(/\.bcmap$/, "")
       const table = tables[name]
@@ -94,18 +97,18 @@ async function pdf(bytes: Uint8Array): Promise<Converted> {
   if (!pages.some(readable) && !answers.length)
     throw new DocumentText.Unreadable(
       missing.size
-        ? "its letters are of a Chinese or Japanese font that is not in the file; a model that accepts PDF input can read it"
+        ? "its letters are in a font that cannot be read here, often a Chinese or Japanese one; a model that accepts PDF input can read it"
         : "it has no text layer, so it is probably scanned images; a model that accepts PDF or image input can read it",
     )
+  const none = `(no text on this page; it may be a scanned image${missing.size ? " or in a font that cannot be read here" : ""})`
   return {
     text: [
-      ...pages.map(
-        (page, index) =>
-          `## 쪽 ${index + 1}\n${readable(page) ? page : "(no text on this page; it may be a scanned image)"}`,
-      ),
+      ...pages.map((page, index) => `## 쪽 ${index + 1}\n${readable(page) ? page : none}`),
       ...(answers.length ? [["## 양식에 채운 값", ...answers].join("\n")] : []),
       ...(missing.size
-        ? ["(이 PDF에는 파일에 글꼴이 들어 있지 않은 중국어나 일본어 글자가 있어요. 그 글자는 위의 글에서 빠졌어요.)"]
+        ? [
+            "(이 PDF에는 여기서 읽지 못하는 글꼴로 쓴 글자가 있어서, 그 글자는 위의 글에서 빠졌어요. 중국어나 일본어 글자일 때가 많아요.)",
+          ]
         : []),
     ].join("\n\n"),
     blank: pages.flatMap((page, index) => (readable(page) ? [] : [index + 1])),
