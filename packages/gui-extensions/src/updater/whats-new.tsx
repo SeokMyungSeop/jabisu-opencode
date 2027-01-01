@@ -282,18 +282,14 @@ export function DialogReleaseNotes(props: {
           {/* Bottom section - buttons and indicators (fixed position) */}
           <div class="flex flex-col gap-12">
             <div class="flex flex-col items-start gap-3">
-              <Show
-                when={isLast()}
-                fallback={
-                  <Button variant="neutral" size="large" onClick={handleNext}>
-                    {props.t("releaseNotes.action.next")}
-                  </Button>
-                }
+              {/* One button throughout, so the last page keeps the focus that the arrow keys need. */}
+              <Button
+                variant={isLast() ? "contrast" : "neutral"}
+                size="large"
+                onClick={() => (isLast() ? handleClose() : handleNext())}
               >
-                <Button variant="contrast" size="large" onClick={handleClose}>
-                  {props.t("releaseNotes.action.getStarted")}
-                </Button>
-              </Show>
+                {props.t(isLast() ? "releaseNotes.action.getStarted" : "releaseNotes.action.next")}
+              </Button>
 
               <Button variant="ghost" size="small" onClick={handleDisable}>
                 {props.t("releaseNotes.action.hideFuture")}

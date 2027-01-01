@@ -1,5 +1,15 @@
 import { CloseButton, Content, Description, Title } from "@kobalte/core/dialog"
-import { type ComponentProps, type JSXElement, type ParentProps, Show, children, createEffect, splitProps } from "solid-js"
+import {
+  type ComponentProps,
+  type JSXElement,
+  type ParentProps,
+  Show,
+  children,
+  createEffect,
+  createSignal,
+  onCleanup,
+  splitProps,
+} from "solid-js"
 import { useDialogLayer } from "../../context/dialog"
 import { useI18n } from "../../context/i18n"
 import "./dialog.css"
@@ -85,6 +95,30 @@ export function DialogHeader(props: DialogHeaderProps) {
   )
 }
 
+/**
+ * A button that goes away when pressed, such as one that opens a form in its own place, takes focus with it. The focus
+ * trap knows only that button, and until something else is pressed no key reaches the dialog, not even Escape. Focus
+ * then goes to the dialog itself, and not to a field, where the next key would write.
+ */
+function keepFocus(content: HTMLElement) {
+  let held: EventTarget | null = null
+  const hold = (event: FocusEvent) => {
+    held = event.target
+  }
+  const observer = new MutationObserver(() => {
+    if (!(held instanceof Node) || held.isConnected || document.activeElement !== document.body) return
+    held = null
+    content.focus({ preventScroll: true })
+  })
+
+  content.addEventListener("focusin", hold)
+  observer.observe(content, { childList: true, subtree: true })
+  onCleanup(() => {
+    content.removeEventListener("focusin", hold)
+    observer.disconnect()
+  })
+}
+
 export function Dialog(props: DialogProps) {
   const [local] = splitProps(props, [
     "size",
@@ -101,6 +135,12 @@ export function Dialog(props: DialogProps) {
   const layer = useDialogLayer()
   createEffect(() => layer?.setBackdropDismiss(!local.preventBackdropDismiss))
 
+  const [content, setContent] = createSignal<HTMLElement>()
+  createEffect(() => {
+    const element = content()
+    if (element) keepFocus(element)
+  })
+
   return (
     <div
       data-component="dialog-v2"
@@ -110,6 +150,7 @@ export function Dialog(props: DialogProps) {
     >
       <div data-slot="dialog-container" class={local.containerClass}>
         <Content
+          ref={setContent}
           data-slot="dialog-content"
           onCloseAutoFocus={local.onCloseAutoFocus}
           onPointerDownOutside={(event) => {

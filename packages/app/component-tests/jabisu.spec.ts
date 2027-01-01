@@ -206,6 +206,33 @@ story("draws no focus line around the pages of what changed", async ({ page }) =
   expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe("none")
 })
 
+// The last page once put another button where the pressed one was, and no key reached the pages after that.
+story("closes on Escape and turns back with the arrow after the pages were turned by mouse", async ({ page }) => {
+  await show(page, { type: "notes" })
+  const next = page.getByRole("button", { name: "releaseNotes.action.next" })
+  await next.click()
+  await expect(page.getByRole("heading", { name: "둘째" })).toBeVisible()
+  await page.keyboard.press("ArrowLeft")
+  await expect(page.getByRole("heading", { name: "첫째" })).toBeVisible()
+  await next.click()
+  await expect(page.getByRole("heading", { name: "둘째" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+// Any window can lose the button that was pressed in it, and with it the focus that the keys go to.
+story("closes on Escape after a press that took its own button away", async ({ page }) => {
+  await show(page, { type: "schedule", empty: true, now: new Date("2026-12-29T18:00").getTime() })
+  const dialog = page.getByRole("dialog")
+  const reminder = dialog.getByRole("button", { name: /기한 알림/ })
+  await reminder.click()
+  await expect(reminder).toHaveCount(0)
+  // The dialog itself holds it, and not a field, where the next key would write.
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+})
+
 story(
   "shows every office chip whole, in a wide window and a narrow one, and fills in its question",
   async ({ page }) => {
