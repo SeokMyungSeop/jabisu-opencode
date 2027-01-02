@@ -1,7 +1,7 @@
 import { showToast } from "@opencode/ui/toast"
-import { createSignal, lazy, Suspense } from "solid-js"
+import { createSignal, lazy, onCleanup, Suspense } from "solid-js"
 import { builtin } from "../builtin-server"
-import { createKeyed, SettingsPage, type ServerRef, type Setup } from "../sdk"
+import { createKeyed, onIdle, SettingsPage, type ServerRef, type Setup } from "../sdk"
 import type { HandedOver } from "./contract"
 import type definition from "./index"
 
@@ -10,6 +10,9 @@ const QuickCallSection = lazy(() => import("./section"))
 const setup: Setup<typeof definition> = (ctx) => {
   // The key, the icon and the start with Windows are 자비수's on Windows; main provides them nowhere else.
   if (ctx.desktop?.os !== "windows" || ctx.build.channel !== "jabisu") return
+
+  // Compile the section while the app idles, so Settings opens whole instead of pushing down what is below it.
+  onCleanup(onIdle(() => void QuickCallSection.preload()))
   const quickCall = ctx.uses.quickCall
   const [given, setGiven] = createSignal<readonly HandedOver[]>([])
 

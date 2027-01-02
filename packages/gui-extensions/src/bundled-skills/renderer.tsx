@@ -1,6 +1,6 @@
-import { lazy, Suspense } from "solid-js"
+import { lazy, onCleanup, Suspense } from "solid-js"
 import { showToast } from "@opencode/ui/toast"
-import { createKeyed, SettingsPage, type ServerRef, type Setup } from "../sdk"
+import { createKeyed, onIdle, SettingsPage, type ServerRef, type Setup } from "../sdk"
 import type definition from "./index"
 import { ChangedSkills, type Answer } from "./prompt"
 import { builtin, locationOf } from "../builtin-server"
@@ -10,6 +10,9 @@ const SkillsSection = lazy(() => import("./section"))
 const setup: Setup<typeof definition> = (ctx) => {
   // The bundled skills and the user's skills folder belong to the desktop's own server.
   if (!ctx.desktop) return
+
+  // Compile the section while the app idles, so Settings opens whole instead of pushing down what is below it.
+  onCleanup(onIdle(() => void SkillsSection.preload()))
 
   ctx.add(SettingsPage, {
     id: "bundled-skills",

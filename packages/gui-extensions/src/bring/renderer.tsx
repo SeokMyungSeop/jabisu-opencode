@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "solid-js"
-import { SettingsPage, type Setup } from "../sdk"
+import { lazy, onCleanup, Suspense } from "solid-js"
+import { onIdle, SettingsPage, type Setup } from "../sdk"
 import type definition from "./index"
 
 const BringSection = lazy(() => import("./section"))
@@ -7,6 +7,9 @@ const BringSection = lazy(() => import("./section"))
 const setup: Setup<typeof definition> = (ctx) => {
   // The brought memory is a file on the desktop's own server, whose sessions read it.
   if (!ctx.desktop) return
+
+  // Compile the section while the app idles, so Settings opens whole instead of pushing down what is below it.
+  onCleanup(onIdle(() => void BringSection.preload()))
 
   ctx.add(SettingsPage, {
     id: "bring",

@@ -31,6 +31,15 @@ const setup: Setup<typeof definition> = (ctx) => {
   )
 
   const CurrencySection = lazy(() => import("./currency-section"))
+  const TidySection = lazy(() => import("./tidy-section"))
+  // Compile both sections while the app idles, so Settings opens whole instead of pushing down what is below them.
+  onCleanup(
+    onIdle(() => {
+      void CurrencySection.preload()
+      void TidySection.preload()
+    }),
+  )
+
   ctx.add(SettingsPage, {
     id: "currency",
     page: "general",
@@ -50,7 +59,6 @@ const setup: Setup<typeof definition> = (ctx) => {
     ),
   })
 
-  const TidySection = lazy(() => import("./tidy-section"))
   ctx.add(SettingsPage, {
     id: "tidy",
     page: "general",

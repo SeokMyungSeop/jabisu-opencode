@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "solid-js"
-import { SettingsPage, type Setup } from "../sdk"
+import { lazy, onCleanup, Suspense } from "solid-js"
+import { onIdle, SettingsPage, type Setup } from "../sdk"
 import type definition from "./index"
 
 const WorkSection = lazy(() => import("./section"))
@@ -7,6 +7,9 @@ const WorkSection = lazy(() => import("./section"))
 const setup: Setup<typeof definition> = (ctx) => {
   // The work folders and the profile are on this PC, which only the desktop's own server reaches.
   if (!ctx.desktop) return
+
+  // Compile the section while the app idles, so Settings opens whole instead of pushing down what is below it.
+  onCleanup(onIdle(() => void WorkSection.preload()))
 
   ctx.add(SettingsPage, {
     id: "work",

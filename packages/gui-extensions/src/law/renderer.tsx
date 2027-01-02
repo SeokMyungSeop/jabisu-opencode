@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "solid-js"
-import { SettingsPage, type Setup } from "../sdk"
+import { lazy, onCleanup, Suspense } from "solid-js"
+import { onIdle, SettingsPage, type Setup } from "../sdk"
 import type definition from "./index"
 
 const LawSection = lazy(() => import("./section"))
@@ -7,6 +7,9 @@ const LawSection = lazy(() => import("./section"))
 const setup: Setup<typeof definition> = (ctx) => {
   // The key belongs to the desktop's own server, whose sessions use the law tools.
   if (!ctx.desktop) return
+
+  // Compile the section while the app idles, so Settings opens whole instead of pushing down what is below it.
+  onCleanup(onIdle(() => void LawSection.preload()))
 
   ctx.add(SettingsPage, {
     id: "law",
